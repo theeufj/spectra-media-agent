@@ -8,9 +8,12 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\Strategy;
 use App\Models\User;
+use App\Services\Campaigns\CampaignMarketResearch;
 use App\Services\Campaigns\CampaignMarketResearchWorkflow;
+use App\Services\Campaigns\CampaignSpendGuardrails;
 use App\Services\Campaigns\GoogleSearchTotalBudget;
 use App\Services\Campaigns\RebookFailedGoogleSearchCampaign;
+use App\Services\GoogleAds\InitialSearchBidPlanner;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
@@ -61,6 +64,54 @@ class RebookFailedGoogleSearchCampaignTest extends TestCase
         $this->assertSame($oldLaunchId, $audit->properties['previous_launch_id']);
         $this->assertEquals(self::OLD_CAP, $audit->properties['previous_budget']);
         $this->assertEquals(self::NEW_CAP, $audit->properties['rebooked_budget']);
+    }
+
+    public function test_rebooked_research_uses_the_retained_limits_without_authorizing_live_spend(): void
+    {
+        [$campaign, $strategy, $owner, $launch] = $this->fixture();
+        $limits = ['enabled' => true, 'source' => 'approved_market_research', 'currency_code' => 'AUD',
+            'approved_at' => now()->subDay()->toIso8601String(), 'max_daily_budget_micros' => 22_000_000, 'max_cpc_bid_micros' => 4_400_000];
+        $campaign->update(['spend_guardrails' => [...$campaign->spend_guardrails, 'automation_limits' => $limits]]);
+        $campaign->customer->update(['google_ads_customer_id' => '1234567890']);
+        app(RebookFailedGoogleSearchCampaign::class)->rebook($campaign, $strategy, $owner, $launch);
+
+        $keywords = [['text' => 'google ads management', 'match_type' => 'PHRASE']];
+        $planner = $this->createMock(InitialSearchBidPlanner::class);
+        $planner->expects($this->once())->method('estimate')->with($this->anything(), $keywords, $this->anything(), 22_000_000, 4_400_000)
+            ->willReturn(['ready' => true, 'cpc_bid_micros' => 4_400_000, 'caveats' => [], 'evidence' => ['forecast' => [
+                'success' => true, 'clicks' => 30, 'cost_micros' => 90_000_000, 'period_days' => 6,
+                'forecast_period' => ['from' => '2026-11-30', 'through' => '2026-12-05'],
+            ]]]);
+        $planner->expects($this->never())->method('forecastAtBid');
+        $research = $this->getMockBuilder(CampaignMarketResearch::class)
+            ->onlyMethods(['accountContext', 'inputs', 'businessResearch', 'bidPlanner'])->getMock();
+        $research->method('accountContext')->willReturn(['currency_code' => 'AUD', 'time_zone' => 'Australia/Sydney', 'account_time_zone_verified' => true]);
+        $research->method('inputs')->willReturn(['keywords' => $keywords]);
+        $research->method('businessResearch')->willReturn(['keywords' => $keywords]);
+        $research->method('bidPlanner')->willReturn($planner);
+
+        $result = $research->research($campaign, 22_000_000);
+        $this->assertSame('ready', $result['status']);
+        $this->assertSame([22_000_000], array_column($result['budget_options'], 'daily_budget_micros'));
+        $this->assertSame(4_400_000, $result['budget_options'][0]['cpc_bid_micros']);
+        $this->assertFalse($result['activation_ready']);
+        $this->assertFalse(CampaignSpendGuardrails::permitsKeywordBid($campaign, 4_400_000));
+        $this->assertFalse(CampaignSpendGuardrails::permitsDailyBudget($campaign, 22_000_000));
+        $this->assertNull($campaign->fresh()->budget_confirmed_at);
+
+        foreach ([
+            ['currency_code' => 'USD'], ['max_cpc_bid_micros' => 0], ['max_daily_budget_micros' => 10_000_000],
+            ['approved_at' => now()->addDay()->toIso8601String()], ['source' => ''],
+        ] as $invalid) {
+            $current = $campaign->fresh();
+            $current->update(['spend_guardrails' => [...$current->spend_guardrails, 'automation_limits' => [...$limits, ...$invalid]]]);
+            $this->assertSame([], $research->research($current, 22_000_000)['budget_options']);
+        }
+        $current = $campaign->fresh();
+        $current->update(['spend_guardrails' => [...$current->spend_guardrails, 'automation_limits' => $limits]]);
+        $this->assertSame([], $research->research($current, 44_000_000)['budget_options']);
+        $strategy->recordGoogleCampaignId('customers/1234567890/campaigns/15');
+        $this->assertSame([], $research->research($current, 22_000_000)['budget_options']);
     }
 
     public function test_member_who_is_not_the_current_owner_cannot_rebook(): void

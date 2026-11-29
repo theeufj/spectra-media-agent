@@ -4,6 +4,7 @@ namespace App\Services\Campaigns;
 
 use App\Enums\CampaignStatus;
 use App\Jobs\DeployCampaign;
+use App\Models\ActivityLog;
 use App\Models\Campaign;
 use App\Models\Strategy;
 use App\Models\User;
@@ -52,7 +53,7 @@ final class RebookFailedGoogleSearchCampaign
                 }
                 $selected->setRelation('campaign', $current);
                 $cap = GoogleSearchTotalBudget::forStrategy($selected);
-                $this->assertUnsubmitted($current, $selected, $expectedLaunchId);
+                self::assertUnsubmitted($current, $selected, $expectedLaunchId);
 
                 $zone = $current->customer?->timezone;
                 if ($cap === null || ! is_string($zone) || ! in_array($zone, timezone_identifiers_list(\DateTimeZone::ALL_WITH_BC), true)) {
@@ -101,6 +102,27 @@ final class RebookFailedGoogleSearchCampaign
         }
     }
 
+    /** Confirm that an existing rebooking still identifies this exact unsubmitted flight. */
+    public static function awaitsFreshBudget(Campaign $campaign, Strategy $strategy): bool
+    {
+        $intentId = $strategy->launch_intent['id'] ?? null;
+        if ($campaign->budget_confirmed_at !== null || $campaign->approved_daily_budget !== null
+            || ! is_string($intentId) || ! Str::isUuid($intentId) || $strategy->campaign_id !== $campaign->id
+            || $campaign->strategies()->count() !== 1) {
+            return false;
+        }
+        try {
+            self::assertUnsubmitted($campaign, $strategy, $intentId);
+            $cap = GoogleSearchTotalBudget::forStrategy($strategy);
+        } catch (ValidationException) {
+            return false;
+        }
+
+        return $cap !== null && ActivityLog::where('action', 'campaign_search_rebooked')
+            ->whereMorphedTo('subject', $campaign)->where('properties->strategy_id', $strategy->id)
+            ->where('properties->previous_launch_id', $intentId)->whereJsonContains('properties->rebooked_budget', $cap)->exists();
+    }
+
     private function authorize(Campaign $campaign, User $owner): void
     {
         if (! $campaign->customer || ! $owner->isOwnerOf($campaign->customer) || ! app(CampaignPolicy::class)->deploy($owner, $campaign)) {
@@ -108,7 +130,7 @@ final class RebookFailedGoogleSearchCampaign
         }
     }
 
-    private function assertUnsubmitted(Campaign $campaign, Strategy $strategy, string $expectedLaunchId): void
+    private static function assertUnsubmitted(Campaign $campaign, Strategy $strategy, string $expectedLaunchId): void
     {
         $intent = $strategy->launch_intent ?? [];
         if ($campaign->status !== CampaignStatus::Draft || $campaign->pending_admin_deployment_at !== null

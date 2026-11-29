@@ -275,11 +275,27 @@ class CampaignSpendGuardrails
 
     private static function validAutomationLimits(Campaign $campaign, array $limits): bool
     {
+        return $campaign->budget_confirmed_at !== null && self::moneyToMicros($campaign->approved_daily_budget) > 0
+            && self::validAutomationLimitTerms($campaign, $limits);
+    }
+
+    /** Forecasts can reuse the old ceilings while a rebooked draft awaits fresh spend approval. */
+    public static function canForecastRebookedBudget(Campaign $campaign, Strategy $strategy, int $budget): bool
+    {
+        $limits = self::automationLimits($campaign);
+
+        return $limits !== null && ($limits['source'] ?? null) === 'approved_market_research'
+            && self::validAutomationLimitTerms($campaign, $limits)
+            && $budget === self::moneyToMicros($campaign->daily_budget) && $budget <= $limits['max_daily_budget_micros']
+            && RebookFailedGoogleSearchCampaign::awaitsFreshBudget($campaign, $strategy);
+    }
+
+    private static function validAutomationLimitTerms(Campaign $campaign, array $limits): bool
+    {
         if (! is_int($limits['max_daily_budget_micros'] ?? null) || $limits['max_daily_budget_micros'] <= 0
             || ! is_int($limits['max_cpc_bid_micros'] ?? null) || $limits['max_cpc_bid_micros'] <= 0
             || ! is_string($limits['currency_code'] ?? null) || ! preg_match('/^[A-Z]{3}$/', $limits['currency_code'])
             || $limits['currency_code'] !== strtoupper((string) $campaign->customer?->currency_code)
-            || ! $campaign->budget_confirmed_at || self::moneyToMicros($campaign->approved_daily_budget) <= 0
             || ! is_string($limits['approved_at'] ?? null) || trim($limits['approved_at']) === ''
             || ! is_string($limits['source'] ?? null) || trim($limits['source']) === '') {
             return false;
