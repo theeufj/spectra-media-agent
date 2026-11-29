@@ -35,7 +35,7 @@ class VerifyGoogleAdImprovement implements ShouldQueue
         $state = app(GoogleAdStrengthRepair::class);
         $attempt = $this->attempt($state);
         // A later repair or human edit must not be overwritten by a stale verifier.
-        if (! $attempt || $state->latest($this->campaign, $this->adResource)?->id !== $attempt->id) {
+        if (! $attempt || $attempt->status === 'skipped' || $state->latest($this->campaign, $this->adResource)?->id !== $attempt->id) {
             return;
         }
         $reader = app(ReadCampaignConfiguration::class, ['customer' => $customer]);
@@ -68,7 +68,7 @@ class VerifyGoogleAdImprovement implements ShouldQueue
     {
         $state = app(GoogleAdStrengthRepair::class);
         $attempt = $this->attempt($state);
-        if (! $attempt || $state->latest($this->campaign, $this->adResource)?->id !== $attempt->id || $attempt->status === 'completed') {
+        if (! $attempt || $state->latest($this->campaign, $this->adResource)?->id !== $attempt->id || in_array($attempt->status, ['completed', 'skipped'], true)) {
             return;
         }
         $attempt->update(['status' => 'needs_review', 'description' => 'RSA repair could not be verified; review required.',

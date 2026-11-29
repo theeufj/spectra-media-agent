@@ -76,6 +76,18 @@ class GoogleAdRankRepairTest extends TestCase
         return ['status' => 'rank_limited'];
     }
 
+    public function test_locked_search_copy_blocks_even_an_otherwise_permitted_rank_repair(): void
+    {
+        [$campaign, , $service] = $this->fixture();
+        $campaign->fresh()->update(['spend_guardrails' => [...$campaign->spend_guardrails, 'preserve_approved_search_copy' => true]]);
+
+        $result = $service->repair($campaign, $service->snapshot, $this->limited());
+
+        $this->assertSame('held', $result['status']);
+        $this->assertSame('approved_search_copy_locked', $result['metadata']['reason']);
+        $this->assertSame(0, $result['metadata']['actions_taken']);
+    }
+
     public function test_replacement_is_staged_paused_and_working_approved_ad_keeps_serving(): void
     {
         [$campaign, , $service] = $this->fixture();

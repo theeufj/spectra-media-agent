@@ -663,6 +663,78 @@ class GoogleAdStrengthRepairLoopTest extends TestCase
         $this->assertSame(0, app(GoogleAdStrengthRepair::class)->attemptCount($campaign, self::AD));
     }
 
+    public function test_weak_ad_is_observed_without_rewriting_its_locked_offer(): void
+    {
+        $campaign = $this->campaign();
+        $campaign->fresh()->update(['spend_guardrails' => ['preserve_approved_search_copy' => true]]);
+        $this->reader([$this->row()]);
+        $generator = $this->createMock(\App\Services\GoogleAds\GenerateReviewedRsaCopy::class);
+        $generator->expects($this->never())->method('generate');
+
+        $result = (new QualityScoreImprovementAgent($generator))->checkAdStrength($campaign);
+
+        $this->assertTrue($result['checked']);
+        $this->assertFalse($result['verified']);
+        $this->assertSame([], $result['actions']);
+        $this->assertSame('weak_ad_strength', $result['unresolved'][0]['reason']);
+        $this->assertSame('approved_search_copy_locked', $result['mutation_holds'][0]['reason']);
+        $this->assertSame(0, app(GoogleAdStrengthRepair::class)->attemptCount($campaign, self::AD));
+    }
+
+    public function test_offer_lock_applied_during_final_provider_read_prevents_the_copy_write(): void
+    {
+        $campaign = $this->campaign();
+        $reader = $this->createMock(ReadCampaignConfiguration::class);
+        $reads = 0;
+        $reader->method('ads')->willReturnCallback(function () use ($campaign, &$reads) {
+            if (++$reads === 2) {
+                $campaign->fresh()->update(['spend_guardrails' => ['preserve_approved_search_copy' => true]]);
+            }
+
+            return [$this->row()];
+        });
+        $this->app->bind(ReadCampaignConfiguration::class, fn () => $reader);
+        $generator = $this->createMock(\App\Services\GoogleAds\GenerateReviewedRsaCopy::class);
+        $generator->expects($this->once())->method('generate')->willReturn(['copy' => $this->copy, 'review' => $this->approvedCopyReview()]);
+        $updater = $this->createMock(UpdateResponsiveSearchAd::class);
+        $updater->expects($this->never())->method('replace');
+        $this->app->bind(UpdateResponsiveSearchAd::class, fn () => $updater);
+
+        $result = (new QualityScoreImprovementAgent($generator))->checkAdStrength($campaign);
+
+        $this->assertSame([], $result['actions']);
+        $this->assertSame('approved_search_copy_locked', $result['mutation_holds'][0]['reason']);
+        $attempt = app(GoogleAdStrengthRepair::class)->latest($campaign, self::AD);
+        $this->assertSame('skipped', $attempt->status);
+        $this->assertArrayNotHasKey('google_write_started_at', $attempt->details);
+        Queue::assertNotPushed(VerifyGoogleAdImprovement::class);
+    }
+
+    public function test_stale_verifier_preserves_locked_baseline_and_selected_copy(): void
+    {
+        $campaign = $this->campaign();
+        $strategy = $campaign->strategies()->sole();
+        $approved = ['headlines' => ['The approved management offer'], 'descriptions' => ['Preview a draft for your own website.']];
+        $collateral = $strategy->adCopies()->create(['platform' => 'Google Ads', ...$approved]);
+        $baseline = ['ads' => [['resource' => self::AD, 'ad_copy_id' => $collateral->id, ...$approved]]];
+        $strategy->update(['execution_result' => ['metadata' => ['google_search_baseline' => $baseline]]]);
+        $attempt = $this->submitted($campaign);
+        $attempt->update(['details' => [...$attempt->details, 'review' => ['overall_status' => 'approved']]]);
+        $campaign->fresh()->update(['spend_guardrails' => ['preserve_approved_search_copy' => true]]);
+        $this->reader([$this->row('GOOD', copy: $this->copy)]);
+
+        $job = new VerifyGoogleAdImprovement($campaign, self::AD, 2, $this->copy['headlines'], $this->copy['descriptions'], $attempt->id);
+        $job->handle();
+        $campaign->fresh()->update(['spend_guardrails' => []]);
+        $job->handle();
+        $job->failed(new \RuntimeException('Late queued failure'));
+
+        $this->assertSame('skipped', $attempt->fresh()->status);
+        $this->assertSame('approved_search_copy_locked', $attempt->fresh()->details['reason']);
+        $this->assertEquals($baseline, $strategy->fresh()->execution_result['metadata']['google_search_baseline']);
+        $this->assertSame($approved, $collateral->fresh()->only(['headlines', 'descriptions']));
+    }
+
     public function test_hourly_verification_syncs_only_reviewed_matching_copy_and_keeps_destination_expectations(): void
     {
         $campaign = $this->campaign();
