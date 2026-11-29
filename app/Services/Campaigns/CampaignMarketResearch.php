@@ -13,7 +13,7 @@ class CampaignMarketResearch
 {
     // Unapproved quotes must be rerun when optimizer semantics change. This
     // version deliberately does not enter durable customer approval hashes.
-    private const RESEARCH_VERSION = 10;
+    private const RESEARCH_VERSION = 11;
 
     private const MAX_PORTFOLIO_KEYWORDS = 75;
 
@@ -212,6 +212,9 @@ class CampaignMarketResearch
         sort($amounts, SORT_NUMERIC);
         $liveReview = $this->hasFootprint($campaign, $strategy);
         foreach ($amounts as $amount) {
+            if (isset($row['evidence']['rebooked_daily_budget_micros']) && $amount !== $row['evidence']['rebooked_daily_budget_micros']) {
+                continue;
+            }
             $optionRow = $row;
             $baseReady = ($row['status'] === 'ready' || ($row['proposal_status'] ?? null) === 'ready') && $amount === $row['budget_micros'];
             if ($amount === $reference && ! $baseReady) {
@@ -292,9 +295,12 @@ class CampaignMarketResearch
         if ($limits = CampaignSpendGuardrails::automationLimits($campaign)) {
             $approvedCap = $limits['max_cpc_bid_micros'] ?? null;
             if (! is_int($approvedCap) || ! CampaignSpendGuardrails::permitsKeywordBid($campaign, $approvedCap)) {
-                $row['reasons'][] = 'The approved ongoing CPC limit could not be verified. Review it before researching replacement keywords.';
+                if (! CampaignSpendGuardrails::canForecastRebookedBudget($campaign, $strategy, $budget)) {
+                    $row['reasons'][] = 'The approved ongoing CPC limit could not be verified. Review it before researching replacement keywords.';
 
-                return $row;
+                    return $row;
+                }
+                $row['evidence']['rebooked_daily_budget_micros'] = $budget;
             }
             $cap = min($cap ?? $approvedCap, $approvedCap);
         }
@@ -453,7 +459,7 @@ class CampaignMarketResearch
             $row['evidence']['selection_policy'] = $traffic['meets_traffic_threshold'] ? 'cost_efficient_reach' : 'limited_reach_comparison';
             $row['forecast'] = [...$row['forecast'], ...$traffic];
             $row['forecast_period'] = $row['forecast']['forecast_period'] ?? null;
-            $row['lower_budget_comparison'] = $this->hasFootprint($campaign, $strategy)
+            $row['lower_budget_comparison'] = isset($row['evidence']['rebooked_daily_budget_micros']) || $this->hasFootprint($campaign, $strategy)
                 ? null : $this->compareLowerSearchBudget($campaign, $planner, $row, $context);
             $row['caveats'] = [...$estimate['caveats'],
                 'Google’s forecast does not model negative keywords. Retained or subsequently added negatives may reduce delivery; this proposal cannot establish their effect.'];
