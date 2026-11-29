@@ -45,6 +45,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('SearchDeliveryCard', () => {
+    it('shows the reported first-page bid count, including a measured zero, and omits unknown counts', () => {
+        const card = counts => <SearchDeliveryCard campaign={{ ...campaign, search_delivery_state: { ...state, keyword_bid_status: counts } }} />;
+        const { rerender } = render(card({ enabled_keywords: 75, below_first_page_bid: 69 }));
+        expect(screen.getByText(/Google flagged 69 of 75 enabled keywords/)).toBeVisible();
+        rerender(card({ enabled_keywords: 75, below_first_page_bid: 0 }));
+        expect(screen.getByText(/Google flagged 0 of 75 enabled keywords/)).toBeVisible();
+        rerender(card(undefined));
+        expect(screen.queryByText(/first-page estimates/)).toBeNull();
+    });
+
     it('quietly omits campaigns that have no delivery diagnosis yet', () => {
         const { container } = render(<SearchDeliveryCard campaign={{}} />);
         expect(container).toBeEmptyDOMElement();
