@@ -68,7 +68,12 @@ class GoogleSearchReachPlanner
             } elseif ($forecast && ! ($forecast['success'] ?? false)) {
                 return $this->unavailable('Traffic at the current bid and targeting could not be forecast.', $historical);
             } elseif ($forecast && $this->monthlyClicks($forecast) < $this->minimumClicks()) {
-                $issues[] = new AgentIssue('insufficient_forecast_reach', 'The current keyword set is forecast to attract fewer than '.$this->minimumClicks().' clicks over 30 days at the current bid and targeting.');
+                $message = 'The current keyword set is forecast to attract fewer than '.$this->minimumClicks().' clicks over 30 days at the current bid and targeting.';
+                if ($bids !== []) {
+                    $above = count(array_filter($bids, fn (int $bid) => $bid > $ceiling));
+                    $message .= ' The CPC ceiling was below '.$above.' of '.count($bids).' available historical low-end top-of-page bid estimates. Actual auctions may differ.';
+                }
+                $issues[] = new AgentIssue('insufficient_forecast_reach', $message);
             }
             $result = [
                 'status' => 'evidence_ready', 'checked_at' => now()->toIso8601String(),
