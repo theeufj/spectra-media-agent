@@ -451,6 +451,11 @@ class QualityScoreImprovementAgent
 
                     continue;
                 }
+                if ($writeHold === \App\Services\GoogleAds\GoogleAdStrengthRepair::COPY_APPROVAL_REQUIRED) {
+                    $result['unresolved'][] = ['ad_resource' => $ad['resource_name'], 'reason' => self::observedStrengthReason($ad)];
+
+                    continue;
+                }
                 $details = $attempt->details ?? [];
                 if ($attempt && ($attempt->status === 'running' && $attempt->updated_at->gt(now()->subMinutes(30))
                     || isset($details['retry_after']) && \Illuminate\Support\Carbon::parse($details['retry_after'])->isFuture()
@@ -512,14 +517,6 @@ class QualityScoreImprovementAgent
                     if ($state->sameCopy($ad, $copy)) {
                         throw new \RuntimeException('Generated RSA copy is unchanged; no repair was submitted.');
                     }
-                    if ($blocked = $state->mutationBlocked($campaign, $strategy, rewritesSearchCopy: true)) {
-                        $attempt->update(['status' => 'skipped', 'description' => 'RSA repair skipped because a current management hold applies.',
-                            'details' => array_merge($attempt->details ?? [], ['reason' => $blocked])]);
-                        $result['mutation_holds'][] = ['ad_resource' => $ad['resource_name'], 'reason' => $blocked];
-                        $result['unresolved'][] = ['ad_resource' => $ad['resource_name'], 'reason' => self::observedStrengthReason($ad)];
-
-                        continue;
-                    }
                     // AI review may take minutes. Do not overwrite a later
                     // pause or copy edit made in Google while it was running.
                     $liveRows = $reader->ads($customer->cleanGoogleCustomerId(), $campaign->googleAdsResourceName());
@@ -530,6 +527,14 @@ class QualityScoreImprovementAgent
                         $attempt->update(['status' => 'skipped', 'description' => 'RSA changed or was paused during review; no copy write was sent.',
                             'details' => array_merge($attempt->details ?? [], ['reason' => 'google_ad_changed_during_review'])]);
                         $result['unresolved'][] = ['ad_resource' => $ad['resource_name'], 'reason' => 'google_ad_changed_during_review'];
+
+                        continue;
+                    }
+                    if ($blocked = $state->mutationBlocked($campaign, $strategy, rewritesSearchCopy: true)) {
+                        $attempt->update(['status' => 'skipped', 'description' => 'RSA repair skipped because a current management hold applies.',
+                            'details' => array_merge($attempt->details ?? [], ['reason' => $blocked])]);
+                        $result['mutation_holds'][] = ['ad_resource' => $ad['resource_name'], 'reason' => $blocked];
+                        $result['unresolved'][] = ['ad_resource' => $ad['resource_name'], 'reason' => self::observedStrengthReason($ad)];
 
                         continue;
                     }
@@ -623,7 +628,8 @@ class QualityScoreImprovementAgent
         return in_array($reason, ['sandbox', 'google_disabled', 'missing_google_account', 'google_account_changed',
             'google_management_unavailable', 'customer_or_campaign_missing', 'campaign_not_active', 'google_campaign_paused',
             'campaign_ended', 'spend_safety_hold', 'approved_bounded_trial', 'setup_only', 'strategy_not_approved',
-            'google_strategy_target_changed', 'auto_healing_disabled', 'ad_spend_unfunded', 'ad_rank_replacement_pending'], true);
+            'google_strategy_target_changed', 'auto_healing_disabled', 'ad_spend_unfunded', 'ad_rank_replacement_pending',
+            \App\Services\GoogleAds\GoogleAdStrengthRepair::COPY_APPROVAL_REQUIRED], true);
     }
 
     /** Permission to write does not determine what Google actually reported. */

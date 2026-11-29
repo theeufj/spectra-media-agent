@@ -50,6 +50,25 @@ class SearchReachPlannerTest extends TestCase
         return new FakeReachPlanner(new FakeReachKeywordResearch($ideas), $forecast);
     }
 
+    public function test_low_reach_diagnosis_counts_only_available_bid_estimates_without_changing_the_ceiling(): void
+    {
+        $planner = $this->planner(forecast: fn () => ['success' => true, 'clicks' => 2, 'period_days' => 30]);
+        $snapshot = $this->snapshot();
+        $keyword = $snapshot['keywords'][0];
+        $snapshot['keywords'] = [];
+        foreach (['ppc management' => 7_000_000, 'search ads' => 3_000_000, 'ppc agency' => 8_000_000, 'local ads' => null] as $text => $bid) {
+            $snapshot['keywords'][] = ['text' => $text] + $keyword;
+            $planner->metrics[$text] = ['text' => $text, 'avg_monthly_searches' => 100, 'low_top_of_page_bid_micros' => $bid];
+        }
+
+        $result = $planner->assess($this->campaign(), $snapshot);
+
+        $issues = array_column($result['issues'], 'message', 'code');
+        $this->assertStringContainsString('below 2 of 3 available historical', $issues['insufficient_forecast_reach']);
+        $this->assertArrayNotHasKey('bid_ceiling_below_estimates', $issues);
+        $this->assertSame(3_000_000, $planner->requests[0]['ceiling']);
+    }
+
     public function test_actual_bid_match_type_markets_and_restrictions_are_forecast_without_guessing_a_higher_bid(): void
     {
         $planner = $this->planner();

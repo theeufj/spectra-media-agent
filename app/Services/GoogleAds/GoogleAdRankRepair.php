@@ -1054,6 +1054,10 @@ class GoogleAdRankRepair
     private function syncBaseline(Strategy $strategy, array $details): void
     {
         DB::transaction(function () use ($strategy, $details): void {
+            $campaign = Campaign::whereKey($strategy->campaign_id)->lockForUpdate()->firstOrFail();
+            if (\App\Services\Creative\GoogleSearchCopyApproval::required($campaign)) {
+                throw new \DomainException(GoogleAdStrengthRepair::COPY_APPROVAL_REQUIRED);
+            }
             $current = Strategy::whereKey($strategy->id)->lockForUpdate()->firstOrFail();
             $execution = $current->execution_result ?? [];
             if (! isset($execution['metadata']['google_search_baseline'])) {

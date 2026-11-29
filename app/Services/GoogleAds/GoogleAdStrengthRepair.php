@@ -7,6 +7,7 @@ use App\Models\Campaign;
 use App\Models\Notification;
 use App\Notifications\CriticalAgentAlert;
 use App\Services\Agents\AgentIssue;
+use App\Services\Creative\GoogleSearchCopyApproval;
 use Google\Ads\GoogleAds\V26\Enums\AdStrengthEnum\AdStrength;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -17,6 +18,8 @@ class GoogleAdStrengthRepair
     public const MAX_REPAIRS = 3;
 
     public const MAX_VERIFICATION_READS = 6;
+
+    public const COPY_APPROVAL_REQUIRED = 'approved_search_copy_locked';
 
     /** Resolve only the signed strategy which owns this Google campaign target. */
     public function strategyForCampaign(Campaign $campaign): ?\App\Models\Strategy
@@ -66,6 +69,7 @@ class GoogleAdStrengthRepair
             $fresh->status !== \App\Enums\CampaignStatus::Active => 'campaign_not_active',
             strtoupper((string) $fresh->platform_status) === 'PAUSED' => 'google_campaign_paused',
             $fresh->hasPassedEndDate() => 'campaign_ended',
+            ($rewritesSearchCopy || $stagedRankCreative) && GoogleSearchCopyApproval::required($fresh) => self::COPY_APPROVAL_REQUIRED,
             ! $stagedRankCreative && AgentActivity::where('campaign_id', $fresh->id)->where('customer_id', $fresh->customer_id)
                 ->where('action', 'ad_rank_repair')->whereIn('status', ['running', 'pending', 'needs_review'])
                 ->where('created_at', '>=', now()->subDays(7))->exists() => 'ad_rank_replacement_pending',
@@ -359,16 +363,29 @@ class GoogleAdStrengthRepair
     public function verify(Campaign $campaign, AgentActivity $attempt, ?array $ad): array
     {
         $result = DB::transaction(function () use ($campaign, $attempt, $ad) {
-            Campaign::whereKey($campaign->id)->lockForUpdate()->firstOrFail();
+            $current = Campaign::whereKey($campaign->id)->lockForUpdate()->firstOrFail();
             $locked = AgentActivity::whereKey($attempt->id)->lockForUpdate()->firstOrFail();
             $details = $locked->details ?? [];
             if ($this->latest($campaign, $details['ad_resource'])?->id !== $locked->id) {
                 return ['status' => 'superseded', 'reason' => 'newer_repair', 'copy_matches' => false];
             }
+            if ($locked->status === 'skipped') {
+                return ['status' => 'skipped', 'reason' => $details['reason'] ?? 'skipped', 'copy_matches' => false];
+            }
             if (! isset($details['submitted_at'])) {
                 return ['status' => $locked->status, 'reason' => $details['reason'] ?? 'not_submitted'];
             }
             $matched = $ad !== null && $this->sameCopy($ad, $details);
+            // A queued verifier can outlive the authorization for its submitted copy.
+            // Keep the customer's approved collateral and baseline intact on every read.
+            if (GoogleSearchCopyApproval::required($current)) {
+                if ($locked->status === 'pending') {
+                    $locked->update(['status' => 'skipped', 'description' => 'Automatic copy verification stopped because changes to the approved Search ad require approval.',
+                        'details' => [...$details, 'reason' => self::COPY_APPROVAL_REQUIRED]]);
+                }
+
+                return ['status' => 'skipped', 'reason' => self::COPY_APPROVAL_REQUIRED, 'copy_matches' => $matched];
+            }
             $before = AdStrength::value($details['strength_before'] ?? 'UNKNOWN');
             $after = AdStrength::value($ad['ad_strength'] ?? 'UNKNOWN');
             if ($matched && self::reviewed($ad) && (($details['review']['overall_status'] ?? null) === 'approved' || ($details['legacy_reviewed_job'] ?? false))) {
