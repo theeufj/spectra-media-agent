@@ -36,7 +36,7 @@ class GoogleSearchReachRecovery
         $previous = $this->preserveLegacyKeywordCompletion($campaign->search_delivery_state ?? []);
         $state = [...$previous, 'checked_at' => now()->toIso8601String(),
             'stale_after_hours' => (int) config('optimization.search_delivery.stale_after_hours', 3),
-            'mutation_allowed' => false, 'errors' => []];
+            'mutation_allowed' => false, 'keyword_bid_status' => null, 'errors' => []];
         try {
             if ((! $campaign->spend_safety_hold && $campaign->status !== CampaignStatus::Active) || $campaign->hasPassedEndDate()) {
                 return $this->save($campaign, [...$state, 'status' => 'paused',
@@ -92,6 +92,7 @@ class GoogleSearchReachRecovery
             if (($snapshot['status'] ?? null) !== 2 && ! $campaign->spend_safety_hold) {
                 return $this->save($campaign, [...$state, 'status' => 'paused', 'blocked_reason' => 'google_campaign_not_enabled']);
             }
+            $state['keyword_bid_status'] = $this->keywordBidStatus($snapshot);
             $fingerprint = $this->fingerprint($campaign, $snapshot);
             if (isset($previous['config_fingerprint']) && $previous['config_fingerprint'] !== $fingerprint) {
                 // No earlier metrics may certify a changed keyword/bid/targeting configuration.
@@ -241,7 +242,7 @@ class GoogleSearchReachRecovery
             // A remote write may precede a failed read-back. Keep its durable
             // attempt, so a retry cannot silently add the same keywords again.
             $state = $this->preserveLegacyKeywordCompletion([...$state, ...($campaign->fresh()->search_delivery_state ?? []),
-                'checked_at' => now()->toIso8601String()]);
+                'checked_at' => now()->toIso8601String(), 'keyword_bid_status' => null]);
             if ($this->keywordVerificationPending($state)) {
                 $state['repair']['errors'][] = ['code' => 'repair_readback_unavailable',
                     'message' => 'Repair read-back could not finish. Review the live keywords before retrying.'];
@@ -252,6 +253,31 @@ class GoogleSearchReachRecovery
             return $this->alertAndSave($campaign, [...$state, 'status' => 'unavailable',
                 'mutation_allowed' => false, 'blocked_reason' => 'search_delivery_check_unavailable']);
         }
+    }
+
+    /** Count positive criteria by Google resource only when the live status evidence is complete. */
+    private function keywordBidStatus(?array $snapshot): ?array
+    {
+        if (! is_array($snapshot['keywords'] ?? null)) {
+            return null;
+        }
+
+        $enabled = [];
+        foreach ($snapshot['keywords'] as $keyword) {
+            $status = $keyword['status'] ?? null;
+            $groupStatus = $keyword['ad_group_status'] ?? null;
+            if (in_array($status, ['PAUSED', 'REMOVED'], true) || in_array($groupStatus, ['PAUSED', 'REMOVED'], true)) {
+                continue;
+            }
+            $resource = $keyword['resource_name'] ?? null;
+            $reasons = $keyword['primary_status_reasons'] ?? null;
+            if ($status !== 'ENABLED' || $groupStatus !== 'ENABLED' || ! is_string($resource) || $resource === '' || ! is_array($reasons)) {
+                return null;
+            }
+            $enabled[$resource] = ($enabled[$resource] ?? false) || in_array('AD_GROUP_CRITERION_BELOW_FIRST_PAGE_BID', $reasons, true);
+        }
+
+        return ['enabled_keywords' => count($enabled), 'below_first_page_bid' => count(array_filter($enabled))];
     }
 
     private function keywordVerificationPending(array $state): bool
@@ -583,6 +609,7 @@ class GoogleSearchReachRecovery
             throw new \RuntimeException('Campaign was removed during reach diagnosis.');
         }
         $live = $this->inspect($fresh, CarbonImmutable::parse($state['evaluation_started_at']));
+        $state['keyword_bid_status'] = $this->keywordBidStatus($live);
         if (! $live || $this->fingerprint($fresh, $live) !== $state['config_fingerprint']) {
             return $this->alertAndSave($fresh, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'configuration_changed_during_diagnosis']);
         }
@@ -608,6 +635,7 @@ class GoogleSearchReachRecovery
         }
         // Forecasting may take time; new live settings or a newly approved hold invalidate this plan.
         $live = $this->inspect($fresh, CarbonImmutable::parse($state['evaluation_started_at']));
+        $state['keyword_bid_status'] = $this->keywordBidStatus($live);
         if (! $live || $this->fingerprint($fresh, $live) !== $state['config_fingerprint']) {
             return $this->alertAndSave($fresh, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'configuration_changed_during_diagnosis']);
         }
@@ -633,6 +661,7 @@ class GoogleSearchReachRecovery
         }
         $state['repair_attempts'][] = now()->toIso8601String();
         $state['reach_status'] = 'verifying';
+        $state['keyword_bid_status'] = null;
         $state['repair'] = ['started_at' => now()->toIso8601String(), 'added_keywords' => [], 'errors' => [],
             ...($bounded ? ['purpose' => 'bounded_expansion', 'baseline_fingerprint' => $state['config_fingerprint'],
                 'baseline_keyword_resources' => array_map(fn ($keyword) => $keyword['resource_name'] ?? $keyword['resource'] ?? null, $live['keywords']),
@@ -664,6 +693,7 @@ class GoogleSearchReachRecovery
             }
         }
         $after = $this->inspect($fresh, CarbonImmutable::parse($state['repair']['started_at']));
+        $state['keyword_bid_status'] = $this->keywordBidStatus($after);
         if (! $after) {
             throw new \RuntimeException('Keyword repair read-back is unavailable.');
         }
@@ -704,6 +734,7 @@ class GoogleSearchReachRecovery
         $repairAt = CarbonImmutable::parse($state['repair']['started_at']);
         // Original restart metrics cannot prove that newly added keywords helped.
         $after = $this->inspect($campaign, $repairAt);
+        $state['keyword_bid_status'] = $this->keywordBidStatus($after);
         if (! $after || ! isset($after['measurement']['impressions'])) {
             throw new \RuntimeException('Post-repair delivery verification is unavailable.');
         }
@@ -782,16 +813,19 @@ class GoogleSearchReachRecovery
         }
         $this->pauseNewKeywords($current->customer, $resources, true);
         $live = $this->inspect($current, CarbonImmutable::parse($state['repair']['started_at']));
+        $state['keyword_bid_status'] = $this->keywordBidStatus($live);
         $current = $current->fresh(['customer']);
         if (! $current || ! $live || ! $this->rollbackAuthorized($current, $live)
             || $this->fingerprint($current, $live) !== $state['config_fingerprint']) {
             return $this->alertAndSave($campaign, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'bounded_expansion_rollback_settings_changed']);
         }
+        $state['keyword_bid_status'] = null;
         $state['repair']['rollback'] = ['started_at' => now()->toIso8601String(), 'status' => 'pending',
             'resources' => $resources, 'automatic_replay_allowed' => false];
         $this->save($current, $state);
         $this->pauseNewKeywords($current->customer, $resources, false);
         $after = $this->inspect($current, CarbonImmutable::parse($state['repair']['started_at']));
+        $state['keyword_bid_status'] = $this->keywordBidStatus($after);
         $expected = $live;
         foreach ($expected['keywords'] as &$keyword) {
             if (in_array($keyword['resource_name'] ?? $keyword['resource'] ?? null, $resources, true)) {

@@ -66,7 +66,7 @@ class CheckGoogleSearchDelivery implements ShouldBeUnique, ShouldQueue
                 || in_array($effectiveReview['status'] ?? null, ['running', 'needs_review'], true)) {
                 // Do not let a repair's own changed fingerprint erase an unknown
                 // keyword/cost write, or launch a second repair over the first.
-                $state = [...$freshState, 'status' => 'needs_review', 'mutation_allowed' => false,
+                $state = [...$freshState, 'status' => 'needs_review', 'mutation_allowed' => false, 'keyword_bid_status' => null,
                     'blocked_reason' => $pendingCost ? 'cost_reduction_outcome_unverified' : 'partial_repair_unresolved'];
             } else {
                 $state = $recovery->check($campaign);

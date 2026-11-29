@@ -188,6 +188,55 @@ class GoogleSearchReachRecoveryTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_hourly_watchdog_counts_current_first_page_bid_reasons_once_per_enabled_criterion(): void
+    {
+        $campaign = $this->makeCampaign(true);
+        $snapshot = $this->snapshot();
+        $keyword = $snapshot['keywords'][0];
+        $reason = 'AD_GROUP_CRITERION_BELOW_FIRST_PAGE_BID';
+        $flagged = ['primary_status' => 'UNKNOWN', 'primary_status_reasons' => [$reason, $reason]] + $keyword;
+        $other = ['resource_name' => 'customers/1234567890/adGroupCriteria/10~2',
+            'primary_status_reasons' => ['AD_GROUP_CRITERION_LOW_QUALITY']] + $keyword;
+        $snapshot['keywords'] = [$flagged, $flagged, $other,
+            ['resource_name' => 'customers/1234567890/adGroupCriteria/10~3', 'status' => 'PAUSED'] + $flagged,
+            ['resource_name' => 'customers/1234567890/adGroupCriteria/11~1', 'ad_group_status' => 'PAUSED'] + $flagged];
+        $snapshot['negative_keywords'] = [['scope' => 'campaign'] + $flagged];
+        $watchdog = $this->watchdog($snapshot, $this->diagnosis());
+
+        $state = $watchdog->check($campaign);
+        $this->assertEquals(['enabled_keywords' => 2, 'below_first_page_bid' => 1], $campaign->fresh()->search_delivery_state['keyword_bid_status']);
+
+        $watchdog->snapshot['keywords'][0]['primary_status_reasons'] = [];
+        $watchdog->snapshot['keywords'][1]['primary_status_reasons'] = [];
+        $this->travel(1)->hour();
+        $next = $watchdog->check($campaign);
+        $this->assertEquals(['enabled_keywords' => 2, 'below_first_page_bid' => 0], $campaign->fresh()->search_delivery_state['keyword_bid_status']);
+        $this->assertSame($state['config_fingerprint'], $next['config_fingerprint']);
+        $this->assertSame($state['blocked_reason'], $next['blocked_reason']);
+        $this->assertSame([], $watchdog->added);
+
+        unset($watchdog->snapshot['keywords'][2]['primary_status_reasons']);
+        $this->assertNull($watchdog->check($campaign)['keyword_bid_status']);
+        $this->assertNull($campaign->fresh()->search_delivery_state['keyword_bid_status']);
+    }
+
+    public function test_missing_keyword_inventory_or_a_skipped_read_clears_the_observation_while_an_empty_inventory_is_known(): void
+    {
+        $campaign = $this->makeCampaign(true);
+        $snapshot = $this->rankSnapshot();
+        unset($snapshot['keywords']);
+        $watchdog = $this->watchdog($snapshot, $this->diagnosis());
+        $this->assertNull($watchdog->check($campaign)['keyword_bid_status']);
+
+        $watchdog->snapshot['keywords'] = [];
+        $this->assertEquals(['enabled_keywords' => 0, 'below_first_page_bid' => 0], $watchdog->check($campaign)['keyword_bid_status']);
+
+        $campaign->update(['status' => CampaignStatus::Paused]);
+        $readCount = $watchdog->inspectCount;
+        $this->assertNull($watchdog->check($campaign)['keyword_bid_status']);
+        $this->assertSame($readCount, $watchdog->inspectCount);
+    }
+
     public function test_initial_hours_save_reach_warning_without_claiming_a_stall_or_sending_alert(): void
     {
         $campaign = $this->makeCampaign(true);

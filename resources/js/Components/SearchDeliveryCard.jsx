@@ -177,6 +177,10 @@ export default function SearchDeliveryCard({ campaign }) {
     const status = searchDeliveryStatus(state, now);
     if (!status) return null;
     const measurement = state.measurement || {};
+    const enabledKeywords = state.keyword_bid_status?.enabled_keywords;
+    const belowFirstPageBid = state.keyword_bid_status?.below_first_page_bid;
+    const hasKeywordBidCounts = Number.isSafeInteger(enabledKeywords) && enabledKeywords > 0
+        && Number.isSafeInteger(belowFirstPageBid) && belowFirstPageBid >= 0 && belowFirstPageBid <= enabledKeywords;
     const waitingForReportingHours = observedNumber(measurement.complete_hours) === 0
         && validTime(measurement.from) && validTime(measurement.through)
         && Date.parse(measurement.from) > Date.parse(measurement.through);
@@ -231,6 +235,9 @@ export default function SearchDeliveryCard({ campaign }) {
                 ? <p className="mt-1 text-xs text-gray-600">Waiting for complete reporting hours after the latest change.</p>
                 : <p className="mt-1 text-xs text-gray-600">From <Time value={measurement.from} /> through <Time value={measurement.through} />.</p>}
             {observedNumber(measurement.complete_hours) !== null && <p className="mt-1 text-xs text-gray-600">{measuredCount(measurement.complete_hours)} complete reporting hours. Recent Google figures can still change.</p>}
+            {hasKeywordBidCounts && <p className="mt-2 text-sm text-gray-700">
+                At the last check, Google flagged {measuredCount(belowFirstPageBid)} of {measuredCount(enabledKeywords)} enabled keywords for bids below its first-page estimates.
+            </p>}
             <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
                 {[['Impressions', measuredCount(measurement.impressions)], ['Clicks', measuredCount(measurement.clicks)],
                     ['Ad spend', measuredSpend(measurement.cost_micros, state.currency_code)], ['Recorded conversions', measuredCount(measurement.conversions)]].map(([name, value]) => <div key={name}>
