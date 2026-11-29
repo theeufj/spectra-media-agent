@@ -75,6 +75,9 @@ class PlatformFunding
         $result['permissions'] = $platform === 'google' ? 'verified' : 'ad_account_verified';
         $agencySources = config("billing.agency_funding_sources.{$platform}", []);
         $payer = in_array($proof['source'], $agencySources, true) ? 'agency' : null;
+        if (! $payer && $platform === 'google' && app(HouseGoogleDirectPayer::class)->recognizes($customer, $account, $proof)) {
+            $payer = 'customer';
+        }
         if (! $payer && $platform === 'google' && $agencySources !== []
             && $customer->google_ads_link_status === 'active' && $customer->grandfathered_google_payer_account === $account) {
             $payer = 'customer';
