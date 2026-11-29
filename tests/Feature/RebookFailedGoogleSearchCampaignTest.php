@@ -91,6 +91,7 @@ class RebookFailedGoogleSearchCampaignTest extends TestCase
                 'target_cents' => 15400, 'held_cents' => 0, 'charge_cents' => 0, 'status' => 'held',
             ]),
             'different launch' => $launchId = Str::uuid()->toString(),
+            default => $this->fail("Unknown test obstacle: {$obstacle}"),
         };
 
         try {
