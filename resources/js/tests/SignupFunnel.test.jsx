@@ -48,7 +48,7 @@ beforeEach(() => {
     events = [];
     vi.stubGlobal('gtag', vi.fn());
     vi.stubGlobal('fetch', vi.fn((path, options) => {
-        if (path === '/api/demo/generate-full') return preview();
+        if (path === '/api/demo/generate-full') return preview(JSON.parse(options.body));
         if (path === '/funnel/stages') {
             events.push(JSON.parse(options.body));
         }
@@ -141,6 +141,62 @@ describe('owned first-party signup funnel', () => {
         expect(events).not.toContainEqual({ stage: 'save_clicked' });
     });
 
+    it('helps a visitor correct an empty or malformed address and preview a bare domain', async () => {
+        preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
+        render(<WebsiteAdPreview measureFunnel />);
+        const input = screen.getByLabelText('Your website URL');
+        const button = screen.getByRole('button', { name: 'Preview my Google ad' });
+
+        fireEvent.click(button);
+        expect(screen.getByRole('alert')).toHaveTextContent('Enter your website address');
+        expect(input).toHaveFocus();
+        expect(input).toHaveAttribute('aria-invalid', 'true');
+        expect(input).toHaveAccessibleDescription(/Enter your website address/);
+
+        fireEvent.change(input, { target: { value: 'not a website' } });
+        expect(screen.queryByRole('alert')).toBeNull();
+        fireEvent.click(button);
+        expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid website address');
+        expect(preview).not.toHaveBeenCalled();
+        expect(events).not.toContainEqual({ stage: 'preview_submitted' });
+
+        fireEvent.change(input, { target: { value: ' business.example ' } });
+        expect(input).not.toHaveAttribute('aria-invalid');
+        expect(screen.queryByRole('alert')).toBeNull();
+        fireEvent.click(button);
+        expect(preview).toHaveBeenCalledExactlyOnceWith({ url: 'https://business.example' });
+        expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
+        expect(screen.getByRole('link', { name: 'Save this ad draft' })).toBeVisible();
+        expect(events).toEqual([
+            { stage: 'landing_visible' }, { stage: 'preview_started' }, { stage: 'preview_failed', reason: 'validation' },
+            { stage: 'preview_submitted' }, { stage: 'preview_succeeded' },
+        ]);
+    });
+
+    it('lets a visitor correct a server-rejected address and submit it again', async () => {
+        preview.mockResolvedValueOnce(new globalThis.Response(
+            '{"errors":{"url":["That address does not look like a reachable public website."]}}',
+            { status: 422 },
+        )).mockResolvedValueOnce(new globalThis.Response(JSON.stringify(completed)));
+        render(<WebsiteAdPreview measureFunnel />);
+        const input = screen.getByLabelText('Your website URL');
+        const button = screen.getByRole('button', { name: 'Preview my Google ad' });
+
+        fireEvent.change(input, { target: { value: 'typo.example' } });
+        fireEvent.click(button);
+        expect(await screen.findByRole('alert')).toHaveTextContent('reachable public website');
+        expect(input).toBeEnabled();
+        expect(input).toHaveFocus();
+        expect(input).toHaveValue('typo.example');
+
+        fireEvent.change(input, { target: { value: website } });
+        expect(screen.queryByRole('alert')).toBeNull();
+        fireEvent.click(button);
+        expect(preview.mock.calls).toEqual([[{ url: 'https://typo.example' }], [{ url: website }]]);
+        expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
+        expect(events).toContainEqual({ stage: 'preview_succeeded' });
+    });
+
     it('records the pricing page signup link without requiring a preview', () => {
         render(<Pricing tenant={tenant} publicContent={{ sections: [], links: [] }} plans={[{
             id: 1, slug: 'starter', price_cents: 9900, is_active: true, billing_interval: 'month',
@@ -150,10 +206,11 @@ describe('owned first-party signup funnel', () => {
     });
 
     it.each([
-        [422, 'validation'], [429, 'rate_limited'], [503, 'unavailable'], ['timeout', 'timeout'], ['offline', 'network'],
+        [422, 'validation'], ['422-generation', 'unavailable'], [429, 'rate_limited'], [503, 'unavailable'], ['timeout', 'timeout'], ['offline', 'network'],
     ])('reports a bounded reason for %s and leaves the signup action available', async (failure, expected) => {
         if (failure === 'timeout') preview.mockRejectedValue(new globalThis.DOMException('Private detail', 'AbortError'));
         else if (failure === 'offline') preview.mockRejectedValue(new TypeError('Private network detail'));
+        else if (failure === '422-generation') preview.mockResolvedValue(new globalThis.Response('{"success":false,"errors":{"url":["We could not finish the ad preview. Try again in a moment."]}}', { status: 422 }));
         else preview.mockResolvedValue(new globalThis.Response('{"errors":{"email":["Provided private value"]}}', { status: failure }));
         render(<WebsiteAdPreview measureFunnel />);
         fireEvent.submit(fillPreview());

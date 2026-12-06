@@ -9,9 +9,22 @@ import { fetchJson, HttpError } from '@/utils/http';
 function previewFailureReason(error) {
     if (error.name === 'AbortError') return 'timeout';
     if (error instanceof TypeError) return 'network';
-    if (error.status === 422) return 'validation';
+    if (error.status === 422 && error.body?.success !== false) return 'validation';
     if (error.status === 429) return 'rate_limited';
     return 'unavailable';
+}
+
+function websiteAddress(value) {
+    const address = /^https?:\/\//i.test(value) ? value : 'https://' + value;
+    if (address.length > 255 || /[\s\\]/.test(address)) return null;
+
+    try {
+        const { hostname, username, password } = new URL(address);
+        const hasPublicAddressFormat = hostname.replace(/\.$/, '').includes('.') || hostname.startsWith('[');
+        return hasPublicAddressFormat && !username && !password ? address : null;
+    } catch {
+        return null;
+    }
 }
 
 export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
@@ -25,6 +38,7 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
     });
     const demoRequest = useRef(null);
     const previewCard = useRef(null);
+    const websiteInput = useRef(null);
     useEffect(() => {
         // On a direct ad visit the fragment arrives before React mounts its target.
         if (window.location.hash === '#build-my-ads') {
@@ -42,18 +56,25 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
             previewCard.current?.scrollIntoView?.({ block: 'start' });
         }
     }, [result]);
+    useEffect(() => {
+        if (error?.field) websiteInput.current?.focus();
+    }, [error]);
 
     const handleDemoSubmit = async e => {
         e.preventDefault();
         if (demoRequest.current) return;
         recordStage('preview_started');
-        if (!url.trim()) {
+        const value = url.trim();
+        const website = value && websiteAddress(value);
+        if (!website) {
             recordStage('preview_failed', 'validation');
-            setError('Enter your website address to build a preview.');
+            setError({
+                field: true,
+                message: value ? 'Enter a valid website address, like yourbusiness.com.' : 'Enter your website address to get a preview.',
+            });
             return;
         }
         recordStage('preview_submitted');
-        const website = /^https?:\/\//i.test(url.trim()) ? url.trim() : 'https://' + url.trim();
         const controller = new AbortController();
         demoRequest.current = controller;
         const timeout = setTimeout(() => controller.abort(), 180000);
@@ -67,18 +88,19 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
             if (demoRequest.current !== controller) return;
             if (data?.success !== true || !data.url || !hasUsableAd(data.ad_copy)) {
                 recordStage('preview_failed', 'unavailable');
-                setError('We could not create a complete ad from this page. Try the page that describes your product or service.');
+                setError({ message: 'We could not create a complete ad from this page. Try the page that describes your product or service.' });
                 return;
             }
             setResult(data);
             trackConversion('try_now');
         } catch (err) {
             if (demoRequest.current !== controller) return;
-            recordStage('preview_failed', previewFailureReason(err));
-            const validation = err instanceof HttpError ? Object.values(err.body?.errors ?? {}).flat()[0] : null;
+            const reason = previewFailureReason(err);
+            recordStage('preview_failed', reason);
+            const addressMessage = err instanceof HttpError ? err.body?.errors?.url?.[0] : null;
             const message = err.status === 429 ? 'Too many previews were requested. Please wait a minute and retry.'
-                : validation || (err.name === 'AbortError' ? 'The preview took longer than expected. Please retry.' : 'We could not finish your preview. Please retry.');
-            setError(message);
+                : addressMessage || (err.name === 'AbortError' ? 'The preview took longer than expected. Please retry.' : 'We could not finish your preview. Please retry.');
+            setError({ message, field: reason === 'validation' });
         } finally {
             clearTimeout(timeout);
             if (demoRequest.current === controller) {
@@ -99,26 +121,32 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
         <Hero {...hero}>
             <div id="build-my-ads" ref={previewCard} className="scroll-mt-20 rounded-xl border border-gray-200 bg-white p-4 text-left shadow-lg">
                 <p className="mb-3 text-sm text-gray-600">Enter your website to see a Google Search ad written for your business. You can save the draft after you read it.</p>
-                <form aria-label="Preview my Google ad" aria-busy={loading}
-                    onChange={() => recordStage('preview_started')}
-                    onInvalidCapture={() => {
-                        recordStage('preview_started');
-                        recordStage('preview_failed', 'validation');
-                    }}
+                <form aria-label="Preview my Google ad" aria-busy={loading} noValidate
                     onSubmit={handleDemoSubmit} className="flex flex-col gap-3">
-                    <div className="flex flex-col gap-3 sm:flex-row">
-                        <label htmlFor="demo-url" className="sr-only">Your website URL</label>
-                        <input
-                            autoComplete="url" inputMode="url" maxLength={255}
-                            id="demo-url"
-                            type="text"
-                            required
-                            value={url}
-                            onChange={e => setUrl(e.target.value)}
-                            placeholder="Enter your website URL..."
-                            className="flex-1 rounded-md border-gray-300 py-3 shadow-sm focus:border-brand-dark focus:ring-brand-dark"
-                            disabled={loading}
-                        />
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                        <div className="min-w-0 flex-1">
+                            <label htmlFor="demo-url" className="sr-only">Your website URL</label>
+                            <input
+                                ref={websiteInput}
+                                autoComplete="url" autoCapitalize="none" spellCheck={false} inputMode="url" enterKeyHint="go" maxLength={255}
+                                id="demo-url"
+                                type="text"
+                                required
+                                value={url}
+                                onChange={e => {
+                                    setUrl(e.target.value);
+                                    setError(null);
+                                    recordStage('preview_started');
+                                }}
+                                aria-invalid={error?.field || undefined}
+                                aria-describedby={error?.field ? 'demo-url-error demo-url-hint' : 'demo-url-hint'}
+                                placeholder="yourbusiness.com"
+                                className={`w-full rounded-md py-3 text-base shadow-sm focus:border-brand-dark focus:ring-brand-dark ${error?.field ? 'border-red-600' : 'border-gray-300'}`}
+                                disabled={loading}
+                            />
+                            <p id="demo-url-hint" className="mt-1 text-sm text-gray-600">Paste a full link or enter a domain like yourbusiness.com.</p>
+                            {error?.field && <p id="demo-url-error" role="alert" className="mt-1 text-sm text-red-700">{error.message}</p>}
+                        </div>
                         <button
                             type="submit"
                             disabled={loading}
@@ -128,7 +156,7 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
                         </button>
                     </div>
                 </form>
-                {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+                {error && !error.field && <p role="alert" className="mt-2 text-sm text-red-700">{error.message}</p>}
                 {loading && (
                     <div className="mt-4">
                         <p role="status" className="text-center text-sm font-medium text-brand-darker">Reading your site and preparing an ad preview. This can take a few minutes.</p>
