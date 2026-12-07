@@ -40,7 +40,7 @@ class SaveWebsiteAdPreviewTest extends TestCase
         config(['services.cloudflare.turnstile_site_key' => null, 'services.cloudflare.turnstile_secret_key' => null]);
     }
 
-    private function fakePreview(array $copy = self::COPY): void
+    private function fakePreview(array $copy = self::COPY, int $expectedRequests = 1): void
     {
         Http::fake(['https://93.184.216.34/*' => Http::response(
             '<!doctype html><html><head><title>Acme Plumbing</title></head><body><h1>Acme Plumbing</h1><p>We repair leaking taps and pipes in homes across Brisbane. Contact us to arrange a quote from a licensed plumber.</p></body></html>'
@@ -48,7 +48,7 @@ class SaveWebsiteAdPreviewTest extends TestCase
         $this->mock(BrandGuidelineExtractorService::class)->shouldNotReceive('analyzeVisualStyle');
         $this->mock(CampaignForecastPreview::class)->shouldNotReceive('forUrl');
         $gemini = $this->createMock(GeminiService::class);
-        $gemini->expects($this->once())->method('generateContent')->willReturn(['text' => json_encode($copy, JSON_THROW_ON_ERROR)]);
+        $gemini->expects($this->exactly($expectedRequests))->method('generateContent')->willReturn(['text' => json_encode($copy, JSON_THROW_ON_ERROR)]);
         $this->app->instance(GeminiService::class, $gemini);
     }
 
@@ -65,6 +65,33 @@ class SaveWebsiteAdPreviewTest extends TestCase
             ->where('previewUrl', self::WEBSITE)->where('previewUnavailable', false)->missing('previewToken'));
 
         return $response->viewData('page')['props']['previewReference'];
+    }
+
+    public function test_funnel_events_do_not_consume_the_preview_generation_quota(): void
+    {
+        $this->fakePreview(expectedRequests: 3);
+        $this->continueInBrowser($this->get(self::FLAGSHIP.'/')->assertOk());
+        $this->withCredentials();
+        $journey = session('sitetospend_signup_journey');
+        $this->assertIsString($journey);
+
+        foreach ([
+            ['stage' => 'landing_visible'],
+            ['stage' => 'preview_started'],
+            ['stage' => 'preview_failed', 'reason' => 'validation'],
+            ['stage' => 'preview_submitted'],
+        ] as $event) {
+            $this->postJson(self::FLAGSHIP.'/funnel/stages', $event)->assertNoContent();
+        }
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $journey, 'stage' => 'preview_submitted']);
+
+        for ($request = 0; $request < 3; $request++) {
+            $this->postJson(self::FLAGSHIP.'/api/demo/generate-full', ['url' => self::WEBSITE])
+                ->assertOk()->assertJsonPath('ad_copy', self::COPY);
+        }
+
+        $this->postJson(self::FLAGSHIP.'/api/demo/generate-full', ['url' => self::WEBSITE])->assertTooManyRequests();
+        $this->postJson(self::FLAGSHIP.'/funnel/stages', ['stage' => 'preview_succeeded'])->assertNoContent();
     }
 
     public function test_the_flagship_preview_works_without_contact_and_survives_verification_and_workspace_creation(): void

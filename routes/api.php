@@ -25,8 +25,8 @@ Route::middleware('throttle:600,1')->group(function () {
 Route::post('/outcomes/{strategy}', [\App\Http\Controllers\CampaignOutcomeController::class, 'record'])
     ->whereUuid('strategy')->middleware('throttle:120,1')->name('outcomes.record');
 
-// Demo Endpoint (Rate limited)
-Route::middleware(['web', 'throttle:3,1'])->group(function () {
+// Preview generation has its own quota so funnel events cannot exhaust it.
+Route::middleware(['web', 'throttle:3,1,ad-preview:'])->group(function () {
     Route::post('/demo/generate-full', [\App\Http\Controllers\Api\DemoController::class, 'generateFull'])
         ->name('demo.generate-full');
 });
