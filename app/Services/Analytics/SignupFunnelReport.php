@@ -31,6 +31,53 @@ class SignupFunnelReport
         'paid_subscription' => 'signup_completed',
     ];
 
+    /** Count each journey on the Sydney day of its first mobile address error. Recovery may occur later. */
+    public function mobileValidation(string $sydneyDate): array
+    {
+        $start = CarbonImmutable::parse($sydneyDate, 'Australia/Sydney')->startOfDay();
+        $asOf = CarbonImmutable::now('UTC')->toIso8601String();
+        // Each (journey_id, stage) is unique. A later milestone can only join through its prerequisite.
+        $rows = DB::table('signup_funnel_stages as invalid')
+            ->join('signup_funnel_journeys as j', 'j.id', '=', 'invalid.journey_id')
+            ->where(fn ($query) => $query->where('j.entry_surface', 'home_preview')
+                ->orWhereExists(fn ($visit) => $visit->selectRaw('1')
+                    ->from('signup_funnel_stages as home')
+                    ->whereColumn('home.journey_id', 'invalid.journey_id')
+                    ->where('home.stage', 'home_preview_viewed')
+                    ->whereRaw('(home.occurred_at, home.id) < (invalid.occurred_at, invalid.id)')))
+            ->where('invalid.stage', 'mobile_website_invalid')
+            ->whereIn('invalid.reason', SignupFunnel::MOBILE_WEBSITE_VALIDATION_REASONS)
+            ->where('invalid.occurred_at', '>=', $start->toIso8601String())
+            ->where('invalid.occurred_at', '<', $start->addDay()->toIso8601String())
+            ->where('invalid.occurred_at', '<=', $asOf)
+            ->leftJoin('signup_funnel_stages as corrected', fn ($join) => $join
+                ->on('corrected.journey_id', '=', 'invalid.journey_id')
+                ->where('corrected.stage', 'mobile_website_corrected')
+                ->whereRaw('(corrected.occurred_at, corrected.id) > (invalid.occurred_at, invalid.id)')
+                ->where('corrected.occurred_at', '<=', $asOf))
+            ->leftJoin('signup_funnel_stages as shown', fn ($join) => $join
+                ->on('shown.journey_id', '=', 'corrected.journey_id')
+                ->where('shown.stage', 'mobile_recovery_shown')
+                ->whereRaw('(shown.occurred_at, shown.id) > (corrected.occurred_at, corrected.id)')
+                ->where('shown.occurred_at', '<=', $asOf))
+            ->groupBy('invalid.reason')
+            ->select('invalid.reason')
+            ->selectRaw('COUNT(*) AS affected, COUNT(corrected.id) AS corrected, COUNT(shown.id) AS displayed')
+            ->get();
+
+        $totals = ['affected' => 0, 'corrected' => 0, 'displayed' => 0];
+        $byReason = array_fill_keys(SignupFunnel::MOBILE_WEBSITE_VALIDATION_REASONS, $totals);
+        foreach ($rows as $row) {
+            foreach (array_keys($totals) as $metric) {
+                $count = (int) $row->{$metric};
+                $byReason[$row->reason][$metric] = $count;
+                $totals[$metric] += $count;
+            }
+        }
+
+        return ['sydney_date' => $start->toDateString(), 'as_of' => $asOf, 'by_reason' => $byReason, 'totals' => $totals];
+    }
+
     public function summary(array $filters = []): array
     {
         $asOf = CarbonImmutable::now('UTC');

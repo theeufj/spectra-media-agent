@@ -18,6 +18,10 @@ class SignupFunnel
 
     private const WEBSITE_VALIDATION_REASONS = ['website_empty', 'website_format', 'website_too_long'];
 
+    public const MOBILE_WEBSITE_VALIDATION_REASONS = [...self::WEBSITE_VALIDATION_REASONS, 'website_rejected'];
+
+    private const MOBILE_WEBSITE_STAGES = ['mobile_website_invalid', 'mobile_website_corrected', 'mobile_recovery_shown'];
+
     public const CLIENT_REASONS = ['validation', 'rate_limited', 'timeout', 'network', 'unavailable', 'oauth_cancelled', 'unknown', ...self::WEBSITE_VALIDATION_REASONS];
 
     private const SESSION_KEY = 'sitetospend_signup_journey';
@@ -74,8 +78,12 @@ class SignupFunnel
 
                 return;
             }
-            if (DB::table('signup_funnel_journeys')->where('id', $id)->exists()) {
+            $journey = DB::table('signup_funnel_journeys')->where('id', $id)->first(['entry_surface']);
+            if ($journey !== null) {
                 $this->write($id, $stage);
+                if ($journey->entry_surface !== 'home_preview' && $this->entrySurface($request) === 'home_preview') {
+                    $this->write($id, 'home_preview_viewed');
+                }
             } else {
                 // The old session can still be in flight after opt-out or pruning.
                 $request->session()->put(self::SESSION_KEY, false);
@@ -123,6 +131,10 @@ class SignupFunnel
 
     public static function validClientStage(mixed $stage, mixed $reason): bool
     {
+        if (in_array($stage, self::MOBILE_WEBSITE_STAGES, true)) {
+            return in_array($reason, self::MOBILE_WEBSITE_VALIDATION_REASONS, true);
+        }
+
         if (in_array($reason, self::WEBSITE_VALIDATION_REASONS, true)) {
             return $stage === 'preview_failed';
         }
@@ -143,14 +155,42 @@ class SignupFunnel
             'signup_started', 'signup_failed' => ['signup_viewed'],
             default => ['landing_view'],
         };
-        $this->observe(function () use ($id, $stage, $reason, $views) {
+        $this->observe(function () use ($request, $id, $stage, $reason, $views) {
             if (DB::table('signup_funnel_stages')->where('journey_id', $id)->whereIn('stage', $views)->exists()) {
+                if (in_array($stage, self::MOBILE_WEBSITE_STAGES, true)) {
+                    $this->recordMobileWebsiteStage($request, $id, $stage, $reason);
+
+                    return;
+                }
                 if ($stage === 'preview_succeeded') {
                     $this->write($id, 'landing_visible');
                 }
                 $this->write($id, $stage, $reason);
             }
         });
+    }
+
+    private function recordMobileWebsiteStage(Request $request, string $id, string $stage, ?string $reason): void
+    {
+        $isPhone = $request->header('Sec-CH-UA-Mobile') === '?1'
+            || preg_match('/\b(iPhone|iPod|Windows Phone|IEMobile|Opera Mini)\b|\bAndroid\b.*\bMobile\b/i', (string) $request->userAgent());
+        if (! $isPhone) {
+            return;
+        }
+
+        $enteredOnHome = DB::table('signup_funnel_journeys')->where('id', $id)->where('entry_surface', 'home_preview')->exists();
+        if (! $enteredOnHome && ! DB::table('signup_funnel_stages')->where('journey_id', $id)->where('stage', 'home_preview_viewed')->exists()) {
+            return;
+        }
+
+        // A later beacon can arrive first. Its bounded reason and the browser's
+        // recovery check establish the earlier milestones without keeping addresses.
+        foreach (self::MOBILE_WEBSITE_STAGES as $milestone) {
+            $this->write($id, $milestone, $reason);
+            if ($milestone === $stage) {
+                break;
+            }
+        }
     }
 
     public function registrationSubmitted(Request $request): void

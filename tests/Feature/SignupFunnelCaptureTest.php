@@ -20,6 +20,8 @@ class SignupFunnelCaptureTest extends TestCase
 
     private const PAID = '/?utm_source=google&utm_medium=performance_max&utm_campaign=spectra_9&utm_content=strategy_11';
 
+    private const MOBILE_RECOVERY_STAGES = ['mobile_website_invalid', 'mobile_website_corrected', 'mobile_recovery_shown'];
+
     private function visit(string $path): TestResponse
     {
         $res = $this->get(self::SITE.$path);
@@ -78,6 +80,105 @@ class SignupFunnelCaptureTest extends TestCase
             'stage' => 'preview_failed',
             'reason' => 'website_empty',
         ]);
+    }
+
+    public function test_phone_website_correction_retains_the_first_validation_reason(): void
+    {
+        $this->withHeader('Sec-CH-UA-Mobile', '?1')->visit('/')->assertOk();
+        $id = $this->currentJourneyId();
+
+        $this->stage('mobile_website_invalid', ['reason' => 'website_empty'])->assertNoContent();
+        $this->stage('mobile_website_invalid', ['reason' => 'website_format'])->assertNoContent();
+        $this->stage('mobile_website_corrected', ['reason' => 'website_empty'])->assertNoContent();
+
+        $this->assertDatabaseHas('signup_funnel_stages', [
+            'journey_id' => $id, 'stage' => 'mobile_website_invalid', 'reason' => 'website_empty',
+        ]);
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'mobile_website_corrected']);
+        $this->assertDatabaseMissing('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'mobile_recovery_shown']);
+    }
+
+    public function test_out_of_order_and_replayed_phone_events_record_one_ordered_recovery(): void
+    {
+        // Safari does not send the mobile client hint.
+        $this->withHeader('User-Agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1')
+            ->visit('/')->assertOk();
+        $id = $this->currentJourneyId();
+
+        $this->stage('mobile_recovery_shown', ['reason' => 'website_rejected'])->assertNoContent();
+        $initial = DB::table('signup_funnel_stages')->where('journey_id', $id)
+            ->whereIn('stage', self::MOBILE_RECOVERY_STAGES)->orderBy('occurred_at')->orderBy('id')
+            ->pluck('reason', 'stage')->all();
+        $this->assertSame(self::MOBILE_RECOVERY_STAGES, array_keys($initial));
+        $this->assertSame('website_rejected', $initial['mobile_website_invalid']);
+
+        $this->travel(1)->minutes();
+        foreach (self::MOBILE_RECOVERY_STAGES as $stage) {
+            $this->stage($stage, ['reason' => 'website_too_long'])->assertNoContent();
+        }
+
+        $this->assertSame($initial, DB::table('signup_funnel_stages')->where('journey_id', $id)
+            ->whereIn('stage', self::MOBILE_RECOVERY_STAGES)->orderBy('occurred_at')->orderBy('id')
+            ->pluck('reason', 'stage')->all());
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('outsideMobileHomepage')]
+    public function test_recovery_events_are_ignored_outside_phone_homepage_journeys(string $path, array $headers): void
+    {
+        $this->withHeaders($headers)->visit($path)->assertOk();
+        $id = $this->currentJourneyId();
+
+        foreach (self::MOBILE_RECOVERY_STAGES as $stage) {
+            $this->stage($stage, ['reason' => 'website_format'])->assertNoContent();
+            $this->assertDatabaseMissing('signup_funnel_stages', ['journey_id' => $id, 'stage' => $stage]);
+        }
+    }
+
+    public function test_phone_journey_can_recover_on_the_homepage_after_entering_via_pricing(): void
+    {
+        $this->withHeader('Sec-CH-UA-Mobile', '?1')->visit('/pricing')->assertOk();
+        $id = $this->currentJourneyId();
+        $this->visit('/')->assertOk();
+
+        $this->stage('mobile_recovery_shown', ['reason' => 'website_format'])->assertNoContent();
+
+        $this->assertDatabaseHas('signup_funnel_journeys', ['id' => $id, 'entry_surface' => 'pricing']);
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'home_preview_viewed']);
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'mobile_recovery_shown']);
+    }
+
+    public static function outsideMobileHomepage(): array
+    {
+        return [
+            'desktop homepage' => ['/', ['Sec-CH-UA-Mobile' => '?0', 'User-Agent' => 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36']],
+            'phone pricing entry' => ['/pricing', ['Sec-CH-UA-Mobile' => '?1']],
+        ];
+    }
+
+    public function test_mobile_recovery_rejects_unbounded_reasons_and_website_values(): void
+    {
+        $this->withHeader('Sec-CH-UA-Mobile', '?1')->visit('/')->assertOk();
+        $id = $this->currentJourneyId();
+
+        foreach (self::MOBILE_RECOVERY_STAGES as $stage) {
+            $this->stage($stage)->assertUnprocessable();
+            $this->stage($stage, ['reason' => 'private.example'])->assertUnprocessable();
+            $this->stage($stage, ['reason' => 'website_format', 'url' => 'private.example'])->assertUnprocessable();
+            $this->assertDatabaseMissing('signup_funnel_stages', ['journey_id' => $id, 'stage' => $stage]);
+        }
+    }
+
+    public function test_mobile_recovery_cannot_recreate_a_journey_after_privacy_opt_out(): void
+    {
+        $this->withHeader('Sec-CH-UA-Mobile', '?1')->visit('/')->assertOk();
+        $id = $this->currentJourneyId();
+        $this->stage('mobile_website_invalid', ['reason' => 'website_empty'])->assertNoContent();
+        $this->withHeader('Sec-GPC', '1')->stage('mobile_website_corrected', ['reason' => 'website_empty'])->assertNoContent();
+        $this->flushHeaders();
+        $this->withHeader('Sec-CH-UA-Mobile', '?1')->stage('mobile_recovery_shown', ['reason' => 'website_empty'])->assertNoContent();
+
+        $this->assertDatabaseMissing('signup_funnel_journeys', ['id' => $id]);
+        $this->assertDatabaseMissing('signup_funnel_stages', ['journey_id' => $id]);
     }
 
     public function test_endpoint_requires_a_real_landing_and_rejects_fabricated_server_stages_private_fields_and_cross_site_requests(): void

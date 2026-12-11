@@ -33,8 +33,11 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
     const [error, setError] = useState(null);
+    const [recoveredFrom, setRecoveredFrom] = useState(null);
+    const lastRejectedWebsite = useRef(null);
     const recordStage = useSignupFunnel(measureFunnel, {
         landing: true,
+        recoveredFrom,
         previewDisplayed: typeof result?.preview_token === 'string' && result.preview_token.trim().length > 0,
     });
     const demoRequest = useRef(null);
@@ -61,6 +64,12 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
         if (error?.field) websiteInput.current?.focus();
     }, [error]);
 
+    const rememberRejectedWebsite = (reason, address) => {
+        const firstReason = lastRejectedWebsite.current?.reason ?? reason;
+        lastRejectedWebsite.current = { reason: firstReason, address };
+        recordStage('mobile_website_invalid', firstReason);
+    };
+
     const handleDemoSubmit = async e => {
         e.preventDefault();
         if (demoRequest.current) return;
@@ -80,10 +89,14 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
             }
             websiteInput.current.focus();
             recordStage('preview_failed', reason);
+            rememberRejectedWebsite(reason, website || value);
             setError({ field: true, message });
             return;
         }
+        const rejection = lastRejectedWebsite.current;
+        const correctedFrom = rejection && rejection.address !== website ? rejection.reason : null;
         recordStage('preview_submitted');
+        if (correctedFrom) recordStage('mobile_website_corrected', correctedFrom);
         const controller = new AbortController();
         demoRequest.current = controller;
         const timeout = setTimeout(() => controller.abort(), 180000);
@@ -100,12 +113,14 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
                 setError({ message: 'We could not create a complete ad from this page. Try the page that describes your product or service.' });
                 return;
             }
+            setRecoveredFrom(correctedFrom);
             setResult(data);
             trackConversion('try_now');
         } catch (err) {
             if (demoRequest.current !== controller) return;
             const reason = previewFailureReason(err);
             recordStage('preview_failed', reason);
+            if (reason === 'validation') rememberRejectedWebsite('website_rejected', website);
             const addressMessage = err instanceof HttpError ? err.body?.errors?.url?.[0] : null;
             const message = err.status === 429 ? 'Too many previews were requested. Please wait a minute and retry.'
                 : addressMessage || (err.name === 'AbortError' ? 'The preview took longer than expected. Please retry.' : 'We could not finish your preview. Please retry.');

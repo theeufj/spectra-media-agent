@@ -5,21 +5,21 @@ export function isFunnelGuest(tenant, auth) {
     return tenant?.key === 'sitetospend' && !auth?.user;
 }
 
-function useVisibleStage(recordStage, stage, active) {
+function useVisibleStage(recordStage, stage, active, reason) {
     useEffect(() => {
         if (!active) return;
         const recordWhenVisible = () => {
             if (document.visibilityState !== 'visible') return;
-            recordStage(stage);
+            recordStage(stage, reason);
             document.removeEventListener('visibilitychange', recordWhenVisible);
         };
         document.addEventListener('visibilitychange', recordWhenVisible);
         recordWhenVisible();
         return () => document.removeEventListener('visibilitychange', recordWhenVisible);
-    }, [recordStage, stage, active]);
+    }, [recordStage, stage, active, reason]);
 }
 
-export function useSignupFunnel(enabled, { landing = false, previewDisplayed = false } = {}) {
+export function useSignupFunnel(enabled, { landing = false, previewDisplayed = false, recoveredFrom = null } = {}) {
     const reported = useRef(new Set());
     const recordStage = useCallback((stage, reason) => {
         const key = reason ? stage + ':' + reason : stage;
@@ -36,6 +36,7 @@ export function useSignupFunnel(enabled, { landing = false, previewDisplayed = f
 
     useVisibleStage(recordStage, 'landing_visible', enabled && landing);
     useVisibleStage(recordStage, 'preview_succeeded', enabled && previewDisplayed);
+    useVisibleStage(recordStage, 'mobile_recovery_shown', enabled && previewDisplayed && !!recoveredFrom, recoveredFrom);
 
     useEffect(() => {
         if (!enabled || !landing) return;
