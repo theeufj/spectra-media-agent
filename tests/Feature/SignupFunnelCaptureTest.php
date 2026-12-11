@@ -64,6 +64,22 @@ class SignupFunnelCaptureTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_preview_validation_captures_the_first_bounded_reason_without_the_address(): void
+    {
+        $this->visit('/')->assertOk();
+        $this->stage('preview_failed', ['reason' => 'website_format', 'url' => 'private.example'])->assertUnprocessable();
+        $this->stage('signup_failed', ['reason' => 'website_format'])->assertUnprocessable();
+        $this->stage('preview_failed', ['reason' => 'website_empty'])->assertNoContent();
+        $this->stage('preview_failed', ['reason' => 'website_format'])->assertNoContent();
+        $this->stage('preview_failed', ['reason' => 'website_too_long'])->assertNoContent();
+
+        $this->assertDatabaseHas('signup_funnel_stages', [
+            'journey_id' => $this->currentJourneyId(),
+            'stage' => 'preview_failed',
+            'reason' => 'website_empty',
+        ]);
+    }
+
     public function test_endpoint_requires_a_real_landing_and_rejects_fabricated_server_stages_private_fields_and_cross_site_requests(): void
     {
         $originalCount = DB::table('signup_funnel_journeys')->count();

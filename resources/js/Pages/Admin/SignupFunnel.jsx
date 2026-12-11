@@ -25,6 +25,9 @@ const groups = [
 
 const reasons = {
     validation: 'Validation',
+    website_empty: 'Website field empty',
+    website_format: 'Website address format',
+    website_too_long: 'Website address too long',
     rate_limited: 'Rate limit',
     timeout: 'Timeout',
     network: 'Network',

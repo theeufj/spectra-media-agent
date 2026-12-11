@@ -16,7 +16,9 @@ class SignupFunnel
 {
     public const CLIENT_STAGES = ['landing_visible', 'preview_started', 'preview_submitted', 'preview_succeeded', 'preview_failed', 'save_clicked', 'signup_cta_clicked', 'signup_started', 'signup_failed'];
 
-    public const CLIENT_REASONS = ['validation', 'rate_limited', 'timeout', 'network', 'unavailable', 'oauth_cancelled', 'unknown'];
+    private const WEBSITE_VALIDATION_REASONS = ['website_empty', 'website_format', 'website_too_long'];
+
+    public const CLIENT_REASONS = ['validation', 'rate_limited', 'timeout', 'network', 'unavailable', 'oauth_cancelled', 'unknown', ...self::WEBSITE_VALIDATION_REASONS];
 
     private const SESSION_KEY = 'sitetospend_signup_journey';
 
@@ -121,6 +123,10 @@ class SignupFunnel
 
     public static function validClientStage(mixed $stage, mixed $reason): bool
     {
+        if (in_array($reason, self::WEBSITE_VALIDATION_REASONS, true)) {
+            return $stage === 'preview_failed';
+        }
+
         return in_array($stage, self::CLIENT_STAGES, true)
             && (in_array($stage, ['preview_failed', 'signup_failed'], true) ? in_array($reason, self::CLIENT_REASONS, true) : $reason === null);
     }
