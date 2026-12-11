@@ -11,15 +11,19 @@ use App\Models\EnabledPlatform;
 use App\Models\Plan;
 use App\Models\Setting;
 use App\Models\Strategy;
+use App\Models\User;
 use App\Services\Campaigns\CampaignMarketResearchWorkflow;
 use App\Services\FacebookAds\BusinessManagerService;
+use App\Services\FacebookAds\CampaignService;
 use App\Services\FacebookAds\CreateFacebookAdsAccount;
 use App\Services\FacebookAds\FacebookMarketResearchProvider;
 use App\Services\FacebookAds\PixelService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Laravel\Pennant\Feature;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -32,6 +36,24 @@ class MetaManagedLaunchReadinessTest extends TestCase
         parent::setUp();
 
         config(['services.facebook.business_manager_id' => '111111', 'services.facebook.system_user_token' => 'meta-test-token']);
+    }
+
+    public function test_a_legacy_audit_connection_cannot_replace_the_management_credential(): void
+    {
+        $customer = Customer::factory()->create(['facebook_ads_account_id' => 'act_22222']);
+        $user = User::factory()->create();
+        $customer->users()->attach($user, ['role' => 'owner']);
+        $user->connections()->create(['platform' => 'facebook_api', 'access_token' => 'audit-only']);
+        // A previously saved flag can survive removal of its PHP class.
+        DB::table('features')->insert([
+            'scope' => Feature::serializeScope($user), 'name' => 'App\Features\PerUserFacebookToken',
+            'value' => 'true', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        Http::fake(['graph.facebook.com/*' => Http::response(['id' => '777'])]);
+
+        $this->assertSame('777', (new CampaignService($customer))->getCampaign('777')['id']);
+        Http::assertSent(fn (Request $request) => $request['access_token'] === 'meta-test-token');
+        Http::assertNotSent(fn (Request $request) => $request['access_token'] === 'audit-only');
     }
 
     public static function accounts(): array

@@ -80,6 +80,13 @@ class ChannelFundingTest extends TestCase
         $this->assertDatabaseHas('launch_funding_reservations', ['id' => $hold, 'refunded_cents' => 700, 'payment_intent_id' => 'pi_fixture']);
     }
 
+    private function googleReceipt(Campaign $campaign, string $id, string $day, int $micros): void
+    {
+        DB::table('google_campaign_spend_reports')->updateOrInsert([
+            'campaign_id' => $campaign->id, 'resource_name' => 'customers/1234567890/campaigns/'.$id, 'spend_date' => $day,
+        ], ['cost_micros' => $micros, 'impressions' => 20, 'reported_at' => now()]);
+    }
+
     public function test_a_late_provider_spend_revision_reopens_a_closed_day_and_bills_only_the_difference(): void
     {
         [$workspace, $campaign, $payer] = $this->workspace();
@@ -93,6 +100,8 @@ class ChannelFundingTest extends TestCase
         $campaign->update(['google_ads_campaign_id' => 'customers/1234567890/campaigns/9147']);
         $metric = \App\Models\GoogleAdsPerformanceData::create(['campaign_id' => $campaign->id, 'strategy_id' => $strategy->id, 'google_campaign_id' => '9147', 'google_account_id' => '1234567890', 'currency' => 'AUD',
             'date' => $day, 'cost' => '7.00', 'impressions' => 20, 'clicks' => 2, 'conversions' => 0]);
+        $this->googleReceipt($campaign, '9147', $day, 7_000_000);
+        $this->googleReceipt($campaign, '9147', now()->subDay()->toDateString(), 0);
         DB::table('ad_spend_billing_runs')->insert(['customer_id' => $workspace->id, 'billing_date' => $day, 'spend_date' => $day,
             'status' => 'pending', 'created_at' => now(), 'updated_at' => now()]);
         $job = new \App\Jobs\ProcessDailyAdSpendBilling;
@@ -101,6 +110,7 @@ class ChannelFundingTest extends TestCase
         $this->assertSame('393.00', $credit->fresh()->current_balance);
         $this->assertDatabaseHas('ad_spend_billing_runs', ['customer_id' => $workspace->id, 'spend_date' => $day, 'status' => 'completed']);
         $metric->update(['cost' => '9.25', 'currency' => 'USD']);
+        $this->googleReceipt($campaign, '9147', $day, 9_250_000);
         $job->handle($service);
         $this->assertSame('393.00', $credit->fresh()->current_balance);
         $this->assertFalse($service->processBillingForDate($workspace, $day)['success']);
@@ -156,6 +166,7 @@ class ChannelFundingTest extends TestCase
         $date = now()->subDay()->toDateString();
         \App\Models\GoogleAdsPerformanceData::create(['campaign_id' => $campaign->id, 'strategy_id' => $leg->id, 'google_campaign_id' => '899', 'google_account_id' => '1234567890', 'currency' => 'AUD',
             'date' => $date, 'cost' => '12.00', 'impressions' => 10, 'clicks' => 2, 'conversions' => 0]);
+        $this->googleReceipt($campaign, '899', $date, 12_000_000);
         $billing = $this->getMockBuilder(\App\Services\AdSpendBillingService::class)->onlyMethods(['chargeCustomer'])->getMock();
         $billing->expects($this->once())->method('chargeCustomer')->willReturnCallback(function ($customer, $amount) use ($workspace) {
             $this->assertSame($workspace->id, $customer->id);

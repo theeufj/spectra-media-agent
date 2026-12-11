@@ -29,6 +29,10 @@ class HandOverAccount
             return $result + ['reason' => 'no_account'];
         }
 
+        if ($this->pauseUnconfirmed($customer)) {
+            return $result + ['reason' => 'pause_unconfirmed'];
+        }
+
         // Invite the selected, verified Google identity early; sending is never acceptance.
         $access = app(SetupGoogleAdsAccess::class)->reconcile($customer, inviteIfMissing: true);
         if (($access['status'] ?? null) !== 'accepted') {
@@ -53,7 +57,7 @@ class HandOverAccount
         $completed = DB::transaction(function () use ($customer, $access) {
             $locked = Customer::whereKey($customer->id)->lockForUpdate()->firstOrFail();
             if (($locked->handover_at && ! empty($locked->setup_handover['completed_at'])) || ! $locked->isPaidSetupOnly() || $locked->is_sandbox
-                || SetupGoogleAdsAccess::status($locked) != $access || ! $this->campaignVerified($locked)
+                || $this->pauseUnconfirmed($locked) || SetupGoogleAdsAccess::status($locked) != $access || ! $this->campaignVerified($locked)
                 || ! (app(CustomerTrackingOwnership::class)->status($locked)['connected'] ?? false)) {
                 return false;
             }
@@ -73,6 +77,19 @@ class HandOverAccount
         ActivityLogger::customer('handover_completed', $customer);
 
         return ['handed_over' => true, 'invited' => [$access['email']], 'failed' => []];
+    }
+
+    private function pauseUnconfirmed(Customer $customer): bool
+    {
+        return $customer->campaigns()->where(function ($query) {
+            $query->whereNotNull('spend_safety_hold')
+                ->orWhere(function ($campaign) {
+                    $campaign->where(function ($deployed) {
+                        $deployed->whereNotNull('google_ads_campaign_id')
+                            ->orWhereHas('strategies', fn ($strategy) => $strategy->whereNotNull('google_ads_campaign_id'));
+                    })->where(fn ($status) => $status->whereNull('platform_status')->orWhere('platform_status', '!=', 'PAUSED'));
+                });
+        })->exists();
     }
 
     private function campaignVerified(Customer $customer): bool

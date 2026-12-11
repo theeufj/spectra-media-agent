@@ -407,16 +407,9 @@ class DeployCampaign implements ShouldBeUnique, ShouldQueue
             }
         }
 
-        // Optionally: Update campaign status or send notifications based on results
-        if ($failureCount > 0 && $successCount === 0) {
+        if ($successCount === 0 && $failureCount > 0) {
             Log::critical("All deployments failed for Campaign ID: {$this->campaign->id}");
             $this->notifyUsers(new DeploymentFailed($this->campaign, 'All platform deployments failed.'));
-        } elseif ($failureCount > 0) {
-            Log::warning("Partial deployment failure for Campaign ID: {$this->campaign->id}");
-            $this->notifyUsers(new DeploymentCompleted($this->campaign, $successCount, $failureCount, $strategies->toArray()));
-        } else {
-            Log::info("All deployments successful for Campaign ID: {$this->campaign->id}");
-            $this->notifyUsers(new DeploymentCompleted($this->campaign, $successCount, $failureCount, $strategies->toArray()));
         }
 
         // AgentActivity is the per-customer feed; the activity log is the
@@ -433,7 +426,7 @@ class DeployCampaign implements ShouldBeUnique, ShouldQueue
             'deployment',
             $failureCount === 0 ? 'deployed_campaign' : 'deployment_partial',
             $failureCount === 0
-                ? "Successfully deployed \"{$this->campaign->name}\" to Google Ads"
+                ? "Created {$successCount} placement(s) for \"{$this->campaign->name}\""
                 : "Deployed \"{$this->campaign->name}\" with {$failureCount} failure(s)",
             $this->campaign->customer_id,
             $this->campaign->id,
@@ -448,6 +441,16 @@ class DeployCampaign implements ShouldBeUnique, ShouldQueue
             // mid-flight and the campaign at draft, and nothing downstream
             // could finish the job — see that class for what that costs.
             app(SettleDeployedCampaign::class)->settle($this->campaign);
+            $this->campaign->refresh();
+            // Send only the fields used in the email. An old in-memory strategy
+            // graph can predate the activation or a safety pause above.
+            $budgets = $strategies->map(fn ($strategy) => $strategy->only(['platform', 'daily_budget']))->all();
+            try {
+                $this->notifyUsers(new DeploymentCompleted($this->campaign->withoutRelations(), $successCount, $failureCount, $budgets));
+            } catch (\Throwable $e) {
+                report($e);
+                Log::error('Unable to queue deployment notification', ['campaign_id' => $this->campaign->id, 'error' => $e->getMessage()]);
+            }
         }
 
         /*
@@ -467,6 +470,8 @@ class DeployCampaign implements ShouldBeUnique, ShouldQueue
 
         if ($customer
             && $customer->service_type === 'setup_only'
+            && $this->campaign->platform_status === 'PAUSED'
+            && ! $this->campaign->spend_safety_hold
             && $successCount > 0
             && $failureCount === 0
         ) {

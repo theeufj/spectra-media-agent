@@ -13,7 +13,6 @@ use App\Models\EnabledPlatform;
 use App\Services\Agents\Concerns\ParsesLlmJson;
 use App\Services\Agents\Traits\RetryableApiOperation;
 use App\Services\Campaigns\CampaignSpendGuardrails;
-use App\Services\GeminiService;
 use App\Services\GoogleAds\CommonServices\GetCampaignPerformance;
 use App\Support\GoogleAdPolicy;
 use Google\Ads\GoogleAds\V26\Enums\CampaignPrimaryStatusReasonEnum\CampaignPrimaryStatusReason;
@@ -47,7 +46,7 @@ class SelfHealingAgent
 
     protected string $platform = 'self_healing';
 
-    public function __construct(protected GeminiService $gemini, ?AdsServiceFactory $ads = null)
+    public function __construct(?AdsServiceFactory $ads = null)
     {
         $this->ads = $ads;
         $this->config = config('budget_rules.self_healing', []);

@@ -5,7 +5,6 @@ namespace Tests\Unit\Agents;
 use App\Models\Campaign;
 use App\Models\Customer;
 use App\Services\Agents\SelfHealingAgent;
-use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Log;
 use Mockery;
@@ -13,14 +12,7 @@ use Tests\TestCase;
 
 class SelfHealingAgentTest extends TestCase
 {
-    // GeminiService::recordCost() writes an ai_costs row on every call, so
-    // these tests were committing cost rows that leaked into the suite and
-    // broke AiCostControllerTest's totals.
     use DatabaseTransactions;
-
-    protected SelfHealingAgent $agent;
-
-    protected GeminiService $geminiMock;
 
     protected function setUp(): void
     {
@@ -32,7 +24,6 @@ class SelfHealingAgentTest extends TestCase
             'max_fix_attempts' => 3,
         ]]);
 
-        $this->geminiMock = Mockery::mock(GeminiService::class);
     }
 
     public function test_heal_detects_and_regenerates_google_disapproved_ads(): void
@@ -47,7 +38,7 @@ class SelfHealingAgentTest extends TestCase
         $campaign->id = 1;
         $campaign->setRelation('customer', $customer);
 
-        $agent = Mockery::mock(SelfHealingAgent::class, [$this->geminiMock])
+        $agent = Mockery::mock(SelfHealingAgent::class, [])
             ->makePartial()
             ->shouldAllowMockingProtectedMethods();
 
@@ -96,7 +87,7 @@ class SelfHealingAgentTest extends TestCase
         $campaign->id = 2;
         $campaign->setRelation('customer', $customer);
 
-        $agent = Mockery::mock(SelfHealingAgent::class, [$this->geminiMock])
+        $agent = Mockery::mock(SelfHealingAgent::class, [])
             ->makePartial()
             ->shouldAllowMockingProtectedMethods();
 
@@ -146,7 +137,7 @@ class SelfHealingAgentTest extends TestCase
         $activeCampaign2->setRelation('customer', $customer);
 
         // Mock the agent to return the active campaigns instead of querying DB
-        $agent = Mockery::mock(SelfHealingAgent::class, [$this->geminiMock])
+        $agent = Mockery::mock(SelfHealingAgent::class, [])
             ->makePartial()
             ->shouldAllowMockingProtectedMethods();
 
@@ -184,7 +175,7 @@ class SelfHealingAgentTest extends TestCase
         $campaign->id = 5;
         $campaign->setRelation('customer', $customer);
 
-        $agent = Mockery::mock(SelfHealingAgent::class, [$this->geminiMock])
+        $agent = Mockery::mock(SelfHealingAgent::class, [])
             ->makePartial()
             ->shouldAllowMockingProtectedMethods();
 
@@ -217,7 +208,7 @@ class SelfHealingAgentTest extends TestCase
         $campaign->id = 6;
         $campaign->setRelation('customer', $customer);
 
-        $agent = Mockery::mock(SelfHealingAgent::class, [$this->geminiMock])
+        $agent = Mockery::mock(SelfHealingAgent::class, [])
             ->makePartial()
             ->shouldAllowMockingProtectedMethods();
 

@@ -19,6 +19,7 @@ use App\Services\Agents\LinkedInAdsExecutionAgent;
 use App\Services\Agents\MicrosoftAdsExecutionAgent;
 use App\Services\Agents\PlatformExecutionAgent;
 use App\Services\Agents\ValidationResult;
+use App\Services\Billing\AdSpendQuote;
 use App\Services\Campaigns\CampaignMarketResearchWorkflow;
 use App\Services\DeploymentService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -189,7 +190,7 @@ class CampaignMarketResearchBoundaryTest extends TestCase
         });
         $billing = $this->mock(AdSpendBillingService::class, function ($mock) {
             $mock->shouldNotReceive('initializeCreditAccount');
-            $mock->shouldNotReceive('addCredit');
+            $mock->shouldNotReceive('addCreditForOperation');
         });
 
         (new DeployCampaign($campaign))->handle($billing);
@@ -216,18 +217,19 @@ class CampaignMarketResearchBoundaryTest extends TestCase
             'user_verified' => true, 'extracted_at' => now()]);
         $campaign = Campaign::factory()->create(['customer_id' => $customer->id, 'daily_budget' => '20.00',
             'approved_daily_budget' => '20.00', 'budget_confirmed_at' => now()]);
-        $strategy = Strategy::factory()->create(['campaign_id' => $campaign->id, 'platform' => 'Google Ads', 'signed_off_at' => now()]);
+        $strategy = Strategy::factory()->create(['campaign_id' => $campaign->id, 'platform' => 'Google Ads', 'campaign_type' => 'search', 'signed_off_at' => now()]);
         $this->mock(CampaignMarketResearchWorkflow::class, function ($mock) {
             $mock->shouldReceive('assertApproved')->once()
                 ->andThrow(ValidationException::withMessages(['daily_budget' => 'The researched proposal must be approved before funding.']));
         });
         $this->mock(AdSpendBillingService::class, function ($mock) {
             $mock->shouldNotReceive('initializeCreditAccount');
-            $mock->shouldNotReceive('addCredit');
+            $mock->shouldNotReceive('addCreditForOperation');
         });
 
         $this->actingAs($owner)->withSession(['active_customer_id' => $customer->id])
             ->postJson(route('billing.ad-spend.setup-for-deployment'), [
+                ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
                 'campaign_id' => $campaign->id, 'strategy_id' => $strategy->id,
                 'daily_budget' => 20, 'payment_method_id' => 'pm_never_contact_stripe',
             ])->assertUnprocessable()->assertJson(['success' => false, 'requires_market_research' => true]);

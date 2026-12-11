@@ -8,6 +8,7 @@ use App\Models\ImageCollateral;
 use App\Models\Setting;
 use App\Models\Strategy;
 use App\Models\VideoCollateral;
+use App\Services\Billing\AdSpendQuote;
 use App\Services\Creative\CreativeRelease;
 use App\Services\Creative\GoogleCreativeCta;
 use App\Services\CreativeQuotaService;
@@ -109,6 +110,7 @@ class CollateralController extends Controller
             // the owner's subscription.
             'hasActiveSubscription' => $user->hasSubscriptionAccess($campaign->customer),
             'hasPaymentMethod' => $customer->adSpendPayer() !== null,
+            'fundingQuote' => AdSpendQuote::deployment($customer, $campaign, $adSpendCredit),
             'deploymentEnabled' => Setting::get('deployment_enabled', true),
             // Mirrors DeployCampaign's own rule: self-funded accounts are
             // billed by the platform directly, so never show them the

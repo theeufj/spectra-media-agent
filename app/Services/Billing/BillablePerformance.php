@@ -31,7 +31,7 @@ class BillablePerformance
         $query->where(fn ($q) => $q->whereNull($accountField)->orWhere($accountField, $account))
             ->where(fn ($q) => $q->whereNull('currency')->orWhere('currency', $customer->billingCurrency()));
 
-        return $query->where(function (Builder $allowed) use ($customer, $platform, $field, $accountField) {
+        $query->where(function (Builder $allowed) use ($customer, $platform, $field, $accountField) {
             $allowed->whereRaw('1 = 0');
             foreach ($customer->campaigns as $campaign) {
                 $campaign->setRelation('customer', $customer);
@@ -58,5 +58,17 @@ class BillablePerformance
                 }
             }
         });
+
+        if ($platform === 'google') {
+            // An import can overlap an older campaign-only row. Keep that
+            // history only until the same billable placement/day is available.
+            $attributed = (clone $query)->from('google_ads_performance_data as attributed')
+                ->whereNotNull('attributed.google_campaign_id')
+                ->whereColumn('attributed.campaign_id', 'google_ads_performance_data.campaign_id')
+                ->whereColumn('attributed.date', 'google_ads_performance_data.date');
+            $query->where(fn ($row) => $row->whereNotNull('google_campaign_id')->orWhereNotExists($attributed));
+        }
+
+        return $query;
     }
 }

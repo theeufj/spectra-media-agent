@@ -16,11 +16,11 @@
 
     <h2>What happens next?</h2>
 
-    <p>You have <strong>24 hours</strong> to update your payment method. If the payment still fails:</p>
+    <p>Please update your payment method within <strong>24 hours</strong>. If payment continues to fail, we will ask the ad platforms to limit spending.</p>
 
     <ol>
-        <li><strong>After 24 hours:</strong> Your campaign budgets will be reduced by 50%</li>
-        <li><strong>After 48 hours:</strong> All campaigns will be paused</li>
+        <li>After a second failed payment, we will request a 50% budget reduction.</li>
+        <li>After a third failed payment, we will request a campaign pause.</li>
     </ol>
 
     <p style="text-align:center;margin:24px 0;">

@@ -379,7 +379,7 @@ class SandboxAgentRunner
     protected function runSelfHealing(Campaign $campaign, Customer $customer, array $perf, string $platform): void
     {
         try {
-            $agent = new SelfHealingAgent(new SandboxGeminiService, app(AdsServiceFactory::class));
+            $agent = new SelfHealingAgent(app(AdsServiceFactory::class));
             $result = $agent->heal($campaign);
 
             $result['changes'] = app(AdsServiceFactory::class)->recordedFacebookChanges($customer);

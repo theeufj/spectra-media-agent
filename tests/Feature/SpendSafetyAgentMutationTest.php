@@ -8,7 +8,6 @@ use App\Models\Customer;
 use App\Services\Agents\BudgetIntelligenceAgent;
 use App\Services\Agents\QualityScoreImprovementAgent;
 use App\Services\Agents\SelfHealingAgent;
-use App\Services\GeminiService;
 use Google\Ads\GoogleAds\V26\Enums\PolicyApprovalStatusEnum\PolicyApprovalStatus;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Laravel\Pennant\Feature;
@@ -24,7 +23,7 @@ class SpendSafetyAgentMutationTest extends TestCase
             $customer = Customer::factory()->create(['google_ads_customer_id' => fake()->unique()->numerify('##########')]);
             $campaign = Campaign::factory()->create($attributes + ['customer_id' => $customer->id, 'google_ads_campaign_id' => '999', 'status' => 'active']);
             Feature::for($customer)->activate(AutoHealing::class);
-            $agent = new ReadOnlyHealingDiagnosticProbe(app(GeminiService::class));
+            $agent = app(ReadOnlyHealingDiagnosticProbe::class);
             $result = $agent->heal($campaign);
             $this->assertFalse($result['auto_healing_enabled']);
             $this->assertTrue($agent->diagnosed);

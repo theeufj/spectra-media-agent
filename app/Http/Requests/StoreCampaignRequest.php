@@ -65,6 +65,7 @@ class StoreCampaignRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'customer_uuid' => 'required|uuid',
             'name' => [
                 'required', 'string', 'max:255',
                 Rule::unique('campaigns', 'name')->where('customer_id', session('active_customer_id')),

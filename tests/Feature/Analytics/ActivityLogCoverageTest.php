@@ -121,6 +121,7 @@ class ActivityLogCoverageTest extends TestCase
         $this->actingAs($this->user)
             ->withSession(['active_customer_id' => $this->customer->id])
             ->post(route('campaigns.store'), [
+                'customer_uuid' => $this->customer->uuid,
                 'name' => 'Endpoint campaign',
                 'reason' => 'Launching a new product line',
                 'goals' => 'Drive qualified traffic',

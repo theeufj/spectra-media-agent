@@ -5,8 +5,13 @@ namespace App\Jobs;
 use App\Models\AdSpendCredit;
 use App\Models\AdSpendTransaction;
 use App\Models\Customer;
+use App\Models\GoogleAdsPerformanceData;
 use App\Models\User;
 use App\Notifications\AdSpendReconciliationAlert;
+use App\Services\Billing\BillablePerformance;
+use App\Services\Campaigns\CampaignResourceInventory;
+use App\Services\Campaigns\GoogleCampaignResources;
+use App\Services\GoogleAds\CommonServices\ReadDailyCampaignPerformance;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -19,9 +24,8 @@ use Illuminate\Support\Facades\Log;
  *
  * Compares each customer's cumulative platform ad spend against the credit-ledger
  * deductions over a trailing window and alerts admins when they diverge beyond
- * tolerance. Alert-only: no automated ledger correction — spend syncs can lag or
- * restate, so a human reviews and adjusts. The deduction window is shifted one day
- * later than the spend window because daily billing charges yesterday's spend.
+ * tolerance. A human reviews any divergence because providers can restate
+ * spend. Only legacy deductions without a billed date use the worker's day.
  */
 class ReconcileAdSpend implements ShouldQueue
 {
@@ -40,9 +44,6 @@ class ReconcileAdSpend implements ShouldQueue
         // Spend days that are finalised and already billed: [now-8, now-2].
         $spendStart = now()->subDays(self::WINDOW_DAYS + 1)->toDateString();
         $spendEnd = now()->subDays(2)->toDateString();
-        // Deductions lag spend by ~1 day (bill-yesterday cadence): [now-7, now-1].
-        $dedStart = now()->subDays(self::WINDOW_DAYS)->startOfDay();
-        $dedEnd = now()->subDay()->endOfDay();
         $windowLabel = "{$spendStart} to {$spendEnd}";
 
         $discrepancies = [];
@@ -52,12 +53,16 @@ class ReconcileAdSpend implements ShouldQueue
             ->chunkById(100, function ($customers) use ($spendStart, $spendEnd, &$discrepancies) {
                 foreach ($customers as $customer) {
                     try {
-                        $campaignIds = $customer->campaigns()->pluck('id');
-                        if ($campaignIds->isEmpty()) {
+                        if ($customer->service_type === 'setup_only') {
+                            continue;
+                        }
+                        $campaigns = $customer->campaigns()->with('strategies')->get();
+                        $customer->setRelation('campaigns', $campaigns);
+                        if ($campaigns->isEmpty()) {
                             continue;
                         }
 
-                        $platformSpend = $this->platformSpend($customer, $spendStart, $spendEnd);
+                        $platformSpend = $this->platformSpend($customer, $campaigns, $spendStart, $spendEnd);
                         $deductions = $this->deductions($customer->adSpendCredit, $spendStart, $spendEnd);
 
                         // Nothing happened either side — not a discrepancy worth flagging.
@@ -104,23 +109,56 @@ class ReconcileAdSpend implements ShouldQueue
     }
 
     /**
-     * Sum finalized cost across all platform performance tables for the window.
-     *
-     * The list is shared with the admin reconciliation tool, which had its own
-     * two-platform copy and therefore disagreed with this job about what the
-     * same customer owed.
+     * Fetch an independent Google total for all known placements in this
+     * account. Retain historical local spend for campaigns without a Google ID.
      */
-    private function platformSpend(Customer $customer, string $start, string $end): float
+    private function platformSpend(Customer $customer, $campaigns, string $start, string $end): float
     {
-        $total = 0.0;
-
-        foreach (AdSpendCredit::PLATFORM_SPEND_MODELS as $label => $model) {
-            $total += (float) app(\App\Services\Billing\BillablePerformance::class)->query($customer, $label)
-                ->whereBetween('date', [$start, $end])
-                ->sum('cost');
+        $resources = [];
+        $historical = [];
+        foreach ($campaigns as $campaign) {
+            $campaign->setRelation('customer', $customer);
+            $scoped = $campaign->strategies->contains(fn ($s) => ($s->launch_intent['version'] ?? 1) === 2
+                && CampaignResourceInventory::platform($s) === 'google');
+            if (! $scoped && $customer->isSelfFundedAds()) {
+                continue;
+            }
+            $google = GoogleCampaignResources::inspect($campaign);
+            if ($google['errors'] !== []) {
+                throw new \RuntimeException(implode(' ', $google['errors']));
+            }
+            if ($google['entries'] === []) {
+                $historical[] = $campaign->id;
+            }
+            foreach ($google['entries'] as $entry) {
+                $strategy = $campaign->strategies->firstWhere('id', $entry['strategy_id']);
+                if (! $strategy && $scoped) {
+                    continue;
+                }
+                $funding = $strategy?->launch_intent['funding'] ?? [];
+                $managed = ($strategy?->launch_intent['version'] ?? 1) === 2
+                    ? ($funding['payer'] ?? '') === 'agency' && ($funding['account'] ?? '') === $entry['account_id']
+                        && ($funding['currency'] ?? '') === $customer->billingCurrency()
+                    : ! $customer->isSelfFundedAds();
+                if ($managed) {
+                    $resources[$entry['resource_name']] = $entry['resource_name'];
+                }
+            }
         }
 
-        return $total;
+        $total = 0;
+        if ($resources !== []) {
+            $micros = app(ReadDailyCampaignPerformance::class, ['customer' => $customer])
+                ->windowMicros($customer->cleanGoogleCustomerId(), array_values($resources), $start, $end);
+            $total = intdiv(abs($micros) + 5000, 10000) * ($micros < 0 ? -1 : 1);
+        }
+        foreach (AdSpendCredit::PLATFORM_SPEND_MODELS as $label => $model) {
+            $ids = $model === GoogleAdsPerformanceData::class ? $historical : $campaigns->modelKeys();
+            $total += (int) round(app(BillablePerformance::class)->query($customer, $label)->whereIn('campaign_id', $ids)
+                ->whereBetween('date', [$start, $end])->sum('cost') * 100);
+        }
+
+        return $total / 100;
     }
 
     /** Sum absolute deductions from the credit ledger over the window. */

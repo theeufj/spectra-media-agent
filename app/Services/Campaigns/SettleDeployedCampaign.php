@@ -12,6 +12,7 @@ use App\Models\Strategy;
 use App\Services\Agents\ExecutionResult;
 use App\Services\Agents\Google\SearchKeywordBuilder;
 use App\Services\CampaignStatusHelper;
+use App\Services\Customers\DeactivateCustomerService;
 use App\Services\Deployment\CampaignLaunchIntent;
 use App\Services\GoogleAds\CommonServices\GetCampaignStatus;
 use App\Services\GoogleAds\CommonServices\UpdateCampaignStatus;
@@ -89,8 +90,7 @@ class SettleDeployedCampaign
         $staged = $campaign->strategies()->where('campaign_type', 'search')->orderBy('id')->get()
             ->filter(fn ($strategy) => ! empty($strategy->execution_result['metadata']['google_search_staging']));
         if ($staged->isNotEmpty()) {
-            if (! CampaignSpendGuardrails::hasLaunchFunding($customer) || $campaign->status === CampaignStatus::Paused || $campaign->spend_safety_hold || CampaignSpendGuardrails::activeTrial($campaign)
-                || $this->aiMaxOwnsCampaign($campaign)) {
+            if (! $this->mayStartSearch($campaign, $customer)) {
                 return false;
             }
             if (CampaignStatusHelper::getGoogleAdsStatus(null, $customer) !== GoogleCampaignStatus::ENABLED
@@ -108,17 +108,16 @@ class SettleDeployedCampaign
                 // Restore it if Google rejects activation; a failed request is
                 // never recorded as a successful live campaign.
                 $campaign->refresh();
-                if (! CampaignSpendGuardrails::hasLaunchFunding($customer)
-                    || $campaign->status === CampaignStatus::Paused || $campaign->spend_safety_hold || CampaignSpendGuardrails::activeTrial($campaign)
-                    || $this->aiMaxOwnsCampaign($campaign)) {
+                if (! $this->mayStartSearch($campaign, $customer)
+                    || ! Campaign::whereKey($campaign->id)->where('status', $previousStatus)
+                        ->whereNull('spend_safety_hold')->update(['status' => CampaignStatus::Active])) {
                     return false;
                 }
-                $campaign->update(['status' => CampaignStatus::Active]);
+                $campaign->refresh();
                 $attempted = [];
                 try {
                     foreach ($pending as $strategy) {
-                        if (! CampaignSpendGuardrails::hasLaunchFunding($customer)
-                            || $strategy->launch_intent !== null && ! app(CampaignLaunchIntent::class)->canPublish($strategy)) {
+                        if (! $this->mayActivate($strategy, $customer)) {
                             throw new \RuntimeException('Ad spend funding changed during the Google launch.');
                         }
                         $resource = $strategy->execution_result['metadata']['google_search_staging']['campaign_resource'];
@@ -209,11 +208,17 @@ class SettleDeployedCampaign
             return false;
         }
 
-        $campaign->update(['status' => CampaignStatus::Active]);
+        // An owner pause or stop order recorded while the build was in flight wins.
+        $moved = Campaign::whereKey($campaign->id)
+            ->whereIn('status', [CampaignStatus::Draft, CampaignStatus::PendingAdminDeployment])
+            ->whereNull('spend_safety_hold')
+            ->update(['status' => CampaignStatus::Active]);
+        $campaign->refresh();
+        if (! $moved || $campaign->status !== CampaignStatus::Active) {
+            return false;
+        }
         $deployed = $campaign->strategies()->deployed()->get();
-        if ($deployed->isEmpty() || $deployed->contains(fn (Strategy $strategy) => $strategy->deployment_status === 'active'
-            || ! array_key_exists('facebook_activation_pending', $strategy->execution_result['metadata'] ?? [])
-                && ! isset($strategy->execution_result['metadata']['google_pmax_staging']))) {
+        if ($deployed->isEmpty() || $deployed->contains(fn (Strategy $strategy) => ! $strategy->awaitsActivation())) {
             RecordSiteConversion::dispatch($customer, 'campaign_live');
         }
 
@@ -227,6 +232,23 @@ class SettleDeployedCampaign
     private function aiMaxOwnsCampaign(Campaign $campaign): bool
     {
         return CampaignSpendGuardrails::aiMaxPilot($campaign) !== null || CampaignSpendGuardrails::pendingAiMaxRequest($campaign) !== null;
+    }
+
+    private function mayStartSearch(Campaign $campaign, Customer $customer): bool
+    {
+        return in_array($campaign->status, [CampaignStatus::Draft, CampaignStatus::PendingAdminDeployment, CampaignStatus::Active], true)
+            && ! $campaign->hasPassedEndDate()
+            && ! $campaign->spend_safety_hold
+            && ! CampaignSpendGuardrails::activeTrial($campaign)
+            && ! $this->aiMaxOwnsCampaign($campaign)
+            && CampaignSpendGuardrails::hasLaunchFunding($customer);
+    }
+
+    /** Recheck each stage independently because the preceding API calls can take minutes. */
+    private function mayActivate(Strategy $strategy, Customer $customer): bool
+    {
+        return CampaignSpendGuardrails::hasLaunchFunding($customer)
+            && ($strategy->launch_intent === null || app(CampaignLaunchIntent::class)->canPublish($strategy));
     }
 
     /** Publish only fresh observations, without overwriting a concurrent owner pause. */
@@ -299,92 +321,52 @@ class SettleDeployedCampaign
         $strategy->update(['execution_result' => $stored]);
     }
 
-    /**
-     * One-time setup: "everything arrives paused" is a promise in the receipt
-     * email, so it is enforced mechanically rather than trusted to the deploy
-     * path. The customer flips the switch themselves, on their own billing.
-     *
-     * Ordering matters. The platform is paused first and the column second, so
-     * a failure part-way leaves a campaign that is paused-but-marked-live
-     * rather than live-but-marked-paused. The first is a reporting problem; the
-     * second spends a customer's money while every dashboard says it is not.
-     */
+    /** The owner decides when to start a one-time build. An uncertain stop blocks handover. */
     private function settleSetupOnly(Campaign $campaign, Customer $customer): bool
     {
-        $this->pauseOnPlatform($campaign, $customer);
-
-        if ($campaign->status === CampaignStatus::Paused) {
-            return false;
-        }
-
-        $campaign->update(['status' => CampaignStatus::Paused]);
-
-        return true;
-    }
-
-    private function pauseOnPlatform(Campaign $campaign, Customer $customer): void
-    {
-        $customerId = preg_replace('/[^0-9]/', '', (string) $customer->google_ads_customer_id);
-
-        /*
-           google_ads_campaign_id holds a resource name, not a bare id.
-
-           Stripping non-digits from "customers/9654834654/campaigns/24246329924"
-           glues the customer id onto the front of the campaign id and produces
-           965483465424246329924 — a campaign that does not exist. So every
-           setup-only pause asked Google to pause nothing, the call failed, the
-           column was set to Paused regardless, and MonitorCampaignStatus read
-           ENABLED an hour later and correctly flipped us back to Active.
-
-           Every one-time setup campaign has therefore gone live, which is the
-           exact opposite of what the receipt email, the Create my ads dialog
-           and the deployment screen all promise. Found by noticing a campaign
-           this code had "paused" sitting at active a day later.
-
-           The resource name is what the API wants anyway, so it is used as
-           stored and only built when the column holds a bare id.
-        */
-        $resourceName = (string) $campaign->google_ads_campaign_id;
-
-        if (! str_contains($resourceName, '/')) {
-            $bare = preg_replace('/[^0-9]/', '', $resourceName);
-            $resourceName = $bare === '' ? '' : "customers/{$customerId}/campaigns/{$bare}";
-        }
-
-        if ($customerId === '' || $resourceName === '') {
-            return;
-        }
-
+        $moved = $campaign->status !== CampaignStatus::Paused;
         try {
-            $result = $this->campaignStatusService($customer)->execute(
-                $customerId,
-                $resourceName,
-                'PAUSED'
+            $result = app(DeactivateCustomerService::class)->pauseTargets(
+                $customer, $campaign, $this->campaignStatusService($customer)
             );
-
-            AgentActivity::record(
-                'deployment',
-                'setup_only_paused',
-                "Paused \"{$campaign->name}\" after build — one-time setup customers launch it themselves.",
-                $campaign->customer_id,
-                $campaign->id,
-                $result
-            );
+            if ($result !== true) {
+                throw new \RuntimeException($result ?? 'No advertising campaign was available for pause verification.');
+            }
         } catch (\Throwable $e) {
-            // A setup-only campaign left running spends the customer's money on
-            // a plan that never agreed to it, so this has to reach the admin
-            // dashboard rather than only the log.
             report($e);
-            Log::error('SettleDeployedCampaign: could not pause setup-only campaign', [
-                'campaign_id' => $campaign->id,
-                'error' => $e->getMessage(),
+            $campaign->refresh();
+            $campaign->update([
+                'status' => CampaignStatus::Paused,
+                'platform_status' => 'UNKNOWN',
+                'spend_safety_hold' => $campaign->spend_safety_hold ?: [
+                    'reason' => 'setup_only_pause_unverified',
+                    'requested_at' => now()->toIso8601String(),
+                ],
             ]);
+            AgentActivity::record('deployment', 'setup_only_pause_unverified',
+                'Could not verify that all ads are paused. Check the platform before handing over this account.',
+                $campaign->customer_id, $campaign->id, ['error' => $e->getMessage()], 'needs_review');
+
+            return $moved;
         }
+
+        $campaign->refresh();
+        $campaign->update([
+            'status' => CampaignStatus::Paused,
+            'platform_status' => 'PAUSED',
+            'spend_safety_hold' => ($campaign->spend_safety_hold['reason'] ?? null) === 'setup_only_pause_unverified'
+                ? null : $campaign->spend_safety_hold,
+        ]);
+        AgentActivity::record('deployment', 'setup_only_paused',
+            "Verified that all ads for \"{$campaign->name}\" are paused. The owner can launch them after handover.",
+            $campaign->customer_id, $campaign->id);
+
+        return $moved;
     }
 
     /** Overridden in tests; the constructor talks to Google. */
     protected function campaignStatusService(Customer $customer): UpdateCampaignStatus
     {
-        return new UpdateCampaignStatus($customer);
+        return app(UpdateCampaignStatus::class, ['customer' => $customer]);
     }
 }

@@ -5,17 +5,17 @@ namespace App\Jobs;
 use App\Models\Campaign;
 use App\Models\GoogleAdsPerformanceData;
 use App\Models\Recommendation;
-use App\Services\Campaigns\CampaignResourceInventory;
+use App\Services\Campaigns\GoogleCampaignResources;
 use App\Services\CircuitBreaker\CircuitBreakerService;
-use App\Services\GoogleAds\AccountStructureService;
+use App\Services\GoogleAds\CommonServices\ReadDailyCampaignPerformance;
 use App\Services\GoogleAds\RecommendationGenerationService;
-use Google\Ads\GoogleAds\V26\Services\SearchGoogleAdsRequest;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class FetchGoogleAdsPerformanceData implements ShouldQueue
@@ -36,145 +36,191 @@ class FetchGoogleAdsPerformanceData implements ShouldQueue
 
     protected ?string $resourceId = null;
 
-    public function __construct(Campaign $campaign, ?string $resourceId = null)
+    public ?string $spendDate = null;
+
+    public function __construct(Campaign $campaign, ?string $spendDate = null, ?string $resourceId = null)
     {
         $this->campaign = $campaign;
         $this->resourceId = $resourceId;
+        $this->spendDate = $spendDate;
     }
 
     public function handle(): void
     {
-        $entries = collect(CampaignResourceInventory::entries($this->campaign))->where('platform', 'google');
-        if ($this->resourceId === null && $entries->count() > 1) {
-            foreach ($entries as $entry) {
-                static::dispatch($this->campaign, $entry['resource_id']);
+        ['resources' => $resources, 'entries' => $entries, 'errors' => $problems] = GoogleCampaignResources::inspect($this->campaign);
+        if ($problems !== []) {
+            throw new \RuntimeException(implode(' ', $problems));
+        }
+        // Preserve per-resource queue isolation for routine imports. A
+        // settlement backfill requests a whole day and publishes it atomically.
+        if ($this->resourceId !== null) {
+            $resources = array_values(array_filter($resources, fn ($resource) => $entries[$resource]['resource_id'] === $this->resourceId));
+        } elseif ($this->spendDate === null && count($resources) > 1) {
+            foreach ($resources as $resource) {
+                static::dispatch($this->campaign->withoutRelations(), null, $entries[$resource]['resource_id']);
             }
 
             return;
         }
-        $entry = $this->resourceId === null ? $entries->first() : $entries->firstWhere('resource_id', $this->resourceId);
-        if (! $entry) {
+        if ($resources === []) {
             return;
         }
-        $strategy = $this->campaign->strategies->firstWhere('id', $entry['strategy_id']);
-        $lock = Cache::lock('fetch-google-performance-'.$entry['account_id'].'-'.$entry['resource_id'], 600);
-        $circuitBreaker = new CircuitBreakerService('GoogleAdsAPI');
-        $customer = $this->campaign->customer;
 
-        if ($circuitBreaker->isAvailable() && $lock->get()) {
-            try {
-                Log::info("Starting FetchGoogleAdsPerformanceData job for campaign ID: {$this->campaign->id}");
+        $lock = Cache::lock('fetch-google-performance-'.$this->campaign->id.'-'.($this->resourceId ?? 'day'), 600);
+        $breaker = new CircuitBreakerService('GoogleAdsAPI');
+        if (! $breaker->isAvailable() || ! $lock->get()) {
+            Log::warning("Google performance fetch deferred for campaign {$this->campaign->id}.");
 
-                $service = new AccountStructureService($customer);
-                $googleAdsServiceClient = $service->getClient()->getGoogleAdsServiceClient();
+            return;
+        }
 
-                // Backfill 30 days on first run; 7 days on subsequent runs.
-                // The updateOrCreate below prevents duplicates on overlap.
-                $hasData = \App\Models\GoogleAdsPerformanceData::where('campaign_id', $this->campaign->id)->where('google_campaign_id', $entry['resource_id'])->exists();
-                $daysBack = $hasData ? 7 : 30;
-
-                $resourceName = $entry['resource_name'];
-                $dateFrom = now()->subDays($daysBack)->format('Y-m-d');
-                $dateTo = now()->format('Y-m-d');
-                $query = 'SELECT customer.id, customer.currency_code, campaign.id, campaign.name, metrics.impressions, metrics.clicks, '
-                       .'metrics.cost_micros, metrics.conversions, metrics.conversions_value, '
-                       .'metrics.search_impression_share, metrics.search_top_impression_share, '
-                       .'metrics.view_through_conversions, metrics.all_conversions, metrics.interaction_rate, '
-                       .'segments.date FROM campaign '
-                       ."WHERE campaign.resource_name = '".addslashes($resourceName)."' "
-                       ."AND segments.date BETWEEN '{$dateFrom}' AND '{$dateTo}'";
-
-                $response = $googleAdsServiceClient->search(new SearchGoogleAdsRequest([
-                    'customer_id' => $entry['account_id'],
-                    'query' => $query,
-                ]));
-                $circuitBreaker->recordSuccess();
-
-                $performanceData = [];
-                foreach ($response->getIterator() as $googleAdsRow) {
-                    $remoteCustomer = $googleAdsRow->getCustomer();
-                    $currency = $remoteCustomer?->getCurrencyCode();
-                    if ((string) $remoteCustomer?->getId() !== $entry['account_id'] || (string) $googleAdsRow->getCampaign()?->getId() !== $entry['resource_id']
-                        || ! preg_match('/^[A-Z]{3}$/D', (string) $currency)) {
-                        throw new \RuntimeException('Daily Google delivery did not identify the requested account, campaign and currency.');
-                    }
-                    $metrics = $googleAdsRow->getMetrics();
-                    $segments = $googleAdsRow->getSegments();
-
-                    $impressions = $metrics->getImpressions();
-                    $clicks = $metrics->getClicks();
-                    $cost = bcdiv((string) $metrics->getCostMicros(), '1000000', 6);
-                    $conversions = $metrics->getConversions();
-                    $conversionValue = $metrics->getConversionsValue();
-                    $searchImpressionShare = $metrics->getSearchImpressionShare();
-                    $searchTopImpressionShare = $metrics->getSearchTopImpressionShare();
-                    $viewThroughConversions = $metrics->getViewThroughConversions();
-                    $allConversions = $metrics->getAllConversions();
-                    $interactionRate = $metrics->getInteractionRate();
-
-                    $data = [
-                        'campaign_id' => $this->campaign->id,
-                        'date' => $segments->getDate(),
-                        'google_campaign_id' => $entry['resource_id'],
-                        'google_account_id' => $entry['account_id'], 'currency' => $currency,
-                        'strategy_id' => $entry['strategy_id'],
-                        'impressions' => $impressions,
-                        'clicks' => $clicks,
-                        'cost' => $cost,
-                        'conversions' => $conversions,
-                        'conversion_value' => $conversionValue,
-                        'ctr' => $impressions > 0 ? round($clicks / $impressions * 100, 2) : 0,
-                        'cpc' => $clicks > 0 ? round($cost / $clicks, 2) : 0,
-                        'cpa' => $conversions > 0 ? round($cost / $conversions, 2) : 0,
-                        'search_impression_share' => $searchImpressionShare,
-                        'search_top_impression_share' => $searchTopImpressionShare,
-                        'view_through_conversions' => $viewThroughConversions ?? 0,
-                        'all_conversions' => $allConversions ?? 0,
-                        'interaction_rate' => $interactionRate,
-                    ];
-
-                    GoogleAdsPerformanceData::updateOrCreate(
-                        ['campaign_id' => $this->campaign->id, 'google_campaign_id' => $entry['resource_id'], 'date' => $segments->getDate()],
-                        $data
-                    );
-                    $performanceData[] = $data;
+        try {
+            $customer = $this->campaign->customer;
+            $account = $customer->cleanGoogleCustomerId();
+            $reader = app(ReadDailyCampaignPerformance::class, ['customer' => $customer]);
+            $today = now($customer->timezone ?: config('app.timezone'))->toImmutable()->startOfDay();
+            $through = $this->spendDate ? $today->setDateFrom($this->spendDate) : $today;
+            $hasData = $this->campaign->googleAdsPerformanceData()->where('google_campaign_id', $entries[$resources[0]]['resource_id'])->exists();
+            $daysBack = $this->spendDate ? 0 : ($hasData ? 7 : 30);
+            $from = $through->subDays($daysBack);
+            $placements = [];
+            foreach ($reader->rows($account, $resources, $daysBack, $through->toDateString()) as $row) {
+                $resource = "customers/{$account}/campaigns/".$row->getCampaign()->getId();
+                $currency = $row->getCustomer()?->getCurrencyCode();
+                if (! in_array($resource, $resources, true) || (string) $row->getCustomer()?->getId() !== $account
+                    || ! preg_match('/^[A-Z]{3}$/D', (string) $currency)) {
+                    throw new \RuntimeException('Daily Google delivery did not identify the requested account, campaign and currency.');
                 }
-
-                Log::info("Successfully fetched and stored Google Ads performance data for campaign ID: {$this->campaign->id}");
-
-                if ($strategy) {
-                    $recommendationService = new RecommendationGenerationService;
-                    $campaignConfig = [
-                        'campaignId' => $entry['resource_name'],
-                        'dailyBudget' => $strategy->daily_budget ?? $this->campaign->daily_budget,
-                    ];
-                    $recommendations = ($recommendationService)($performanceData, $campaignConfig);
-
-                    foreach ($recommendations as $rec) {
-                        Recommendation::create([
-                            'campaign_id' => $this->campaign->id,
-                            'type' => $rec['type'] ?? 'UNKNOWN',
-                            'target_entity' => array_merge($this->recommendationTarget($rec), ['external_campaign_id' => $entry['resource_id'], 'strategy_id' => $entry['strategy_id'], 'account_id' => $entry['account_id']]),
-                            'parameters' => $this->recommendationParameters($rec),
-                            'rationale' => $rec['rationale'] ?? '',
-                            'status' => 'pending',
-                        ]);
-                    }
-
+                $date = $row->getSegments()->getDate();
+                if ($date < $from->toDateString() || $date > $through->toDateString() || isset($placements[$resource][$date])) {
+                    throw new \RuntimeException('Unexpected or duplicate Google performance date.');
                 }
-
-            } catch (\Throwable $e) {
-                report($e);
-                $circuitBreaker->recordFailure();
-                Log::error("Error in FetchGoogleAdsPerformanceData job for campaign {$this->campaign->id}: ".$e->getMessage());
-                $this->release(60);
-            } finally {
-                $lock->release();
+                $metrics = $row->getMetrics();
+                $placements[$resource][$date] = [
+                    'currency' => $currency,
+                    'impressions' => $metrics->getImpressions(),
+                    'clicks' => $metrics->getClicks(),
+                    'interactions' => $metrics->getInteractions(),
+                    'cost_micros' => (int) $metrics->getCostMicros(),
+                    'conversions' => $metrics->getConversions(),
+                    'conversion_value' => $metrics->getConversionsValue(),
+                    'view_through_conversions' => $metrics->getViewThroughConversions(),
+                    'all_conversions' => $metrics->getAllConversions(),
+                    'search_impression_share' => $metrics->hasSearchImpressionShare() ? $metrics->getSearchImpressionShare() : null,
+                    'search_top_impression_share' => $metrics->hasSearchTopImpressionShare() ? $metrics->getSearchTopImpressionShare() : null,
+                ];
             }
-        } else {
-            Log::warning("Could not obtain lock or circuit breaker is tripped for campaign ID: {$this->campaign->id}. Will retry next scheduled run.");
-            // Do not release — burning tries against a locked/open-circuit state is wasteful.
-            // The scheduler will re-dispatch on the next run.
+            $breaker->recordSuccess();
+
+            // A completed, fully paginated report can omit zero-activity days.
+            // Never publish a partial page or today's provisional spend as final.
+            $existing = $this->campaign->googleAdsPerformanceData()
+                ->whereBetween('date', [$from->toDateString(), $through->toDateString()])
+                ->where(fn ($query) => $query->where('google_account_id', $account)->orWhereNull('google_account_id'))
+                ->get(['google_campaign_id', 'date', 'currency'])
+                ->keyBy(fn ($record) => $record->google_campaign_id.'|'.$record->date->toDateString());
+            $reports = [];
+            $totals = [];
+            $reportedAt = now();
+            for ($day = $from; $day <= $through; $day = $day->addDay()) {
+                $date = $day->toDateString();
+                foreach ($resources as $resource) {
+                    $entry = $entries[$resource];
+                    $metrics = $placements[$resource][$date] ?? null;
+                    $prior = $existing->get($entry['resource_id'].'|'.$date);
+                    if ($metrics !== null || ($day < $today && $prior)) {
+                        $totals[] = $this->summarize($date, $metrics ?? []) + [
+                            'google_campaign_id' => $entry['resource_id'], 'google_account_id' => $account,
+                            'strategy_id' => $entry['strategy_id'], 'currency' => $metrics['currency'] ?? $prior?->currency,
+                        ];
+                    }
+                    if ($day < $today) {
+                        $reports[] = [
+                            'campaign_id' => $this->campaign->id, 'spend_date' => $date,
+                            'resource_name' => $resource, 'cost_micros' => $metrics['cost_micros'] ?? 0,
+                            'impressions' => $metrics['impressions'] ?? 0, 'reported_at' => $reportedAt,
+                        ];
+                    }
+                }
+            }
+            DB::transaction(function () use ($reports, $totals) {
+                if ($reports !== []) {
+                    DB::table('google_campaign_spend_reports')->upsert($reports,
+                        ['campaign_id', 'spend_date', 'resource_name'], ['cost_micros', 'impressions', 'reported_at']);
+                }
+                if ($totals !== []) {
+                    GoogleAdsPerformanceData::upsert($totals, ['campaign_id', 'google_campaign_id', 'date']);
+                }
+            });
+
+            if ($this->spendDate !== null) {
+                return;
+            }
+
+            // A recommendation for one Google campaign must use only that
+            // placement's performance and budget, never its siblings' spend.
+            $this->recommend($placements, $entries);
+        } catch (\Throwable $e) {
+            $breaker->recordFailure();
+            Log::error("Error in Google performance fetch for campaign {$this->campaign->id}: ".$e->getMessage());
+            throw $e;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function summarize(string $date, array $metrics): array
+    {
+        $impressions = $metrics['impressions'] ?? 0;
+        $clicks = $metrics['clicks'] ?? 0;
+        $conversions = $metrics['conversions'] ?? 0;
+        $micros = $metrics['cost_micros'] ?? 0;
+        $cost = bcdiv((string) $micros, '1000000', 6);
+
+        return [
+            'campaign_id' => $this->campaign->id,
+            'date' => $date,
+            'impressions' => $impressions,
+            'clicks' => $clicks,
+            'cost' => $cost,
+            'conversions' => $conversions,
+            'conversion_value' => ($metrics['conversion_value'] ?? 0),
+            'ctr' => $impressions > 0 ? round($clicks / $impressions * 100, 2) : 0,
+            'cpc' => $clicks > 0 ? round($micros / $clicks / 1_000_000, 2) : 0,
+            'cpa' => $conversions > 0 ? round($micros / $conversions / 1_000_000, 2) : 0,
+            'search_impression_share' => $metrics['search_impression_share'] ?? null,
+            'search_top_impression_share' => $metrics['search_top_impression_share'] ?? null,
+            'view_through_conversions' => ($metrics['view_through_conversions'] ?? 0),
+            'all_conversions' => ($metrics['all_conversions'] ?? 0),
+            'interaction_rate' => $impressions > 0 ? ($metrics['interactions'] ?? 0) / $impressions : null,
+        ];
+    }
+
+    private function recommend(array $placements, array $entries): void
+    {
+        foreach ($placements as $resource => $rows) {
+            $entry = $entries[$resource];
+            $strategy = $entry['strategy_id'] ? $this->campaign->strategies()->find($entry['strategy_id']) : null;
+            if (! $strategy) {
+                continue;
+            }
+            $data = [];
+            foreach ($rows as $date => $metrics) {
+                $data[] = $this->summarize($date, $metrics);
+            }
+            $config = ['campaignId' => $resource, 'dailyBudget' => $strategy->daily_budget ?? $this->campaign->daily_budget];
+            foreach (app(RecommendationGenerationService::class)($data, $config) as $rec) {
+                Recommendation::create([
+                    'campaign_id' => $this->campaign->id,
+                    'type' => $rec['type'] ?? 'UNKNOWN',
+                    'target_entity' => array_merge($this->recommendationTarget($rec, $resource), [
+                        'external_campaign_id' => $entry['resource_id'], 'strategy_id' => $entry['strategy_id'], 'account_id' => $entry['account_id'],
+                    ]),
+                    'parameters' => $this->recommendationParameters($rec),
+                    'rationale' => $rec['rationale'] ?? '',
+                    'status' => 'pending',
+                ]);
+            }
         }
     }
 
@@ -191,7 +237,7 @@ class FetchGoogleAdsPerformanceData implements ShouldQueue
      * @param  array<string, mixed>  $rec
      * @return array<string, mixed>
      */
-    private function recommendationTarget(array $rec): array
+    private function recommendationTarget(array $rec, ?string $resource = null): array
     {
         foreach (['target_entity', 'target_campaign_id', 'keyword_text', 'target'] as $key) {
             if (! empty($rec[$key])) {
@@ -199,7 +245,7 @@ class FetchGoogleAdsPerformanceData implements ShouldQueue
             }
         }
 
-        return ['campaign_id' => $this->campaign->google_ads_campaign_id];
+        return ['campaign_id' => $resource ?? $this->campaign->google_ads_campaign_id];
     }
 
     /**

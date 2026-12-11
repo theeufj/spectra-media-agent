@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Campaign;
+use App\Services\Deployment\DeploymentStatusPresenter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -25,49 +26,43 @@ class DeploymentCompleted extends Notification implements ShouldQueue
         return ['mail', 'database'];
     }
 
+    /** @return array{string, string} */
+    private function describe(): array
+    {
+        $name = $this->campaign->name;
+        if ($this->failureCount > 0) {
+            return ["Deployment issue: {$name}", "{$this->successCount} placements created, {$this->failureCount} failed. Check each placement before assuming delivery."];
+        }
+
+        $status = app(DeploymentStatusPresenter::class)->campaignStatus($this->campaign);
+        if ($this->campaign->customer?->service_type === 'setup_only') {
+            return $status === 'paused'
+                ? ["Your ads are ready: {$name}", 'Google confirmed the campaign is paused. Check your billing details in Google Ads and switch it on when you are ready.']
+                : ["Check your campaign: {$name}", 'We could not confirm that all ads are paused. Check Google Ads now to see whether any placements are spending.'];
+        }
+
+        return match ($status) {
+            'live' => ["Your campaign is live: {$name}", 'Your ads are running. Check your dashboard for performance data.'],
+            'paused' => ["Campaign paused: {$name}", 'Your campaign was created and is paused.'],
+            'under_review' => ["Ads under review: {$name}", 'The platform is reviewing your ads. Delivery is pending.'],
+            'needs_review' => ["Check your campaign: {$name}", 'Your deployment needs attention. Review the status of each placement.'],
+            'awaiting_activation' => ["Awaiting activation: {$name}", 'The ads are staged. Activation checks are pending.'],
+            'ended', 'completed' => ["Campaign finished: {$name}", 'This campaign has finished.'],
+            'mixed' => ["Campaign update: {$name}", 'Your placements have different delivery statuses. Check each one for details.'],
+            default => ["Campaign created: {$name}", 'Your ads have been created. Delivery has not yet been confirmed.'],
+        };
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        if ($this->failureCount > 0 && $this->successCount === 0) {
-            return $this->brandedMail()
-                ->subject('Campaign deployment issue: '.$this->campaign->name)
-                ->greeting('Hi '.$notifiable->name.',')
-                ->line("We ran into an issue deploying your campaign \"{$this->campaign->name}\" and our team has been notified.")
-                ->line("We'll be in touch shortly to get this resolved.")
-                ->action('View Campaign', $this->tenantUrl(route('campaigns.show', $this->campaign, false)))
-                ->salutation($this->teamSalutation());
-        }
+        [$title, $message] = $this->describe();
+        $mail = $this->brandedMail()
+            ->subject($title)
+            ->greeting('Hi '.$notifiable->name.',')
+            ->line($message);
 
-        /*
-           "Live" is only true for a customer whose ads we run.
-
-           A one-time setup campaign is paused as it deploys — SettleDeployedCampaign
-           does it deliberately, the receipt email promises it, and the Create
-           button says it in as many words. Then this arrived: "Your campaign is
-           live and your ads are running." Someone reading that believes money
-           is going out, when the entire proposition is that they decide when
-           that starts.
-        */
-        $setupOnly = $this->campaign->customer?->service_type === 'setup_only';
-
-        $mail = $setupOnly
-            ? $this->brandedMail()
-                ->subject('Your ads are ready: '.$this->campaign->name)
-                ->greeting('Good news, '.$notifiable->name.'!')
-                ->line("Your campaign **\"{$this->campaign->name}\"** is built and sitting in your Google Ads account.")
-                ->line('It is **paused** — nothing spends until you switch it on yourself.')
-            : $this->brandedMail()
-                ->subject('Your campaign is live: '.$this->campaign->name)
-                ->greeting('Great news, '.$notifiable->name.'!')
-                ->line("Your campaign **\"{$this->campaign->name}\"** is now live and your ads are running.");
-
-        if ($this->failureCount > 0) {
-            $mail->line("({$this->successCount} platform(s) deployed successfully — {$this->failureCount} encountered an issue and our team has been notified.)");
-        }
-
-        // Budget breakdown per platform
-        if (! empty($this->strategies)) {
-            $totalDaily = $this->campaign->daily_budget ?? 0;
-            $mail->line('**What\'s running:**');
+        if ($this->successCount > 0 && $this->strategies !== []) {
+            $mail->line('**Planned daily budgets**');
 
             foreach ($this->strategies as $strategy) {
                 $platform = $strategy['platform'] ?? 'Unknown';
@@ -78,56 +73,29 @@ class DeploymentCompleted extends Notification implements ShouldQueue
                     $line .= " — {$daily}";
                 }
 
-                if (! empty($this->campaign->start_date) && ! empty($this->campaign->end_date)) {
-                    $start = \Carbon\Carbon::parse($this->campaign->start_date);
-                    $end = \Carbon\Carbon::parse($this->campaign->end_date);
-                    $days = $start->diffInDays($end) + 1;
-                    if (isset($strategy['daily_budget'])) {
-                        $line .= ' ($'.number_format($strategy['daily_budget'] * $days, 2)." over {$days} days)";
-                    }
-                }
-
                 $mail->line($line);
-            }
-
-            if (count($this->strategies) > 1) {
-                $mail->line('**Total: $'.number_format($totalDaily, 2).'/day**');
             }
         }
 
-        // The closing line makes the same promise, so it changes with the rest.
-        // A paused campaign does not begin serving tomorrow or on any other day
-        // until its owner starts it.
         return $mail
-            ->line($setupOnly
-                ? 'Add your billing details in Google Ads and switch the campaign on whenever you are ready — it will start serving the following day.'
-                : 'Your ads are scheduled to begin serving from tomorrow (campaigns start the day after deployment), and performance data appears in your dashboard once they do.')
-            ->action('View Your Dashboard', $this->tenantUrl(route('dashboard', absolute: false)))
+            ->action('View deployment status', $this->tenantUrl(route('campaigns.deployment-status', $this->campaign, false)))
             ->salutation($this->teamSalutation());
     }
 
     public function toArray(object $notifiable): array
     {
-        $allFailed = $this->failureCount > 0 && $this->successCount === 0;
+        [$title, $message] = $this->describe();
 
         return [
-            'title' => $allFailed
-                ? "Deployment issue: {$this->campaign->name}"
-                : ($this->campaign->customer?->service_type === 'setup_only'
-                    ? "Your ads are ready: {$this->campaign->name}"
-                    : "Your campaign is live: {$this->campaign->name}"),
-            'message' => $allFailed
-                ? 'We ran into an issue deploying your campaign and our team has been notified.'
-                : ($this->failureCount > 0
-                    ? "{$this->successCount} platform(s) live, {$this->failureCount} had an issue."
-                    : 'Your ads are running.'),
-            'action_url' => $this->tenantUrl(route('campaigns.show', $this->campaign, false)),
-            'action_text' => 'View Campaign',
+            'title' => $title,
+            'message' => $message,
+            'action_url' => $this->tenantUrl(route('campaigns.deployment-status', $this->campaign, false)),
+            'action_text' => 'View deployment status',
             'campaign_id' => $this->campaign->id,
             'campaign_name' => $this->campaign->name,
             'success_count' => $this->successCount,
             'failure_count' => $this->failureCount,
-            'type' => $this->failureCount === 0 ? 'success' : 'partial_failure',
+            'type' => $this->failureCount === 0 ? 'success' : ($this->successCount > 0 ? 'partial_failure' : 'failure'),
         ];
     }
 }

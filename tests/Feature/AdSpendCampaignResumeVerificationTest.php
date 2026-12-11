@@ -11,8 +11,11 @@ use App\Models\EnabledPlatform;
 use App\Models\Notification;
 use App\Models\User;
 use App\Services\AdSpendBillingService;
+use App\Services\Billing\AdSpendQuote;
+use App\Services\GoogleAds\CommonServices\GetCampaignStatus;
 use App\Services\GoogleAds\CommonServices\UpdateCampaignStatus;
 use App\Services\MicrosoftAds\CampaignService as MicrosoftCampaignService;
+use Google\Ads\GoogleAds\V26\Enums\CampaignStatusEnum\CampaignStatus as GoogleStatus;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
@@ -41,11 +44,31 @@ class AdSpendCampaignResumeVerificationTest extends TestCase
 
     private function pausedCampaign(Customer $customer, array $attributes): Campaign
     {
+        $targets = [];
+        foreach ([
+            'google' => ['google_ads_campaign_id', $customer->cleanGoogleCustomerId()],
+            'facebook' => ['facebook_ads_campaign_id', $customer->facebook_ads_account_id],
+            'microsoft' => ['microsoft_ads_campaign_id', $customer->microsoft_ads_account_id],
+            'linkedin' => ['linkedin_campaign_id', $customer->linkedin_ads_account_id],
+        ] as $platform => [$column, $account]) {
+            if ($id = $attributes[$column] ?? null) {
+                $targets[] = [$platform, $account, $platform === 'google' ? "customers/{$account}/campaigns/{$id}" : $id];
+            }
+        }
+
         return Campaign::factory()->create(array_merge([
             'customer_id' => $customer->id,
             'status' => 'paused',
             'platform_status' => 'PAUSED',
+            'billing_pause_receipt' => ['state' => 'verified', 'targets' => $targets],
         ], $attributes));
+    }
+
+    private function facebookResponse(bool $accepted, string $readback = 'ACTIVE'): void
+    {
+        Http::fake(['graph.facebook.com/*/fb-campaign*' => Http::sequence()
+            ->push(['success' => $accepted])
+            ->push(['id' => 'fb-campaign', 'account_id' => 'fb-account', 'status' => $readback])]);
     }
 
     private function resume(Customer $customer): array
@@ -71,7 +94,7 @@ class AdSpendCampaignResumeVerificationTest extends TestCase
     {
         $customer = Customer::factory()->create(['facebook_ads_account_id' => 'fb-account']);
         $campaign = $this->pausedCampaign($customer, ['facebook_ads_campaign_id' => 'fb-campaign']);
-        Http::fake(['graph.facebook.com/*/fb-campaign' => Http::response(['success' => $accepted])]);
+        $this->facebookResponse($accepted);
 
         $this->resume($customer);
 
@@ -90,14 +113,16 @@ class AdSpendCampaignResumeVerificationTest extends TestCase
         Http::fake([
             'www.linkedin.com/oauth/v2/accessToken' => Http::response(['access_token' => 'test-access-token']),
             'api.linkedin.com/rest/adAccounts/123' => Http::response(['id' => 123, 'status' => 'ACTIVE', 'servingStatuses' => ['RUNNABLE'], 'currency' => 'AUD']),
-            'api.linkedin.com/rest/*adCampaigns/456' => Http::response('', $accepted ? 204 : 400),
+            'api.linkedin.com/rest/*adCampaigns/456' => Http::sequence()
+                ->push('', $accepted ? 204 : 400)
+                ->push(['id' => '456', 'account' => 'urn:li:sponsoredAccount:123', 'status' => 'ACTIVE']),
         ]);
 
         $this->resume($customer);
 
         $this->assertCampaignStatus($campaign, $accepted, 'UNKNOWN');
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/adCampaigns/456') && $request->hasHeader('Authorization', 'Bearer test-access-token')
-            && $request['patch']['$set']['status'] === 'ACTIVE');
+            && ($request['patch']['$set']['status'] ?? null) === 'ACTIVE');
         if (! $accepted) {
             Exceptions::assertReported(fn (\RuntimeException $e) => $e->getMessage() === 'LinkedIn refused to resume the campaign.');
         }
@@ -139,6 +164,11 @@ class AdSpendCampaignResumeVerificationTest extends TestCase
         $service->expects($this->once())->method('enable')->with('1234567890', 'customers/1234567890/campaigns/999', true)
             ->willReturn(['success' => $accepted, 'error' => 'Resume rejected']);
         $this->app->bind(UpdateCampaignStatus::class, fn () => $service);
+        $reader = $this->createMock(GetCampaignStatus::class);
+        $reader->expects($this->exactly($accepted ? 1 : 0))->method('__invoke')
+            ->with('1234567890', 'customers/1234567890/campaigns/999')
+            ->willReturn(['status' => GoogleStatus::ENABLED]);
+        $this->app->bind(GetCampaignStatus::class, fn () => $reader);
 
         $this->resume($customer);
 
@@ -308,11 +338,16 @@ class AdSpendCampaignResumeVerificationTest extends TestCase
             'facebook_ads_campaign_id' => 'fb-campaign',
             'spend_safety_hold' => $held ? 'review_required' : null,
         ]);
-        Http::fake(['graph.facebook.com/*/fb-campaign' => Http::response(['success' => $accepted])]);
+        $this->facebookResponse($accepted);
+        $quote = AdSpendQuote::recovery($customer, $credit);
         $service = new class extends AdSpendBillingService
         {
+            public array $payments = [];
+
             protected function chargeCustomer(Customer $customer, float $amount, string $description, string $idempotencyKey): array
             {
+                $this->payments[] = [$amount, $idempotencyKey];
+
                 return ['success' => true, 'charge_id' => 'pi_test_recovery'];
             }
 
@@ -327,11 +362,14 @@ class AdSpendCampaignResumeVerificationTest extends TestCase
         $result = $service->recoverPayment($customer, $credit);
 
         $this->assertTrue($result['success']);
+        $this->assertSame([[50.0, "adspend:manual:{$customer->id}:{$quote['operation_id']}"]], $service->payments);
+        $this->assertSame('50.00', $credit->fresh()->current_balance);
         $this->assertSame(AdSpendCredit::PAYMENT_CURRENT, $credit->fresh()->payment_status);
         $notification = Notification::where('user_id', $user->id)->sole();
         if ($accepted && ! $held) {
             $this->assertSame(['resumed' => 1, 'failed' => 0, 'skipped' => 0], $result['campaign_recovery']);
-            $this->assertSame('Your ads are running again', $notification->title);
+            $this->assertSame('Payment received and campaign restarts confirmed', $notification->title);
+            $this->assertStringNotContainsString('running again', $notification->message);
             Mail::assertQueued(AdSpendCampaignsResumed::class);
         } else {
             $this->assertSame(['resumed' => 0, 'failed' => $held ? 0 : 1, 'skipped' => $held ? 1 : 0], $result['campaign_recovery']);
@@ -355,6 +393,9 @@ class BillingResumeMicrosoftService extends MicrosoftCampaignService
 
     protected function apiCall(string $operation, array $body): ?array
     {
+        if ($operation === 'GetCampaignsByIds') {
+            return ['Campaigns' => ['Campaign' => [['Id' => $body['CampaignIds']['long'][0], 'Status' => 'Active']]]];
+        }
         $campaignId = $body['Campaigns']['Campaign'][0]['Id'];
         $this->campaignIds[] = $campaignId;
         $response = $this->responses[$campaignId];

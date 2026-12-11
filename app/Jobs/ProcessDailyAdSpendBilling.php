@@ -6,6 +6,7 @@ use App\Models\AdSpendCredit;
 use App\Models\Customer;
 use App\Notifications\CriticalAgentAlert;
 use App\Services\AdSpendBillingService;
+use Carbon\CarbonPeriod;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -24,11 +25,13 @@ use Illuminate\Support\Facades\Log;
  * 3. Auto-replenish if balance is low
  * 4. Handle failed payments with grace period → pause flow
  *
- * Schedule: Daily at 6 AM (after ad networks finalize yesterday's spend)
+ * Each customer is billed through their last closed local day.
  */
 class ProcessDailyAdSpendBilling implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    private const OPEN_STATUSES = ['pending', 'failed', 'processing', 'awaiting_payment'];
 
     private array $leaseTokens = [];
 
@@ -71,19 +74,14 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
         app(\App\Services\Billing\LaunchFunding::class)->reopenAmendedSpend();
         $customers = $this->eligibleCustomers($recoverableStatuses);
 
-        // Idempotency: bill each customer at most once per calendar day. On a mid-run
-        // crash + retry (tries=3) this stops already-charged customers being re-deducted
-        // and re-charged. The claim is released on failure so a failed customer is
-        // retried. (BILL-3)
-        //
-        // This was a Cache::add() marker — the only thing standing between a
-        // customer and a second day's billing, held somewhere a Redis flush,
-        // failover, or an allkeys-lru eviction could silently drop it. The
-        // unique index on ad_spend_billing_runs cannot be evicted.
+        // The unique customer/spend_date key keeps a retry from settling
+        // the same spend twice, including when several dates finish in one run.
         $technicalFailures = 0;
 
         foreach ($customers as $customer) {
-            if (DB::table('ad_spend_billing_runs')->where('customer_id', $customer->id)->where('status', 'awaiting_payment')->where('updated_at', '>', now()->subHours(20))->exists()) {
+            // An account linked after prepayment may still have a credit row.
+            $credit = $customer->getRelation('adSpendCredit');
+            if (! $credit instanceof AdSpendCredit || ! $this->hasManagedSpend($customer)) {
                 $results['skipped']++;
 
                 continue;
@@ -95,19 +93,30 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
                 report($e);
                 $latestDate = now()->subDay()->toDateString();
             }
-            $dates = DB::table('ad_spend_billing_runs')->where('customer_id', $customer->id)
-                ->whereIn('status', ['pending', 'failed', 'processing', 'awaiting_payment'])->whereNotNull('spend_date')
-                ->where('spend_date', '<=', $latestDate)->orderBy('spend_date')->pluck('spend_date')
-                ->push($latestDate)->unique();
-            foreach ($dates as $billingDate) {
-                if (! $this->claimBilling($customer, $billingDate)) {
-                    $results['skipped']++;
-                    Log::info('ProcessDailyAdSpendBilling: Skipping already-billed customer', [
-                        'customer_id' => $customer->id,
-                        'billing_date' => $billingDate,
-                    ]);
+            // Persist every closed day before a cooldown, decline or worker exit
+            // can postpone it. A later run can then resume from the oldest day.
+            $runs = DB::table('ad_spend_billing_runs')->where('customer_id', $customer->id)
+                ->when($credit->created_at, fn ($q, $created) => $q->where('created_at', '>=', $created))
+                ->where('spend_date', '<=', $latestDate);
+            $this->queueMissingSpendDates($customer, $latestDate, clone $runs);
+            if ((clone $runs)->where('status', 'awaiting_payment')->where('updated_at', '>', now()->subHours(20))->exists()) {
+                $results['skipped']++;
 
-                    continue;
+                continue;
+            }
+            $dates = $runs->whereIn('status', self::OPEN_STATUSES)->orderBy('spend_date')->pluck('spend_date');
+            if ($dates->isEmpty()) {
+                $results['skipped']++;
+
+                continue;
+            }
+            foreach ($dates as $billingDate) {
+                if (! $this->claimBilling($customer, $billingDate, queued: true)) {
+                    $results['skipped']++;
+
+                    // Another worker owns the oldest day. Do not bypass its
+                    // lease and attempt a second payment for the same customer.
+                    break;
                 }
 
                 // Queue workers have no session, so the exception reporter cannot
@@ -123,28 +132,19 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
                     if ($result['success']) {
                         $results['successful']++;
                         $results['total_spend'] += $result['actual_spend'];
+                        $this->finishBilling($customer, $billingDate);
                     } else {
                         $results['failed']++;
 
                         if (($result['action_taken'] ?? null) === AdSpendBillingService::ACTION_ERROR) {
-                            // An exception inside processDailyBilling, not a decline.
-                            // That method catches \Throwable and returns, so the
-                            // catch below can never see one — and a spend read that
-                            // throws (Facebook Insights is a live call) deducted
-                            // nothing. Give the claim back or that day's spend is
-                            // never billed: the nightly run only ever looks at
-                            // yesterday, and ReconcileAdSpend is alert-only.
                             $technicalFailures++;
                             $this->releaseBilling($customer, $billingDate);
+                        } else {
+                            // Allow the grace period to run before retrying a decline.
+                            $this->settlement($customer, $billingDate)->update([
+                                'status' => 'awaiting_payment', 'lease_expires_at' => null, 'updated_at' => now(),
+                            ]);
                         }
-                        // A failed charge is an expected business outcome (grace/pause flow),
-                        // not a reason to re-bill — keep the marker so we don't double-charge.
-                    }
-
-                    if ($result['success']) {
-                        $this->finishBilling($customer, $billingDate);
-                    } elseif (($result['action_taken'] ?? null) !== AdSpendBillingService::ACTION_ERROR) {
-                        $this->settlement($customer, $billingDate)->update(['status' => 'awaiting_payment', 'lease_expires_at' => null, 'updated_at' => now()]);
                         break;
                     }
                     Log::info('ProcessDailyAdSpendBilling: Processed customer', [
@@ -170,6 +170,7 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
                         'customer_id' => $customer->id,
                         'error' => $e->getMessage(),
                     ]);
+                    break;
                 } finally {
                     Context::forget('customer_id');
                 }
@@ -197,19 +198,66 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
         }
     }
 
+    private function hasManagedSpend(Customer $customer): bool
+    {
+        if ($customer->service_type === 'setup_only') {
+            return false;
+        }
+
+        // Linking a self-funded Google account does not transfer a managed
+        // Meta campaign or an independently funded placement to that payer.
+        return ! $customer->isSelfFundedAds() || $customer->campaigns()->where(fn ($q) => $q
+            ->whereNotNull('facebook_ads_campaign_id')
+            ->orWhereNotNull('linkedin_campaign_id')
+            ->orWhereNotNull('microsoft_ads_campaign_id')
+            ->orWhereHas('strategies', fn ($s) => $s->whereNotNull('facebook_campaign_id')
+                ->orWhere('launch_intent->funding->payer', 'agency')))->exists();
+    }
+
+    /**
+     * Repair gaps only within this credit account's dated settlement history.
+     * Legacy billing_date values described the worker's day, not the spend day.
+     * A first run starts with the latest closed day, never a historical sweep.
+     */
+    private function queueMissingSpendDates(Customer $customer, string $latestDate, \Illuminate\Database\Query\Builder $runs): void
+    {
+        $known = $runs->where('status', '!=', 'legacy')
+            ->orderBy('spend_date')->pluck('spend_date');
+
+        $first = $known->first() ?? $latestDate;
+        $existing = $known->flip();
+        $missing = [];
+        foreach (CarbonPeriod::create($first, $latestDate) as $date) {
+            $day = $date->toDateString();
+            if (! $existing->has($day)) {
+                $missing[] = $this->pendingRun($customer, $day);
+            }
+        }
+        foreach (array_chunk($missing, 250) as $rows) {
+            DB::table('ad_spend_billing_runs')->insertOrIgnore($rows);
+        }
+    }
+
+    private function pendingRun(Customer $customer, string $day): array
+    {
+        return [
+            'customer_id' => $customer->id, 'billing_date' => $day,
+            'spend_date' => $day, 'status' => 'pending',
+            'created_at' => now(), 'updated_at' => now(),
+        ];
+    }
+
     /**
      * Claim this customer's billing for the day. False if someone already holds it.
      *
      * insertOrIgnore leans on the unique index, so two workers racing for the
      * same customer resolve in the database rather than in application code.
      */
-    private function claimBilling(Customer $customer, string $billingDate): bool
+    private function claimBilling(Customer $customer, string $billingDate, bool $queued = false): bool
     {
-        DB::table('ad_spend_billing_runs')->insertOrIgnore([
-            'customer_id' => $customer->id, 'billing_date' => $billingDate,
-            'spend_date' => $billingDate, 'status' => 'pending',
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
+        if (! $queued) {
+            DB::table('ad_spend_billing_runs')->insertOrIgnore($this->pendingRun($customer, $billingDate));
+        }
         $token = (string) \Illuminate\Support\Str::uuid();
         $claimed = DB::table('ad_spend_billing_runs')
             ->where('customer_id', $customer->id)->where('spend_date', $billingDate)
@@ -260,7 +308,7 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
     {
         return Customer::whereHas('adSpendCredit')
             ->where(function ($query) use ($recoverableStatuses) {
-                $query->whereExists(fn ($pending) => $pending->selectRaw('1')->from('ad_spend_billing_runs')->whereColumn('customer_id', 'customers.id')->whereIn('status', ['pending', 'failed', 'processing', 'awaiting_payment']))
+                $query->whereExists(fn ($pending) => $pending->selectRaw('1')->from('ad_spend_billing_runs')->whereColumn('customer_id', 'customers.id')->whereIn('status', self::OPEN_STATUSES))
                     ->orWhereExists(fn ($reserve) => $reserve->selectRaw('1')->from('launch_funding_reservations')
                         ->whereColumn('launch_funding_reservations.customer_id', 'customers.id')->where('payer', 'agency')
                         ->where('status', 'held')->where('held_cents', '>', 0))

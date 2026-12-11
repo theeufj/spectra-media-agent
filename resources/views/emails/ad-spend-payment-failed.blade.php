@@ -1,13 +1,13 @@
 @extends('layouts.email')
 
-@section('title', 'Payment Still Failing - Budgets Reduced')
+@section('title', 'Payment required for advertising')
 
 @section('content')
-    <h1>🚨 Payment Still Failing - Budgets Reduced</h1>
+    <h1>Please update your payment method</h1>
 
     <p>Hi there,</p>
 
-    <p>Your payment has failed for the second time. To protect your account, we've <strong>reduced your campaign budgets by 50%</strong>.</p>
+    <p>Your payment has failed for the second time. We asked the ad platforms to reduce your daily budgets by 50%. Check the current limits on your campaign page.</p>
 
     <div style="background:#f7fafc;border:1px solid #e8e5ef;border-radius:6px;padding:16px;margin:16px 0;">
         <p style="margin:0 0 8px;"><strong>Error:</strong> {{ $error }}</p>
@@ -16,7 +16,7 @@
 
     <h2>Urgent Action Required</h2>
 
-    <p>If we cannot successfully charge your payment method within the next <strong>24 hours</strong>, all your campaigns will be <strong>paused</strong>.</p>
+    <p>If the next payment fails, we will ask the ad platforms to pause your campaigns.</p>
 
     <p style="text-align:center;margin:24px 0;">
         <a href="{{ ($tenantBaseUrl ?? url('')) }}{{ route('billing.ad-spend', absolute: false) }}" class="btn-primary">Fix Payment Now</a>
@@ -33,7 +33,7 @@
         </thead>
         <tbody>
             <tr>
-                <td style="padding:8px 12px;border:1px solid #e8e5ef;">Budget Reduction</td>
+                <td style="padding:8px 12px;border:1px solid #e8e5ef;">Requested budget reduction</td>
                 <td style="padding:8px 12px;border:1px solid #e8e5ef;">50%</td>
             </tr>
             <tr>

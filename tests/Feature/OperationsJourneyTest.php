@@ -17,6 +17,7 @@ use App\Models\Setting;
 use App\Models\Strategy;
 use App\Models\SupportTicket;
 use App\Models\User;
+use App\Services\Billing\AdSpendQuote;
 use App\Services\Campaigns\CampaignMarketResearch;
 use App\Services\Creative\CreativeRelease;
 use App\Services\Deployment\CampaignLaunchIntent;
@@ -131,7 +132,8 @@ class OperationsJourneyTest extends TestCase
         [, $customer] = $this->workspace();
         $campaign = Campaign::factory()->create(['customer_id' => $customer->id, 'daily_budget' => 20]);
         $strategy = Strategy::factory()->create(['campaign_id' => $campaign->id, 'signed_off_at' => now(), 'creative_review' => ['status' => 'reviewing']]);
-        $this->postJson(route('billing.ad-spend.setup-for-deployment'), ['campaign_id' => $campaign->id, 'strategy_id' => $strategy->id, 'daily_budget' => 20])->assertUnprocessable()->assertJson(['success' => false]);
+        $this->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()), 'campaign_id' => $campaign->id, 'strategy_id' => $strategy->id, 'daily_budget' => 20])->assertUnprocessable()->assertJson(['success' => false]);
         $this->assertNull($customer->fresh()->adSpendCredit);
         Http::assertNothingSent();
     }

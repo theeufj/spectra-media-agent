@@ -11,7 +11,7 @@ use Illuminate\Queue\SerializesModels;
 
 /**
  * Sent when payment continues to fail after grace period.
- * Budgets have been reduced to 50%.
+ * The platform budget reduction may still need verification.
  */
 class AdSpendPaymentFailed extends AppMailable
 {
@@ -26,7 +26,7 @@ class AdSpendPaymentFailed extends AppMailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: '🚨 Payment Still Failing - Budgets Reduced',
+            subject: 'Payment required for advertising',
         );
     }
 

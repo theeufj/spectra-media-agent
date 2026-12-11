@@ -13,7 +13,7 @@ use App\Notifications\DeploymentCompleted;
 use App\Notifications\DeploymentFailed;
 use App\Services\AdSpendBillingService;
 use App\Services\Campaigns\CampaignMarketResearchWorkflow;
-use App\Services\DeploymentService;
+use App\Services\Deployment\GoogleAdsDeploymentStrategy;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -87,69 +87,60 @@ class DeployCampaignTest extends TestCase
         $job->handle($billingService);
     }
 
-    public function test_deployment_notifies_users_on_complete_failure(): void
+    private function deployWithPlatformResult(bool $success): void
     {
         Notification::fake();
-
-        $credit = AdSpendCredit::factory()->create([
-            'customer_id' => $this->customer->id,
+        Setting::set('managed_billing_enabled', true, 'boolean');
+        $this->user->forceFill(['subscription_status' => 'active'])->save();
+        $this->campaign->update(['daily_budget' => 20, 'approved_daily_budget' => 20, 'budget_confirmed_at' => now()]);
+        AdSpendCredit::factory()->for($this->customer)->create();
+        Strategy::factory()->for($this->campaign)->create([
+            'platform' => 'Google Ads', 'campaign_type' => 'display', 'signed_off_at' => now(), 'daily_budget' => 20,
         ]);
 
-        Strategy::factory()->create([
-            'campaign_id' => $this->campaign->id,
-            'platform' => 'Google Ads',
-        ]);
+        $workflow = $this->createMock(CampaignMarketResearchWorkflow::class);
+        $workflow->expects($this->exactly(2))->method('assertApproved');
+        $this->app->instance(CampaignMarketResearchWorkflow::class, $workflow);
 
-        // Mock DeploymentService to return failure
-        $this->partialMock(DeploymentService::class, function ($mock) {
-            $mock->shouldReceive('deploy')->andReturn([
-                'success' => false,
-                'error' => 'API error',
-            ]);
-        });
+        // Exercise both the job and deployment service. Fake only the strategy
+        // that would otherwise initialise a Google SDK client.
+        $platform = $this->createMock(GoogleAdsDeploymentStrategy::class);
+        $platform->expects($this->once())->method('deploy')->willReturnCallback(
+            function (Campaign $campaign, Strategy $strategy) use ($success) {
+                $this->assertTrue($campaign->is($this->campaign));
+                if ($success) {
+                    $strategy->update([
+                        'deployment_status' => 'verified', 'deployed_at' => now(),
+                        'execution_result' => ['metadata' => ['display_initial_bidding' => [
+                            'verified_platform_status' => 'PAUSED', 'activation_ready' => false,
+                        ]]],
+                    ]);
+                }
 
-        $job = new DeployCampaign($this->campaign);
-        $billingService = $this->app->make(AdSpendBillingService::class);
-        $job->handle($billingService);
-
-        Notification::assertSentTo($this->user, DeploymentFailed::class);
+                return $success;
+            }
+        );
+        $this->app->bind(GoogleAdsDeploymentStrategy::class, fn () => $platform);
+        (new DeployCampaign($this->campaign, useAgents: false))->handle(app(AdSpendBillingService::class));
     }
 
-    public function test_deployment_notifies_users_on_success(): void
+    public function test_deployment_notifies_users_on_complete_failure(): void
     {
-        // DeployCampaign calls DeploymentService::deploy() statically, so
-        // partialMock() — which only intercepts container-resolved instances —
-        // never takes effect. The real service then runs and makes gRPC calls to
-        // the Google Ads API, which Http::preventStrayRequests() cannot catch.
-        //
-        // Making this testable means injecting DeploymentService instead of
-        // calling it statically. That is the right fix and a better design, but
-        // it is a production change to the deploy path and belongs in its own
-        // piece of work rather than hidden in a test cleanup.
-        $this->markTestSkipped('Requires DeploymentService::deploy() to be injected rather than static.');
+        $this->deployWithPlatformResult(false);
+        Notification::assertSentTo($this->user, DeploymentFailed::class);
+        Notification::assertNotSentTo($this->user, DeploymentCompleted::class);
+    }
 
-        Notification::fake();
+    public function test_deployment_notifies_users_on_success_after_settlement(): void
+    {
+        $this->deployWithPlatformResult(true);
+        Notification::assertSentTo($this->user, DeploymentCompleted::class, function (DeploymentCompleted $notice) {
+            $this->assertSame('paused', $this->campaign->fresh()->status->value);
+            $this->assertStringContainsString('paused', $notice->toArray($this->user)['message']);
+            $this->assertStringNotContainsString('live', $notice->toMail($this->user)->subject);
 
-        $credit = AdSpendCredit::factory()->create([
-            'customer_id' => $this->customer->id,
-        ]);
-
-        Strategy::factory()->create([
-            'campaign_id' => $this->campaign->id,
-            'platform' => 'Google Ads',
-        ]);
-
-        // Mock DeploymentService to return success
-        $this->partialMock(DeploymentService::class, function ($mock) {
-            $mock->shouldReceive('deploy')->andReturn([
-                'success' => true,
-            ]);
+            return true;
         });
-
-        $job = new DeployCampaign($this->campaign);
-        $billingService = $this->app->make(AdSpendBillingService::class);
-        $job->handle($billingService);
-
-        Notification::assertSentTo($this->user, DeploymentCompleted::class);
+        Notification::assertNotSentTo($this->user, DeploymentFailed::class);
     }
 }

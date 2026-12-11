@@ -85,7 +85,7 @@ class NotificationLegibilityTest extends TestCase
     public static function statuses(): array
     {
         return [
-            'eligible' => ['ELIGIBLE', 'running'],
+            'eligible' => ['ELIGIBLE', 'eligible'],
             'paused' => ['PAUSED', 'paused'],
             'limited' => ['LIMITED', 'limited'],
             'misconfigured' => ['MISCONFIGURED', 'attention'],

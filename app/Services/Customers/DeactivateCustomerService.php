@@ -4,6 +4,14 @@ namespace App\Services\Customers;
 
 use App\Models\Campaign;
 use App\Models\Customer;
+use App\Services\Campaigns\GoogleCampaignResources;
+use App\Services\DeploymentService;
+use App\Services\FacebookAds\CampaignService as FacebookCampaign;
+use App\Services\GoogleAds\CommonServices\GetCampaignStatus;
+use App\Services\GoogleAds\CommonServices\UpdateCampaignStatus;
+use App\Services\LinkedInAds\CampaignService as LinkedInCampaign;
+use App\Services\MicrosoftAds\CampaignService as MicrosoftCampaign;
+use Google\Ads\GoogleAds\V26\Enums\CampaignStatusEnum\CampaignStatus as GoogleStatus;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -33,7 +41,8 @@ class DeactivateCustomerService
         $errors = [];
 
         $campaigns = Campaign::where('customer_id', $customer->id)
-            ->withDeployedPlatforms()
+            ->where(fn ($query) => $query->withDeployedPlatforms()
+                ->orWhereHas('strategies', fn ($strategies) => $strategies->whereIn('deployment_status', ['deploying', 'deploy_unverified'])))
             ->get();
 
         foreach ($campaigns as $campaign) {
@@ -44,9 +53,9 @@ class DeactivateCustomerService
 
                 if ($result === true) {
                     $paused++;
-                } elseif (is_string($result)) {
+                } else {
                     $failed++;
-                    $errors[] = "Campaign {$campaign->id}: {$result}";
+                    $errors[] = "Campaign {$campaign->id}: ".($result ?? 'No deployed campaign identifier could be verified.');
                 }
             } catch (\Throwable $e) {
                 report($e);
@@ -82,70 +91,137 @@ class DeactivateCustomerService
      */
     public function pauseCampaign(Customer $customer, Campaign $campaign): true|string|null
     {
-        $touched = false;
-        $problems = [];
+        return $this->pauseTargets($customer, $campaign);
+    }
 
+    /** @return array{targets: array<string, list<string>>, errors: list<string>} */
+    public function targets(Customer $customer, Campaign $campaign): array
+    {
         if ($campaign->customer_id !== $customer->id) {
-            return 'The workspace does not own this campaign.';
+            return ['targets' => [], 'errors' => ['Campaign does not belong to this advertising account.']];
         }
-        $entries = \App\Services\Campaigns\CampaignResourceInventory::entries($campaign);
-        foreach ($entries as $entry) {
-            try {
-                if ($entry['platform'] === 'google') {
-                    $api = new \App\Services\GoogleAds\CommonServices\UpdateCampaignStatus($customer);
-                    $response = $api->pause($entry['account_id'], $entry['resource_name']);
-                    $confirmed = $response['success'] && $api->confirmedStatus($entry['account_id'], $entry['resource_name'], 'PAUSED');
-                } else {
-                    $api = new \App\Services\FacebookAds\CampaignService($customer);
-                    $api->updateCampaign($entry['resource_id'], ['status' => 'PAUSED']);
-                    $read = $api->getCampaign($entry['resource_id']);
-                    $confirmed = (string) ($read['id'] ?? '') === $entry['resource_id'] && ($read['status'] ?? '') === 'PAUSED';
+        $campaign->setRelation('customer', $customer);
+        ['resources' => $google, 'errors' => $problems] = GoogleCampaignResources::inspect($campaign);
+        $targets = [
+            'google' => $google,
+            'facebook' => array_filter([$campaign->facebook_ads_campaign_id]),
+            'microsoft' => array_filter([$campaign->microsoft_ads_campaign_id]),
+            'linkedin' => array_filter([$campaign->linkedin_campaign_id]),
+        ];
+        $blocked = [];
+        foreach ($campaign->strategies()->get() as $strategy) {
+            if ($strategy->deployment_status === 'deploying') {
+                $problems[] = "Strategy {$strategy->id} is still deploying. Verify the platform after deployment finishes.";
+            }
+            $platform = DeploymentService::normalizePlatform((string) $strategy->platform);
+            if ($platform === 'google') {
+                continue;
+            }
+            $ids = $strategy->execution_result['platform_ids'] ?? [];
+            $facebookId = $platform === 'facebook' ? $strategy->facebook_campaign_id : null;
+            $id = $facebookId ?: ($ids['campaign'] ?? $ids['campaign_id'] ?? null);
+            if (! isset($targets[$platform]) || (! $id && ! $targets[$platform])) {
+                if ($strategy->isDeployed() || $strategy->deployment_status === 'deploy_unverified') {
+                    $problems[] = "Missing platform or campaign ID for deployed strategy {$strategy->id}.";
                 }
-                if ($confirmed) {
-                    $touched = true;
-                } else {
-                    $problems[] = 'Pause unconfirmed on '.$entry['platform'].' campaign '.$entry['resource_id'];
+
+                continue;
+            }
+            $field = $platform.'_ads_account_id';
+            $bound = $strategy->launch_intent['staged_accounts'][$field] ?? $strategy->launch_intent['accounts'][$field] ?? null;
+            if ($bound && preg_replace('/^act_/', '', (string) $bound) !== preg_replace('/^act_/', '', (string) $customer->getAttribute($field))) {
+                $problems[] = "The {$platform} account for strategy {$strategy->id} has changed.";
+                $blocked[$platform][] = (string) ($id ?: $targets[$platform][0]);
+
+                continue;
+            }
+            if ($id && (is_int($id) || is_string($id))) {
+                $targets[$platform][] = (string) $id;
+            } elseif ($id) {
+                $problems[] = "Invalid campaign ID for strategy {$strategy->id}.";
+            }
+        }
+
+        foreach ($targets as $platform => $ids) {
+            $targets[$platform] = array_values(array_unique(array_diff($ids, $blocked[$platform] ?? [])));
+        }
+
+        return ['targets' => $targets, 'errors' => $problems];
+    }
+
+    /** A staged handover reuses its existing Google client. */
+    public function pauseTargets(Customer $customer, Campaign $campaign, ?UpdateCampaignStatus $googleWriter = null): true|string|null
+    {
+        ['targets' => $targets, 'errors' => $problems] = $this->targets($customer, $campaign);
+        $paused = false;
+        foreach ($targets as $platform => $ids) {
+            foreach ($ids as $id) {
+                try {
+                    if (! $this->pauseAndVerify($customer, $platform, $id, $googleWriter)) {
+                        $problems[] = "{$platform} campaign {$id} refused the pause or its stopped status could not be verified.";
+
+                        continue;
+                    }
+                    $paused = true;
+                } catch (\Throwable $e) {
+                    report($e);
+                    $problems[] = "{$platform} campaign {$id}: ".$e->getMessage();
                 }
-            } catch (\Throwable $e) {
-                report($e);
-                $problems[] = 'Pause failed on '.$entry['platform'].' campaign '.$entry['resource_id'];
             }
         }
-
-        if ($campaign->microsoft_ads_campaign_id) {
-            try {
-                (new \App\Services\MicrosoftAds\CampaignService($customer))
-                    ->updateStatus($campaign->microsoft_ads_campaign_id, 'Paused');
-                $touched = true;
-            } catch (\Throwable $e) {
-                report($e);
-                $problems[] = 'Microsoft: '.$e->getMessage();
-            }
-        }
-
-        if ($campaign->linkedin_campaign_id) {
-            try {
-                (new \App\Services\LinkedInAds\CampaignService($customer))
-                    ->updateStatus($campaign->linkedin_campaign_id, 'PAUSED');
-                $touched = true;
-            } catch (\Throwable $e) {
-                report($e);
-                $problems[] = 'LinkedIn: '.$e->getMessage();
-            }
-        }
-
         if ($problems !== []) {
             return implode('; ', $problems);
         }
-
-        if (! $touched) {
+        if (! $paused) {
             return null;
         }
 
-        // Both columns together — billing filters on `status`, so pausing the
-        // ads without it keeps charging for a campaign that is not running.
         $campaign->applyPlatformStatus('PAUSED');
 
         return true;
+    }
+
+    private function pauseAndVerify(Customer $customer, string $platform, string $id, ?UpdateCampaignStatus $googleWriter): bool
+    {
+        switch ($platform) {
+            case 'google':
+                $account = $customer->cleanGoogleCustomerId();
+                $result = ($googleWriter ?? app(UpdateCampaignStatus::class, ['customer' => $customer]))->pause($account, $id);
+
+                return ($result['success'] ?? false) === true
+                    && in_array(app(GetCampaignStatus::class, ['customer' => $customer])($account, $id)['status'] ?? null,
+                        [GoogleStatus::PAUSED, GoogleStatus::REMOVED], true);
+            case 'facebook':
+                if (! $customer->facebook_ads_account_id) {
+                    return false;
+                }
+                $facebook = app(FacebookCampaign::class, ['customer' => $customer]);
+                if (! $facebook->updateCampaign($id, ['status' => 'PAUSED'])) {
+                    return false;
+                }
+                $read = $facebook->getCampaign($id);
+
+                return ($read['id'] ?? null) === $id
+                    && (string) ($read['account_id'] ?? '') === preg_replace('/^act_/', '', $customer->facebook_ads_account_id)
+                    && in_array($read['status'] ?? null, ['PAUSED', 'ARCHIVED', 'DELETED'], true);
+            case 'microsoft':
+                if (! $customer->microsoft_ads_account_id) {
+                    return false;
+                }
+                $microsoft = app(MicrosoftCampaign::class, ['customer' => $customer]);
+
+                return $microsoft->updateStatus($id, 'Paused')
+                    && in_array($microsoft->getCampaignStatus($id), ['Paused', 'BudgetAndManualPaused', 'Deleted'], true);
+            case 'linkedin':
+                if (! $customer->linkedin_ads_account_id) {
+                    return false;
+                }
+                $linkedin = app(LinkedInCampaign::class, ['customer' => $customer]);
+
+                return $linkedin->updateStatus($id, 'PAUSED') !== null
+                    && in_array($linkedin->getCampaign($id)['status'] ?? null, ['PAUSED', 'ARCHIVED', 'CANCELED'], true);
+            default:
+                return false;
+        }
     }
 }

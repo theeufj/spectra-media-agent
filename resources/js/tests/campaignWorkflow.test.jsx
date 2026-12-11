@@ -2,8 +2,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const { postMock, props } = vi.hoisted(() => ({
+const { postMock, transformMock, props } = vi.hoisted(() => ({
     postMock: vi.fn(),
+    transformMock: vi.fn(),
     props: {
         flash: {},
         auth: { user: {
@@ -25,7 +26,7 @@ vi.mock('@inertiajs/react', () => ({
             setData: (key, value) => update(previous => typeof key === 'function'
                 ? key(previous) : { ...previous, [key]: value }),
             post: postMock,
-            transform: () => {},
+            transform: transformMock,
             processing: false,
             errors: {},
         };
@@ -66,6 +67,7 @@ function reachBudget() {
 
 beforeEach(() => {
     postMock.mockClear();
+    transformMock.mockClear();
     const saved = new Map();
     vi.stubGlobal('localStorage', {
         getItem: key => saved.get(key) ?? null,
@@ -131,6 +133,18 @@ describe('campaign creation workflow', () => {
         fireEvent.click(generate);
         expect(postMock).toHaveBeenCalledTimes(1);
         expect(postMock.mock.calls[0][0]).toBe('/__route__/campaigns.store');
+        expect(transformMock.mock.calls[0][0]({}).customer_uuid).toBe('test-customer');
+    });
+
+    it('isolates a preserved draft when a response arrives for a different workspace', () => {
+        const view = renderWizard();
+        fireEvent.click(screen.getByRole('button', { name: /Product Launch Launch a new product/ }));
+        fireEvent.change(screen.getByLabelText('Campaign Name'), { target: { value: 'Original business' } });
+        const other = { user: { ...props.auth.user, active_customer: { id: 2, uuid: 'second-business' } } };
+        view.rerender(<CreateWizard auth={other} selectablePlatforms={['google']} />);
+        expect(screen.queryByDisplayValue('Original business')).toBeNull();
+        expect(localStorage.getItem('campaign_draft:1:2')).toBeNull();
+        expect(localStorage.getItem('campaign_draft:1:1')).toContain('Original business');
     });
 
     it('includes both scheduled dates in the daily budget, matching the saved campaign', () => {

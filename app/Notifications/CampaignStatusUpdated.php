@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Campaign;
+use App\Services\Deployment\DeploymentStatusPresenter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -43,11 +44,12 @@ class CampaignStatusUpdated extends Notification
      */
     public function toMail(object $notifiable): MailMessage
     {
+        [$title, $message] = $this->describe();
+
         return $this->brandedMail()
-            ->subject('Campaign Status Update: '.$this->campaign->name)
+            ->subject($title)
             ->greeting('Hi '.$notifiable->name.',')
-            ->line('The status of your campaign "'.$this->campaign->name.'" has changed.')
-            ->line('New Status: '.$this->campaign->primary_status)
+            ->line($message)
             ->action('View Campaign', $this->tenantUrl(route('campaigns.show', $this->campaign, false)))
             ->salutation($this->teamSalutation());
     }
@@ -72,12 +74,14 @@ class CampaignStatusUpdated extends Notification
         $name = $this->campaign->name;
 
         return match ($this->campaign->primary_status) {
-            'ELIGIBLE' => ["{$name} is running", 'Your ads are live and serving.'],
+            'ELIGIBLE' => app(DeploymentStatusPresenter::class)->campaignStatus($this->campaign) === 'live'
+                ? ["{$name} is running", 'Your ads are live and serving.']
+                : ["{$name} is eligible", 'Google reports eligibility. Check deployment status for current delivery.'],
             'PAUSED' => ["{$name} has been paused", 'It is not serving ads right now. Resume it when you are ready.'],
             'REMOVED' => ["{$name} was removed", 'This campaign no longer exists on the ad platform.'],
             'ENDED' => ["{$name} has finished", 'Its scheduled end date has passed.'],
-            'PENDING' => ["{$name} has not started yet", 'It is scheduled to begin on its start date.'],
-            'LIMITED' => ["{$name} is limited", 'It is held back — usually by budget. Raising the budget lets it serve more.'],
+            'PENDING' => ["{$name} has not started yet", 'Check deployment status for pending reviews and the scheduled start date.'],
+            'LIMITED' => ["{$name} is limited", 'Check the campaign for the reason Google is limiting delivery.'],
             'MISCONFIGURED' => ["{$name} needs attention", 'The ad platform has flagged a problem that stops it serving.'],
             'NOT_ELIGIBLE' => ["{$name} cannot serve", 'The ad platform will not run it in its current state.'],
             default => ["{$name} changed status", 'Open the campaign to see where it stands.'],

@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\Strategy;
 use App\Models\User;
 use App\Notifications\DeploymentFailed;
+use App\Services\Billing\AdSpendQuote;
 use App\Services\Deployment\DeploymentVerifier;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
@@ -72,6 +73,7 @@ class DeploymentJourneyGuardsTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
             'daily_budget' => 20,
             'days_to_charge' => 7,
             'campaign_id' => $campaign->id,
@@ -99,9 +101,11 @@ class DeploymentJourneyGuardsTest extends TestCase
     {
         // google_ads_link_status active === the customer's own account, their
         // own card, billed by Google directly.
-        [$user] = $this->subscribedOwner(['google_ads_link_status' => 'active']);
+        [$user, $customer] = $this->subscribedOwner(['google_ads_link_status' => 'active']);
+        $campaign = Campaign::factory()->for($customer)->create(['daily_budget' => 20]);
 
         $response = $this->actingAs($user)->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
             'daily_budget' => 20,
             'days_to_charge' => 7,
         ]);
@@ -119,6 +123,7 @@ class DeploymentJourneyGuardsTest extends TestCase
         $this->mock(\App\Services\Billing\AdSpendPaymentGateway::class)->shouldNotReceive('collect');
 
         $this->actingAs($user)->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
             'daily_budget' => 20,
             'campaign_id' => $campaign->id,
         ])->assertUnprocessable()->assertJson(['error' => 'Choose a paid campaign plan before funding ads.']);
@@ -142,6 +147,7 @@ class DeploymentJourneyGuardsTest extends TestCase
         $this->mock(\App\Services\Billing\AdSpendPaymentGateway::class)->shouldNotReceive('collect');
 
         $this->actingAs($user)->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
             'daily_budget' => 20,
             'campaign_id' => $campaign->id,
         ])->assertUnprocessable()->assertJson(['error' => 'Choose platforms covered by your plan before funding this campaign.']);

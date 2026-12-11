@@ -55,7 +55,9 @@ class StorageHelper
         }
 
         // Fallback: local public storage
-        Storage::disk('public')->put($path, $contents);
+        if (! Storage::disk('public')->put($path, $contents)) {
+            throw new \RuntimeException('Failed to save file to local storage.');
+        }
         Log::info("File saved to local storage: {$path}");
         $url = asset("storage/{$path}");
 
@@ -162,7 +164,9 @@ class StorageHelper
             return;
         }
 
-        Storage::disk('public')->delete($path);
+        if (! Storage::disk('public')->delete($path) && $throwOnFailure) {
+            throw new \RuntimeException('Failed to delete local file: '.$path);
+        }
     }
 
     /**

@@ -47,7 +47,8 @@ class SetupJourney
         $signed = $strategies->isNotEmpty() && $strategies->every(fn (Strategy $s) => $s->signed_off_at !== null);
         $verified = $strategies->isNotEmpty() && $strategies->every(fn (Strategy $s) => $s->deployment_status === 'verified');
         $created = $strategies->isNotEmpty() && $strategies->every(fn (Strategy $s) => $s->isDeployed());
-        $handedOver = $verified && $customer->handover_at !== null && $accessAccepted && $trackingOwned;
+        $pauseUnconfirmed = ($campaign?->spend_safety_hold['reason'] ?? null) === 'setup_only_pause_unverified';
+        $handedOver = ! $pauseUnconfirmed && $verified && $customer->handover_at !== null && $accessAccepted && $trackingOwned;
         $error = (bool) $campaign?->strategy_generation_error;
         $deploymentProblem = $strategies->contains(fn (Strategy $s) => in_array($s->deployment_status, ['failed', 'deploy_unverified'], true));
         $buildStarted = $campaign->strategy_generation_started_at ?? $customer->setup_fee_paid_at;
@@ -81,9 +82,9 @@ class SetupJourney
             : $accessUrl;
         $goalDetail = match (true) {
             $goalConfigured => 'Your selected goal is configured in Google Ads. Website installation and a real conversion still need their own checks.',
-            $goalConfiguring => 'We are configuring your selected goal. Your ads remain paused; you can check progress here.',
+            $goalConfiguring => 'We are configuring your selected goal. You can check progress here.',
             $goalWaitingForCampaign => 'Your goal is saved. Configuration will finish after your paused campaign is created.',
-            $goalNeedsAttention => 'Goal setup needs attention. Review your choices and try again; your ads remain paused.',
+            $goalNeedsAttention => 'Goal setup needs attention. Review your choices and try again.',
             default => 'Choose what counts as a successful enquiry, signup or purchase. We will configure the matching Google Ads goal and tracking trigger.',
         };
         if ($googleStrategies->count() > 1 && ! $goalConfigured) {
@@ -124,7 +125,14 @@ class SetupJourney
                 'status' => $handedOver ? 'completed' : 'pending',
                 'action_url' => $paid ? $accessUrl : null, 'action_text' => $paid ? 'Review account access and tracking' : null],
         ];
-        $current = collect($steps)->firstWhere('completed', false) ?? $steps[3];
+        if ($pauseUnconfirmed) {
+            $steps[2] = [
+                'key' => 'review_ads', 'title' => 'Pause not confirmed', 'completed' => false,
+                'status' => 'failed', 'description' => 'Some ads may still be spending. Check Google Ads now and contact support before continuing with handover.',
+                'action_url' => route('campaigns.deployment-status', $campaign), 'action_text' => 'Check deployment status',
+            ];
+        }
+        $current = $pauseUnconfirmed ? $steps[2] : (collect($steps)->firstWhere('completed', false) ?? $steps[3]);
         $completed = collect($steps)->where('completed', true)->count();
 
         return [
@@ -142,8 +150,13 @@ class SetupJourney
             'checklist' => [
                 ['title' => 'Google Ads account', 'done' => (bool) $customer->google_ads_customer_id,
                     'detail' => $customer->google_ads_customer_id ? 'Account '.$customer->google_ads_customer_id.' created.' : 'Created after payment.'],
-                ['title' => 'Campaign', 'done' => $verified,
-                    'detail' => $verified ? 'Creation verified. Current status: '.$campaign->status->value.'.' : ($created ? 'Created; verification is still pending.' : 'Awaiting creation and verification.')],
+                ['title' => 'Campaign', 'done' => $verified && ! $pauseUnconfirmed,
+                    'detail' => match (true) {
+                        $pauseUnconfirmed => 'Google Ads has not confirmed that every placement is paused.',
+                        $verified => 'Creation verified. Current status: '.$campaign->status->value.'.',
+                        $created => 'Created. Verification is still pending.',
+                        default => 'Awaiting creation and verification.',
+                    }],
                 ['title' => 'Daily budget', 'done' => $campaign?->budget_confirmed_at !== null,
                     'detail' => $campaign?->budget_confirmed_at ? $customer->currency_code.' '.number_format((float) ($campaign->approved_daily_budget ?? $campaign->daily_budget), 2).' per day approved. Ad spend is paid separately to Google.' : 'Choose and approve this when reviewing your campaign.'],
                 ['title' => 'Your Google login', 'done' => $identity !== null,

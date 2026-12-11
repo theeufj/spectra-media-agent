@@ -6,6 +6,7 @@ use App\Enums\CampaignStatus;
 use App\Models\AgentActivity;
 use App\Models\Campaign;
 use App\Notifications\CampaignStatusUpdated;
+use App\Services\Customers\DeactivateCustomerService;
 use App\Services\FacebookAds\CampaignService as FacebookCampaignService;
 use App\Services\GoogleAds\CommonServices\GetCampaignStatus;
 use Google\Ads\GoogleAds\V26\Enums\CampaignPrimaryStatusEnum\CampaignPrimaryStatus;
@@ -31,48 +32,46 @@ class MonitorCampaignStatus implements ShouldQueue
     {
         $runStart = $this->startRun();
 
-        $campaigns = Campaign::with('customer.users')
-            ->where(function ($query) {
-                $query->whereNotNull('google_ads_campaign_id')
-                    ->orWhereNotNull('facebook_ads_campaign_id')
-                    ->orWhereNotNull('microsoft_ads_campaign_id')
-                    ->orWhereNotNull('linkedin_campaign_id');
-            })
-            ->whereNotNull('customer_id')
-            ->get();
+        $campaigns = Campaign::with('customer.users')->withDeployedPlatforms()->whereNotNull('customer_id')->get();
 
         $processed = 0;
         $errors = 0;
 
         foreach ($campaigns as $campaign) {
             try {
+                $customer = $campaign->customer;
+                if (! $customer) {
+                    continue;
+                }
+                ['targets' => $targets, 'errors' => $problems] = app(DeactivateCustomerService::class)->targets($customer, $campaign);
+                $unknown = ['platform_status' => 'UNKNOWN', 'primary_status' => 'UNKNOWN', 'primary_status_reasons' => null];
+                $observations = ['checked_at' => now()->toIso8601String()];
                 $platformResults = [];
-
-                if ($campaign->google_ads_campaign_id) {
-                    if ($res = $this->getGoogleAdsStatus($campaign, $getCampaignStatus)) {
-                        $platformResults['google'] = $res;
+                foreach ($problems as $problem) {
+                    report(new \RuntimeException($problem));
+                    $errors++;
+                    $platformResults[] = $unknown;
+                }
+                foreach ($targets as $platform => $resources) {
+                    foreach ($resources as $resource) {
+                        try {
+                            $read = match ($platform) {
+                                'google' => $this->getGoogleAdsStatus($campaign, $getCampaignStatus, $resource),
+                                'facebook' => $this->getFacebookAdsStatus($campaign, $resource),
+                                'microsoft' => $this->getMicrosoftAdsStatus($campaign, $resource),
+                                'linkedin' => $this->getLinkedInAdsStatus($campaign, $resource),
+                                default => null,
+                            };
+                        } catch (\Throwable $e) {
+                            report($e);
+                            $errors++;
+                            $read = null;
+                        }
+                        $platformResults[] = $observations[$platform][$resource] = $read ?? $unknown;
                     }
                 }
 
-                if ($campaign->facebook_ads_campaign_id) {
-                    if ($res = $this->getFacebookAdsStatus($campaign)) {
-                        $platformResults['facebook'] = $res;
-                    }
-                }
-
-                if ($campaign->microsoft_ads_campaign_id) {
-                    if ($res = $this->getMicrosoftAdsStatus($campaign)) {
-                        $platformResults['microsoft'] = $res;
-                    }
-                }
-
-                if ($campaign->linkedin_campaign_id) {
-                    if ($res = $this->getLinkedInAdsStatus($campaign)) {
-                        $platformResults['linkedin'] = $res;
-                    }
-                }
-
-                $this->updateOverallStatus($campaign, $platformResults);
+                $this->updateOverallStatus($campaign, $platformResults, $observations);
                 $processed++;
 
             } catch (\Throwable $e) {
@@ -86,45 +85,55 @@ class MonitorCampaignStatus implements ShouldQueue
         $this->finishRun($runStart, actions: $processed, errors: $errors, scope: $campaigns->count().' campaigns');
     }
 
-    private function updateOverallStatus(Campaign $campaign, array $platformResults): void
+    private function updateOverallStatus(Campaign $campaign, array $platformResults, array $observations): void
     {
         if (empty($platformResults)) {
             return;
         }
 
         $oldStatus = $campaign->primary_status;
-        if (count($platformResults) > 1 && ($platformResults['google']['platform_status'] ?? null) === 'PAUSED'
-            && $campaign->strategies()->where('campaign_type', 'search')->where('deployment_status', 'paused')
-                ->where('google_ads_campaign_id', $campaign->google_ads_campaign_id)
-                ->whereNotNull('execution_result->metadata->owner_paused_at')->exists()) {
-            // The owner stood down this placement only. The other platforms still determine campaign status.
-            unset($platformResults['google']);
-        }
-
+        // A single paused or removed placement cannot stop a sibling. An
+        // unreadable placement prevents us declaring the entire campaign stopped.
+        $live = $unknown = $paused = false;
         $worstSeverity = -1;
         $worstStatus = 'UNKNOWN';
-        $worstPlatformStatus = 'UNKNOWN';
-        $worstReasons = [];
-
-        foreach ($platformResults as $platform => $result) {
-            $severity = $this->getStatusSeverity($result['primary_status']);
-            // Prefer the more severe status. If they are equal, the first evaluated takes precedence.
+        $worstReasons = null;
+        foreach ($platformResults as $result) {
+            $status = strtoupper($result['platform_status']);
+            $live = $live || in_array($status, ['ENABLED', 'ACTIVE'], true);
+            $paused = $paused || $status === 'PAUSED';
+            $unknown = $unknown || ! in_array($status, ['ENABLED', 'ACTIVE', 'PAUSED', 'REMOVED', 'DELETED', 'ARCHIVED'], true);
+            // An intentionally paused placement cannot hide a serving sibling.
+            $severity = $this->getStatusSeverity($result['primary_status'])
+                + (in_array($status, ['ENABLED', 'ACTIVE'], true) ? 10 : 0);
             if ($severity > $worstSeverity) {
                 $worstSeverity = $severity;
                 $worstStatus = $result['primary_status'];
-                $worstPlatformStatus = $result['platform_status'];
                 $worstReasons = $result['primary_status_reasons'] ?? null;
             }
         }
+        $overall = match (true) {
+            $live => 'ENABLED',
+            $unknown => 'UNKNOWN',
+            $paused => 'PAUSED',
+            default => 'REMOVED',
+        };
+        $staged = $campaign->hasStagedLaunch();
 
-        $campaign->update([
-            'platform_status' => $worstPlatformStatus,
+        $campaign->forceFill([
+            'placement_statuses' => $observations,
+            'platform_status' => $overall,
             'primary_status' => $worstStatus,
             'primary_status_reasons' => $worstReasons,
             'last_checked_at' => now(),
-        ]);
+        ])->save();
 
-        $this->syncLifecycleStatus($campaign, $worstPlatformStatus);
+        // Preserve an intentional staging pause until activation. A local
+        // owner pause or spend hold must likewise survive a stale enabled read.
+        if (! ($staged && $overall === 'PAUSED')
+            && ! ($overall === 'ENABLED' && ($campaign->spend_safety_hold || $staged && $campaign->status === CampaignStatus::Paused))) {
+            $this->syncLifecycleStatus($campaign, $overall);
+        }
 
         $this->notifyIfBecameActive($campaign, $oldStatus, 'ELIGIBLE');
 
@@ -193,18 +202,13 @@ class MonitorCampaignStatus implements ShouldQueue
         };
     }
 
-    private function getGoogleAdsStatus(Campaign $campaign, GetCampaignStatus $getCampaignStatus): ?array
+    private function getGoogleAdsStatus(Campaign $campaign, GetCampaignStatus $getCampaignStatus, string $resourceName): ?array
     {
         if (! $campaign->customer?->google_ads_customer_id) {
             return null;
         }
         $customerId = $campaign->customer->cleanGoogleCustomerId();
 
-        // google_ads_campaign_id stores the full resource name (customers/X/campaigns/Y)
-        $resourceName = $campaign->google_ads_campaign_id;
-        if (! str_starts_with($resourceName, 'customers/')) {
-            $resourceName = "customers/{$customerId}/campaigns/{$resourceName}";
-        }
         $statusData = $getCampaignStatus($customerId, $resourceName);
 
         if ($statusData) {
@@ -252,15 +256,15 @@ class MonitorCampaignStatus implements ShouldQueue
         }
     }
 
-    private function getFacebookAdsStatus(Campaign $campaign): ?array
+    private function getFacebookAdsStatus(Campaign $campaign, string $resource): ?array
     {
         $customer = $campaign->customer;
         if (! $customer || ! $customer->facebook_ads_account_id) {
             return null;
         }
 
-        $campaignService = new FacebookCampaignService($customer);
-        $fbCampaign = $campaignService->getCampaign($campaign->facebook_ads_campaign_id);
+        $campaignService = app(FacebookCampaignService::class, ['customer' => $customer]);
+        $fbCampaign = $campaignService->getCampaign($resource);
 
         if ($fbCampaign) {
             $effectiveStatus = $fbCampaign['effective_status'] ?? 'UNKNOWN';
@@ -269,7 +273,7 @@ class MonitorCampaignStatus implements ShouldQueue
             return [
                 'platform_status' => $fbCampaign['status'] ?? 'UNKNOWN',
                 'primary_status' => $primaryStatus,
-                'primary_status_reasons' => ! empty($fbCampaign['issues_info']) ? json_encode($fbCampaign['issues_info']) : null,
+                'primary_status_reasons' => $fbCampaign['issues_info'] ?? null,
             ];
         }
 
@@ -368,7 +372,7 @@ class MonitorCampaignStatus implements ShouldQueue
         }
     }
 
-    private function getMicrosoftAdsStatus(Campaign $campaign): ?array
+    private function getMicrosoftAdsStatus(Campaign $campaign, string $resource): ?array
     {
         $customer = $campaign->customer;
         if (! $customer || ! $customer->microsoft_ads_account_id) {
@@ -376,8 +380,8 @@ class MonitorCampaignStatus implements ShouldQueue
         }
 
         try {
-            $service = new \App\Services\MicrosoftAds\CampaignService($customer);
-            $msStatus = $service->getCampaignStatus($campaign->microsoft_ads_campaign_id);
+            $service = app(\App\Services\MicrosoftAds\CampaignService::class, ['customer' => $customer]);
+            $msStatus = $service->getCampaignStatus($resource);
 
             if ($msStatus) {
                 return [
@@ -395,7 +399,7 @@ class MonitorCampaignStatus implements ShouldQueue
         return null;
     }
 
-    private function getLinkedInAdsStatus(Campaign $campaign): ?array
+    private function getLinkedInAdsStatus(Campaign $campaign, string $resource): ?array
     {
         $customer = $campaign->customer;
         if (! $customer || ! $customer->linkedin_ads_account_id) {
@@ -403,8 +407,8 @@ class MonitorCampaignStatus implements ShouldQueue
         }
 
         try {
-            $service = new \App\Services\LinkedInAds\CampaignService($customer);
-            $liCampaign = $service->getCampaign($campaign->linkedin_campaign_id);
+            $service = app(\App\Services\LinkedInAds\CampaignService::class, ['customer' => $customer]);
+            $liCampaign = $service->getCampaign($resource);
 
             if ($liCampaign) {
                 $liStatus = $liCampaign['status'] ?? 'UNKNOWN';

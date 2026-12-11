@@ -84,7 +84,17 @@ class DashboardController extends Controller
 
         if ($activeCustomer->service_type === 'setup_only') {
             if (! $activeCustomer->isPaidSetupOnly() && \App\Support\Tenant::singlePlan($this->salesTenantKey($request, $activeCustomer))) {
-                return redirect()->route('subscription.pricing');
+                if ($policyCampaignCount === 0) {
+                    return redirect()->route('subscription.pricing');
+                }
+
+                // Legacy campaigns can still need destination repairs even when
+                // the workspace no longer has an available setup checkout.
+                return Inertia::render('Setup/Index', [
+                    'policyOnly' => true,
+                    'policyCampaigns' => $policyCampaigns,
+                    'policyCampaignCount' => $policyCampaignCount,
+                ]);
             }
 
             return Inertia::render('Setup/Index', [

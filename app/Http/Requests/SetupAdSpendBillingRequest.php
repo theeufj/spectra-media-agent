@@ -15,11 +15,15 @@ class SetupAdSpendBillingRequest extends FormRequest
     {
         return [
             'payment_method_id' => 'sometimes|nullable|string',
-            'daily_budget' => 'required|numeric|min:1',
-            'days_to_charge' => 'sometimes|integer|min:1|max:30',
+            'customer_uuid' => 'required|uuid',
+            'operation_id' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/'],
+            'currency' => 'required|string|size:3',
+            'authorized_amount_cents' => 'required|integer|min:0',
+            'daily_budget' => 'required|numeric|min:1|decimal:0,2',
+            'days_to_charge' => 'required|integer|min:1|max:7',
             // Lets the server refuse to charge for a campaign that isn't
             // ready to deploy (e.g. auto-generated budget not yet confirmed).
-            'campaign_id' => 'nullable|required_with:strategy_id|integer|exists:campaigns,id',
+            'campaign_id' => 'required|integer|exists:campaigns,id',
             'strategy_id' => 'sometimes|nullable|integer|exists:strategies,id',
             'creative_fingerprints' => 'sometimes|array',
             'creative_fingerprints.*' => 'required|string|regex:/^[a-f0-9]{64}$/',

@@ -1,6 +1,6 @@
 import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import SideNav from './SideNav';
 import { fetchJson } from '@/utils/http';
 import ConfirmationModal from '@/Components/ConfirmationModal';
@@ -73,6 +73,67 @@ const ApiCard = ({ api }) => {
         </div>
     );
 };
+
+const runLabels = {
+    failed: 'Failed',
+    pending: 'Pending',
+    awaiting_payment: 'Awaiting payment',
+    processing: 'Worker lease expired',
+};
+const pauseLabels = {
+    pending: 'Billing pause unverified',
+    review: 'Review before restarting',
+    restarting: 'Check restart progress',
+    verified: 'Payment current, check restart',
+    setup_only_pause_unverified: 'Setup pause unverified',
+    deployment_activation_pause_unverified: 'Launch pause unverified',
+};
+
+function BillingHealth({ billing }) {
+    if (!billing || billing.status === 'error') {
+        return <p role="alert" className="mb-8 rounded-lg bg-red-50 p-4 text-sm text-red-800">Billing checks are unavailable. Refresh to try again.</p>;
+    }
+    return (
+        <section className="mb-8 rounded-lg bg-white p-6 shadow" aria-labelledby="billing-health">
+            <div className="flex items-center justify-between gap-4">
+                <h2 id="billing-health" className="text-lg font-medium text-gray-900">Ad spend and campaign pauses</h2>
+                <StatusBadge status={billing.status} />
+            </div>
+            {billing.status === 'healthy' ? (
+                <p className="mt-2 text-sm text-gray-600">No outstanding billing runs or campaign pauses to review.</p>
+            ) : (
+                <div className="mt-4 grid gap-6 text-sm md:grid-cols-2">
+                    <div>
+                        <h3 className="font-medium">{billing.runCount} open billing {billing.runCount === 1 ? 'run' : 'runs'} · {billing.failedCount} failed</h3>
+                        {billing.oldestSpendDate && <p className="text-gray-600">Oldest spend date {billing.oldestSpendDate}</p>}
+                        <ul className="mt-2 divide-y divide-gray-100">
+                            {billing.runs.map(run => (
+                                <li key={run.id} className="flex flex-wrap justify-between gap-2 py-2">
+                                    <Link className="break-words text-brand-dark underline" href={route('admin.customers.show', run.customer_uuid)}>{run.customer_name}</Link>
+                                    <span className="text-gray-600">{run.spend_date} · {runLabels[run.status]}</span>
+                                </li>
+                            ))}
+                        </ul>
+                        {billing.runCount > billing.runs.length && <p className="text-xs text-gray-500">Showing the oldest {billing.runs.length} runs.</p>}
+                    </div>
+                    <div>
+                        <h3 className="font-medium">{billing.pauseCount} campaign {billing.pauseCount === 1 ? 'pause' : 'pauses'} to review</h3>
+                        <ul className="mt-2 divide-y divide-gray-100">
+                            {billing.pauses.map(pause => (
+                                <li key={pause.id} className="break-words py-2">
+                                    <Link className="text-brand-dark underline" href={route('admin.customers.show', pause.customer_uuid)}>{pause.customer_name}</Link>
+                                    {' · '}{pause.campaign_name}
+                                    <p className="text-gray-600">{pauseLabels[pause.hold_reason] || pauseLabels[pause.billing_state]}</p>
+                                </li>
+                            ))}
+                        </ul>
+                        {billing.pauseCount > billing.pauses.length && <p className="text-xs text-gray-500">Showing {billing.pauses.length} campaigns.</p>}
+                    </div>
+                </div>
+            )}
+        </section>
+    );
+}
 
 export default function SystemHealth({ health }) {
     const [healthData, setHealthData] = React.useState(health);
@@ -169,6 +230,8 @@ export default function SystemHealth({ health }) {
                                 {refreshing ? 'Refreshing...' : 'Refresh'}
                             </button>
                         </div>
+
+                        <BillingHealth billing={healthData.billing} />
 
                         {/* API Status Grid */}
                         <div className="mb-8">

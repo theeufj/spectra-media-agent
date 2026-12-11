@@ -34,9 +34,15 @@ class FetchPlatformPerformanceData implements ShouldQueue
 
     public function handle(): void
     {
-        Campaign::withDeployedPlatforms()->each(function ($campaign) {
+        $campaigns = Campaign::withDeployedPlatforms()->withExists(['strategies as has_google_strategy' => fn ($query) => $query
+            ->where('google_ads_campaign_id', '!=', '')
+            ->orWhere(fn ($q) => $q->whereRaw('LOWER(platform) LIKE ?', ['%google%'])
+                ->where(fn ($ids) => $ids->whereNotNull('execution_result->platform_ids->campaign')
+                    ->orWhereNotNull('execution_result->platform_ids->campaign_id')))]);
+
+        $campaigns->each(function ($campaign) {
             $platforms = array_column(CampaignResourceInventory::entries($campaign), 'platform');
-            if (in_array('google', $platforms, true) && EnabledPlatform::isEnabled('google')) {
+            if (($campaign->google_ads_campaign_id || $campaign->getAttribute('has_google_strategy')) && EnabledPlatform::isEnabled('google')) {
                 FetchGoogleAdsPerformanceData::dispatch($campaign);
             }
             if (in_array('facebook', $platforms, true) && EnabledPlatform::isEnabled('facebook')) {

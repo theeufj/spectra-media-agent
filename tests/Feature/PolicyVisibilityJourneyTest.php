@@ -15,11 +15,11 @@ class PolicyVisibilityJourneyTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private function workspace(string $serviceType = 'managed'): Customer
+    private function workspace(string $serviceType = 'managed', bool $paid = true): Customer
     {
         $user = User::factory()->create(['email_verified_at' => now()]);
         $customer = Customer::factory()->create([
-            'website' => null, 'service_type' => $serviceType, 'setup_fee_paid_at' => $serviceType === 'setup_only' ? now() : null,
+            'website' => null, 'service_type' => $serviceType, 'setup_fee_paid_at' => $paid && $serviceType === 'setup_only' ? now() : null,
         ]);
         $customer->users()->attach($user, ['role' => 'owner']);
         $this->actingAs($user)->withSession(['active_customer_id' => $customer->id]);
@@ -82,12 +82,38 @@ class PolicyVisibilityJourneyTest extends TestCase
             ->where('policyCampaigns.0.policy_checks.issues.0.policy_topics.0.evidences.0.device', 'DESKTOP'));
     }
 
-    public function test_setup_dashboard_keeps_policy_evidence_without_a_subscription(): void
+    public function test_single_plan_setup_signup_and_paid_handover_remain_separate(): void
     {
-        $customer = $this->workspace('setup_only');
+        $customer = $this->workspace('setup_only', paid: false);
+        $this->get(route('dashboard'))->assertRedirect(route('subscription.pricing'));
+        $customer->update(['setup_fee_paid_at' => now()]);
         $this->pausedIncident($customer);
         $this->get(route('dashboard'))->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Setup/Index')
+            ->missing('policyOnly')
+            ->has('journey')
+            ->has('policyCampaigns', 1));
+    }
+
+    public function test_a_failed_pause_takes_priority_on_the_setup_dashboard(): void
+    {
+        $customer = $this->workspace('setup_only');
+        $campaign = $this->pausedIncident($customer);
+        $campaign->update(['spend_safety_hold' => ['reason' => 'setup_only_pause_unverified']]);
+        $this->get(route('dashboard'))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('journey.current_step.title', 'Pause not confirmed')
+            ->where('journey.current_step.action_url', route('campaigns.deployment-status', $campaign))
+            ->where('journey.checklist.1.done', false));
+    }
+
+    public function test_setup_dashboard_keeps_policy_evidence_without_a_subscription(): void
+    {
+        $customer = $this->workspace('setup_only', paid: false);
+        $this->pausedIncident($customer);
+        $this->get(route('dashboard'))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Setup/Index')
+            ->where('policyOnly', true)
+            ->missing('journey')
             ->has('policyCampaigns', 1)
             ->where('policyCampaigns.0.policy_checks.status', 'issues')
             ->where('policyCampaigns.0.policy_checks.issues.0.final_urls.0', 'https://business.example/services'));

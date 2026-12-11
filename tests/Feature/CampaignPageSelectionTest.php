@@ -20,6 +20,22 @@ class CampaignPageSelectionTest extends TestCase
 {
     use DatabaseTransactions;
 
+    public function test_a_stale_wizard_cannot_create_a_campaign_after_switching_workspaces(): void
+    {
+        [$user, $customer] = $this->userWithCustomer();
+        $other = Customer::factory()->create();
+        $user->customers()->attach($other->id, ['role' => 'owner']);
+        $this->actingAs($user)->withSession(['active_customer_id' => $customer->id]);
+        $this->post(route('customers.switch', $other))->assertSessionHas('active_customer_id', $other->id);
+
+        $this->post('/campaigns', $this->campaignPayload(['customer_uuid' => $customer->uuid]))
+            ->assertSessionHasErrors('customer_uuid');
+        $this->post('/campaigns', $this->campaignPayload())->assertSessionHasErrors('customer_uuid');
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $other->id]);
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $customer->id]);
+        \Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\GenerateStrategy::class);
+    }
+
     public function test_a_campaign_cannot_reference_another_tenants_page(): void
     {
         [$user, $customer] = $this->userWithCustomer();
@@ -27,7 +43,7 @@ class CampaignPageSelectionTest extends TestCase
 
         $this->actingAs($user)
             ->withSession(['active_customer_id' => $customer->id])
-            ->post('/campaigns', $this->campaignPayload(['selected_pages' => [$theirPage->id]]))
+            ->post('/campaigns', $this->campaignPayload(['customer_uuid' => $customer->uuid, 'selected_pages' => [$theirPage->id]]))
             ->assertSessionHasErrors('selected_pages.0');
 
         $this->assertSame(0, Campaign::withoutCustomerScope()->where('customer_id', $customer->id)->count());
@@ -40,7 +56,7 @@ class CampaignPageSelectionTest extends TestCase
 
         $this->actingAs($user)
             ->withSession(['active_customer_id' => $customer->id])
-            ->post('/campaigns', $this->campaignPayload(['selected_pages' => [$ourPage->id]]))
+            ->post('/campaigns', $this->campaignPayload(['customer_uuid' => $customer->uuid, 'selected_pages' => [$ourPage->id]]))
             ->assertSessionHasNoErrors();
 
         $campaign = Campaign::where('customer_id', $customer->id)->firstOrFail();

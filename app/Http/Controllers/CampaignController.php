@@ -8,20 +8,17 @@ use App\Jobs\GenerateStrategy;
 use App\Jobs\GenerateStrategyCollateral;
 use App\Models\Campaign;
 use App\Models\Customer;
-use App\Models\ImageCollateral;
 use App\Models\Plan;
 use App\Models\Strategy;
-use App\Models\VideoCollateral;
 use App\Services\ActivityLogger;
 use App\Services\Campaigns\CampaignBudgetConfirmation;
+use App\Services\Campaigns\CreateCampaignDraft;
 use App\Services\Deployment\DeploymentStatusPresenter;
-use App\Services\StorageHelper;
 use App\Support\Tenant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 class CampaignController extends Controller
@@ -39,6 +36,18 @@ class CampaignController extends Controller
         $campaigns = $customer->campaigns()->with(['strategies' => function ($query) {
             $query->withCount(['adCopies', 'imageCollaterals', 'videoCollaterals']);
         }])->get();
+
+        $presenter = app(DeploymentStatusPresenter::class);
+        foreach ($campaigns as $campaign) {
+            $campaign->setRelation('customer', $customer);
+            $campaign->setAttribute('delivery_status', $presenter->campaignStatus($campaign));
+            $campaign->unsetRelation('customer');
+            // The legacy Google ID lookup can lazy-load a parent. Keep the
+            // customer and campaign graph out of the response.
+            foreach ($campaign->strategies as $strategy) {
+                $strategy->unsetRelation('campaign');
+            }
+        }
 
         return Inertia::render('Campaigns/Index', [
             'campaigns' => $campaigns,
@@ -148,55 +157,12 @@ class CampaignController extends Controller
             ->latest('extracted_at')
             ->first();
 
-        // Compute selectable platforms: intersection of system-enabled, plan-allowed, and customer-configured
+        // A missing ad account is not a blocker. Provisioning follows budget
+        // approval. Only multi-plan tenants can offer a paid platform upgrade.
         $enabledPlatforms = \App\Models\EnabledPlatform::getEnabledPlatformNames();
-        // The account's plan, not the logged-in teammate's. Read from the user
-        // it also short-circuited to all four platforms for anyone holding the
-        // global admin role, so an admin opening a customer's wizard saw
-        // platforms that customer cannot deploy to.
         $allowedPlatforms = $customer->allowedPlatforms();
         $configuredPlatforms = $customer->configuredPlatforms();
         $tenantKey = $this->salesTenantKey($request, $customer);
-
-        /*
-           Selectable is what the product supports, not what this plan has
-           already bought.
-
-           Gating the choice by plan meant a customer had to buy before finding
-           out what the purchase let them pick — Facebook greyed out with
-           "upgrade your plan to unlock" and nothing saying which upgrade or
-           what it costs. The wizard now asks where they want to advertise and
-           the payment step answers what that costs, which is the same
-           information in the order a buyer can act on.
-
-           Entitlement has not moved: DeployCampaign still filters strategies to
-           allowedPlatforms and marks the rest skipped_plan. What changed is
-           that the customer learns the price of what they want instead of
-           being refused the choice.
-
-           The previous note on this block, still true and the other half of
-           why it was stuck:
-
-           Intersecting with configuredPlatforms locked the funnel shut. The
-           sub-account is created on deploy intent — confirmBudget() dispatches
-           ProvisionGoogleAdsAccount, deliberately, so tire-kickers do not mint
-           real Google Ads accounts at signup. But confirming a budget needs a
-           campaign, creating a campaign needs to pass this step, and this step
-           needed an account that only exists after the budget is confirmed:
-
-               no campaign -> no budget -> no account -> no platform -> no campaign
-
-           The only way through was GenerateFirstCampaign writing a campaign
-           without the wizard, which makes that job the sole entrance to the
-           managed product rather than the bonus it is described as. An account
-           it declines is stuck for good on "contact your admin to set up ad
-           platform accounts" — nobody's job, and the reason every real signup
-           has stopped at or before budget_confirmed.
-
-           Entitlement still applies: a plan that does not include Facebook
-           still cannot pick it. What no longer applies is a chicken-and-egg
-           check on infrastructure we create later anyway.
-        */
         $selectablePlatforms = array_values(array_map('strtolower', $enabledPlatforms));
         if (Tenant::singlePlan($tenantKey) || $customer->resolvePlan()->slug === 'starter') {
             $selectablePlatforms = array_values(array_intersect($selectablePlatforms, $allowedPlatforms));
@@ -355,6 +321,11 @@ class CampaignController extends Controller
         if (! $customer) {
             return redirect()->route('quick-start');
         }
+        if ($request->input('customer_uuid') !== $customer->uuid) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'customer_uuid' => 'Your workspace changed. Switch back to the original business to continue your draft.',
+            ]);
+        }
 
         // THE COST CEILING FOR FREE ACCOUNTS.
         //
@@ -379,20 +350,13 @@ class CampaignController extends Controller
             }
         }
 
-        $validated = $request->validated();
+        $validated = $request->safe()->except('customer_uuid');
         $singlePlan = Tenant::singlePlan($this->salesTenantKey($request, $customer));
         if (($singlePlan || $customer->resolvePlan()->slug === 'starter') && array_diff($validated['platforms'], $customer->allowedPlatforms())) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'platforms' => $singlePlan ? 'Choose a platform included in your account plan.' : 'Starter includes Google Ads. Choose Google or upgrade your plan.',
             ]);
         }
-
-        // Extract keywords and files before creating campaign (not campaign columns)
-        $keywords = $validated['keywords'] ?? [];
-        $uploadedImages = $validated['images'] ?? [];
-        $seedImages = $validated['seed_images'] ?? [];
-        $uploadedVideos = $validated['videos'] ?? [];
-        unset($validated['keywords'], $validated['images'], $validated['seed_images'], $validated['videos']);
 
         // Calculate daily_budget if not provided
         if (empty($validated['daily_budget']) && ! empty($validated['total_budget'])) {
@@ -402,108 +366,18 @@ class CampaignController extends Controller
             $validated['daily_budget'] = round($validated['total_budget'] / $days, 2);
         }
 
-        // The wizard saves the customer's draft limit. Approval follows the
-        // automatically researched plan, shared with generated campaigns.
-        $validated['approved_daily_budget'] = null;
-        $campaign = $customer->campaigns()->create($validated);
-
-        // The activity log knew 22 action types and only ever recorded two:
-        // login and logout. Everything a customer actually does was invisible,
-        // which is why the page read as a login history.
-        ActivityLogger::campaign('created', $campaign, [
-            'customer_id' => $customer->id,
-            'customer_name' => $customer->name,
-        ]);
-
-        if ($request->has('selected_pages')) {
-            $campaign->pages()->attach($request->input('selected_pages'));
-        }
-
-        // Store user-selected keywords
-        if (! empty($keywords)) {
-            foreach ($keywords as $kw) {
-                \App\Models\Keyword::updateOrCreate(
-                    [
-                        'customer_id' => $customer->id,
-                        'keyword_text' => $kw['text'],
-                        'match_type' => $kw['match_type'],
-                        'campaign_id' => $campaign->id,
-                    ],
-                    [
-                        'status' => 'active',
-                        'source' => 'wizard',
-                        'avg_monthly_searches' => $kw['avg_monthly_searches'] ?? null,
-                        'competition_index' => $kw['competition_index'] ?? null,
-                        'intent' => $kw['intent'] ?? null,
-                        'cluster' => $kw['cluster'] ?? null,
-                        'funnel_stage' => $kw['funnel_stage'] ?? null,
-                        'added_by' => $request->user()->id,
-                    ]
-                );
-            }
-
-            // Also store on campaign JSON for quick access by strategy generation
-            $campaign->update(['keywords' => $keywords]);
-        }
-
-        // Upload any user-provided images from the wizard
-        $defaultPlatform = $campaign->platforms[0] ?? 'google';
-        foreach ($uploadedImages as $file) {
-            $ext = $file->getClientOriginalExtension() ?: 'jpg';
-            $path = 'collateral/images/'.$campaign->id.'/'.Str::uuid().'.'.$ext;
-            [$s3Path, $url] = StorageHelper::put($path, file_get_contents($file->getPathname()), $file->getMimeType() ?: 'image/jpeg');
-            ImageCollateral::create([
-                'campaign_id' => $campaign->id,
-                'strategy_id' => null,
-                'platform' => $defaultPlatform,
-                's3_path' => $s3Path,
-                'cloudfront_url' => $url,
-                'is_active' => true,
-                'source' => 'uploaded',
+        $campaign = app(CreateCampaignDraft::class)->save($customer, $validated, $request->user()->id);
+        try {
+            GenerateStrategy::dispatch($campaign)->afterCommit();
+        } catch (\Throwable $e) {
+            // The draft is committed. Keep its files and offer the existing
+            // free first-build retry if the queue could not accept the job.
+            report($e);
+            $campaign->update([
+                'strategy_generation_started_at' => null,
+                'strategy_generation_error' => 'Your campaign is saved. We could not start generation. Please try again.',
             ]);
         }
-
-        // Upload seed images — these are used as visual reference for AI-generated ads
-        foreach ($seedImages as $file) {
-            $ext = $file->getClientOriginalExtension() ?: 'jpg';
-            $path = 'collateral/images/'.$campaign->id.'/'.Str::uuid().'.'.$ext;
-            [$s3Path, $url] = StorageHelper::put($path, file_get_contents($file->getPathname()), $file->getMimeType() ?: 'image/jpeg');
-            ImageCollateral::create([
-                'campaign_id' => $campaign->id,
-                'strategy_id' => null,
-                'platform' => $defaultPlatform,
-                's3_path' => $s3Path,
-                'cloudfront_url' => $url,
-                'is_active' => true,
-                'is_seed' => true,
-                // Inspiration only. Deploy queries now adopt campaign-level
-                // rows, so without this the raw seed uploads would run as ads.
-                'should_deploy' => false,
-                'source' => 'uploaded',
-            ]);
-        }
-
-        // Upload any user-provided videos from the wizard
-        foreach ($uploadedVideos as $file) {
-            $ext = $file->getClientOriginalExtension() ?: 'mp4';
-            $path = 'collateral/videos/'.$campaign->id.'/'.Str::uuid().'.'.$ext;
-            [$s3Path, $url] = StorageHelper::put($path, file_get_contents($file->getPathname()), $file->getMimeType() ?: 'video/mp4');
-            VideoCollateral::create([
-                'campaign_id' => $campaign->id,
-                'strategy_id' => null,
-                'platform' => $campaign->platforms[0] ?? 'google',
-                's3_path' => $s3Path,
-                'cloudfront_url' => $url,
-                'status' => 'completed',
-                'is_active' => true,
-                'source' => 'uploaded',
-            ]);
-        }
-
-        // Mark that we're about to start generating strategies
-        $campaign->update(['strategy_generation_started_at' => now()]);
-
-        GenerateStrategy::dispatch($campaign);
 
         return redirect()->route('campaigns.show', $campaign);
     }

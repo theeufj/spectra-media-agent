@@ -30,25 +30,11 @@ class AdSpendReconciliationAlert extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
-        // Name the money in the subject line. The previous wording — "reconciliation
-        // discrepancies" — described the mechanism rather than the consequence, and a
-        // 100% billing miss arrived reading like a routine notice. It sat unactioned for
-        // a week.
-        $total = array_sum(array_column($this->discrepancies, 'discrepancy'));
-        $currency = $this->discrepancies[0]['currency'] ?? '';
-
         $mail = (new MailMessage)
-            ->subject(sprintf(
-                '[Site to Spend] ACTION NEEDED: %s%s of ad spend was not billed',
-                $currency,
-                number_format($total, 2)
-            ))
+            ->subject('[Site to Spend] Review ad spend differences for '.count($this->discrepancies).' account(s)')
             ->error()
-            ->greeting('Ad spend was not billed')
-            ->line(sprintf(
-                'Between %s, these accounts spent money on the ad platforms that was never deducted from their credit ledger. That is revenue not collected.',
-                $this->window
-            ));
+            ->greeting('Ad spend and credit deductions differ')
+            ->line("Review the platform totals and credit ledger for {$this->window}. Check outstanding reports and payment retries before making an adjustment.");
 
         foreach ($this->discrepancies as $d) {
             $mail->line(sprintf(
@@ -62,8 +48,7 @@ class AdSpendReconciliationAlert extends Notification
         }
 
         return $mail
-            ->line('**Nothing has been corrected automatically.** Until someone deducts or writes off these amounts, the ledger does not reflect what was actually spent.')
-            ->line('If a customer appears here repeatedly, the daily billing run is not selecting them — check that their campaigns are recorded as active locally, not only on the platform.')
+            ->line('This alert has not changed any balances.')
             ->action('Review in Admin Billing', route('admin.revenue.index'));
     }
 }
