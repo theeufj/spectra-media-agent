@@ -309,8 +309,8 @@ class DeploymentService
     protected static function getStrategy(string $platform, Customer $customer): ?DeploymentStrategy
     {
         return match (self::normalizePlatform($platform)) {
-            'google' => new GoogleAdsDeploymentStrategy($customer),
-            'facebook' => new FacebookAdsDeploymentStrategy($customer),
+            'google' => app(GoogleAdsDeploymentStrategy::class, ['customer' => $customer]),
+            'facebook' => app(FacebookAdsDeploymentStrategy::class, ['customer' => $customer]),
             default => null
         };
     }

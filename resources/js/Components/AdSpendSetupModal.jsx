@@ -56,9 +56,7 @@ const useBudgetCalcs = (campaign, existingCredit) => {
     const campaignDurationDays = getCampaignDurationDays();
     const estimatedDailySpend = calculateDailyBudget();
     const daysToCharge = campaign?.funding_days ?? Math.min(7, campaignDurationDays);
-    // Show exactly what the server charges: daily × days. Substituting
-    // total_budget for short campaigns showed one number on the button and
-    // put a different one on the card.
+    // Only an estimate. The final approval sets per-channel caps.
     const runway = Math.round(estimatedDailySpend * daysToCharge * 100) / 100;
     const upfrontCharge = Math.round(Math.max(0, runway - (existingCredit?.available_cents != null ? existingCredit.available_cents / 100 : Number(existingCredit?.current_balance || 0))) * 100) / 100;
 
@@ -67,8 +65,6 @@ const useBudgetCalcs = (campaign, existingCredit) => {
 
 // Budget summary block shared by both form variants
 const BudgetSummary = ({ campaign, campaignDurationDays, estimatedDailySpend, daysToCharge, upfrontCharge }) => {
-    // This panel states the amount actually taken from their card. Nine of
-    // seventeen customers are on AUD, and every figure here said "$".
     const currency = useCurrency();
 
     return (
@@ -101,9 +97,9 @@ const BudgetSummary = ({ campaign, campaignDurationDays, estimatedDailySpend, da
             <h4 className="font-medium text-brand-darker mb-2">How Ad Spend Billing Works</h4>
             <ul className="text-sm text-brand-darker space-y-1">
                 <li>• After approval, each ready channel reserves up to <strong>{daysToCharge} days of its allocation</strong>. Your card covers only the shortfall after available credit.</li>
-                <li>• Your actual daily spend is deducted each morning at 6 AM</li>
+                <li>• We deduct actual ad spend from your credit each day</li>
                 <li>• Balance is automatically topped up when low</li>
-                <li>• Full transparency – view all transactions in your dashboard</li>
+                <li>• View transactions in your billing dashboard</li>
             </ul>
         </div>
 
@@ -114,7 +110,7 @@ const BudgetSummary = ({ campaign, campaignDurationDays, estimatedDailySpend, da
                     <p className="text-lg font-semibold text-gray-900">{money(estimatedDailySpend, currency)}/day</p>
                 </div>
                 <div className="text-right">
-                    <p className="text-sm text-gray-500">Maximum seven-day shortfall</p>
+                    <p className="text-sm text-gray-500">Estimated shortfall after credit</p>
                     <p className="text-2xl font-bold text-brand-dark">{money(upfrontCharge, currency)}</p>
                 </div>
             </div>
@@ -124,7 +120,7 @@ const BudgetSummary = ({ campaign, campaignDurationDays, estimatedDailySpend, da
 };
 
 // Form for users who already have a payment method on file — no card entry needed
-const SavedCardForm = ({ campaign, strategy, creativeFingerprints, existingCredit, onSuccess, onCancel }) => {
+const SavedCardForm = ({ campaign, quote, strategy, creativeFingerprints, existingCredit, onSuccess, onCancel }) => {
     const currency = useCurrency();
     const [error, setError] = useState(null);
     const [processing, setProcessing] = useState(false);
@@ -139,11 +135,9 @@ const SavedCardForm = ({ campaign, strategy, creativeFingerprints, existingCredi
             const result = await fetchJson('/billing/ad-spend/setup-for-deployment', {
                 method: 'POST',
                 json: {
-                    campaign_id: campaign?.id,
+                    ...quote,
                     strategy_id: strategy?.id,
                     creative_fingerprints: creativeFingerprints,
-                    daily_budget: campaign?.daily_budget ?? estimatedDailySpend,
-                    days_to_charge: daysToCharge,
                 },
             });
 
@@ -158,9 +152,9 @@ const SavedCardForm = ({ campaign, strategy, creativeFingerprints, existingCredi
             // the body. response.json() on a 419 HTML page threw before we could
             // show any of them, so every one read "an error occurred".
             setError(err?.body?.error || 'An error occurred. Please try again.');
+        } finally {
+            setProcessing(false);
         }
-
-        setProcessing(false);
     };
 
     return (
@@ -196,7 +190,7 @@ const SavedCardForm = ({ campaign, strategy, creativeFingerprints, existingCredi
                 </button>
                 <button
                     type="submit"
-                    disabled={processing}
+                    disabled={processing || !quote || quote.campaign_id !== campaign?.id || quote.authorized_amount_cents !== 0}
                     className={`flex-1 py-3 px-4 rounded-lg font-medium text-white transition-colors ${
                         processing ? 'bg-gray-400 cursor-not-allowed' : 'bg-brand-dark hover:bg-brand-darker'
                     }`}
@@ -214,7 +208,7 @@ const SavedCardForm = ({ campaign, strategy, creativeFingerprints, existingCredi
 };
 
 // Form for users with no payment method on file — collects card via Stripe Elements
-const NewCardForm = ({ campaign, strategy, creativeFingerprints, existingCredit, onSuccess, onCancel }) => {
+const NewCardForm = ({ campaign, quote, strategy, creativeFingerprints, existingCredit, onSuccess, onCancel }) => {
     const currency = useCurrency();
     const stripe = useStripe();
     const elements = useElements();
@@ -229,28 +223,23 @@ const NewCardForm = ({ campaign, strategy, creativeFingerprints, existingCredit,
 
         if (!stripe || !elements) { setProcessing(false); return; }
 
-        const cardElement = elements.getElement(CardElement);
-        const { error: pmError, paymentMethod } = await stripe.createPaymentMethod({
-            type: 'card',
-            card: cardElement,
-        });
-
-        if (pmError) {
-            setError(pmError.message);
-            setProcessing(false);
-            return;
-        }
-
         try {
+            const { error: pmError, paymentMethod } = await stripe.createPaymentMethod({
+                type: 'card',
+                card: elements.getElement(CardElement),
+            });
+            if (pmError) {
+                setError(pmError.message);
+                return;
+            }
+
             const result = await fetchJson('/billing/ad-spend/setup-for-deployment', {
                 method: 'POST',
                 json: {
                     payment_method_id: paymentMethod.id,
-                    campaign_id: campaign?.id,
+                    ...quote,
                     strategy_id: strategy?.id,
                     creative_fingerprints: creativeFingerprints,
-                    daily_budget: campaign?.daily_budget ?? estimatedDailySpend,
-                    days_to_charge: daysToCharge,
                 },
             });
 
@@ -261,9 +250,9 @@ const NewCardForm = ({ campaign, strategy, creativeFingerprints, existingCredit,
             }
         } catch (err) {
             setError(err?.body?.error || 'An error occurred. Please try again.');
+        } finally {
+            setProcessing(false);
         }
-
-        setProcessing(false);
     };
 
     return (
@@ -301,7 +290,7 @@ const NewCardForm = ({ campaign, strategy, creativeFingerprints, existingCredit,
                 </button>
                 <button
                     type="submit"
-                    disabled={!stripe || processing}
+                    disabled={!stripe || processing || !quote || quote.campaign_id !== campaign?.id || quote.authorized_amount_cents !== 0}
                     className={`flex-1 py-3 px-4 rounded-lg font-medium text-white transition-colors ${
                         processing ? 'bg-gray-400 cursor-not-allowed' : 'bg-brand-dark hover:bg-brand-darker'
                     }`}
@@ -319,7 +308,7 @@ const NewCardForm = ({ campaign, strategy, creativeFingerprints, existingCredit,
 };
 
 // Main Modal Component
-export default function AdSpendSetupModal({ show, onClose, onSuccess, onContinueWithCredit, campaign, campaignName, strategy, creativeFingerprints, existingCredit, hasPaymentMethod }) {
+export default function AdSpendSetupModal({ show, onClose, onSuccess, onContinueWithCredit, campaign, quote, campaignName, strategy, creativeFingerprints, existingCredit, hasPaymentMethod }) {
     const isTopUp = existingCredit && existingCredit.status === 'active';
     return (
         <Modal show={show} onClose={onClose} maxWidth="lg">
@@ -339,6 +328,7 @@ export default function AdSpendSetupModal({ show, onClose, onSuccess, onContinue
                 {strategy && <p className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">You will review a launch for {strategy.platform}. Funding uses this channel’s approved daily allocation.</p>}
                 {hasPaymentMethod ? (
                     <SavedCardForm
+                        quote={quote}
                         campaign={campaign}
                         strategy={strategy}
                         creativeFingerprints={creativeFingerprints}
@@ -347,8 +337,9 @@ export default function AdSpendSetupModal({ show, onClose, onSuccess, onContinue
                         onCancel={onClose}
                     />
                 ) : (
-                    <StripeCardElements>
+                    <StripeCardElements key={quote?.customer_uuid}>
                         <NewCardForm
+                            quote={quote}
                             campaign={campaign}
                             strategy={strategy}
                             creativeFingerprints={creativeFingerprints}

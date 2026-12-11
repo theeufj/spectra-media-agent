@@ -76,10 +76,21 @@ class WizardPlatformLockTest extends TestCase
         $this->assertSame([], $props['configuredPlatforms']);
     }
 
-    public function test_a_platform_above_the_current_plan_is_pickable_and_priced_on_real_property_ads(): void
+    public function test_flagship_does_not_advertise_an_upgrade_it_cannot_sell(): void
     {
         [$user, $customer] = $this->subscriberWithNoAccountYet();
+        $customer->update(['tenant_key' => 'sitetospend']);
+        EnabledPlatform::updateOrCreate(['slug' => 'facebook'], ['name' => 'Facebook', 'is_enabled' => true]);
+
+        $this->assertNotContains('facebook', $this->wizardProps($user, $customer)['selectablePlatforms']);
+    }
+
+    public function test_a_platform_above_the_current_plan_is_pickable_and_priced(): void
+    {
+        [$user, $customer] = $this->subscriberWithNoAccountYet();
+        // Only the multi-plan catalog offers paid platform upgrades.
         $customer->update(['tenant_key' => 'realpropertyads']);
+        $user->update(['tenant_key' => 'realpropertyads']);
         EnabledPlatform::updateOrCreate(['slug' => 'facebook'], ['name' => 'Facebook', 'is_enabled' => true]);
         \App\Models\Plan::updateOrCreate(['slug' => 'growth'], [
             'name' => 'Growth', 'price_cents' => 24900, 'billing_interval' => 'month',

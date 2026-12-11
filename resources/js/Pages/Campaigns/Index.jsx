@@ -17,65 +17,38 @@ import { useCurrency } from '@/hooks/useCurrency';
 const hasDeployed = (strategy) =>
     Boolean(strategy?.deployed_at) || Boolean(strategy?.deployment_status);
 
-// Mirrors App\Enums\CampaignStatus. Values are canonical lowercase — the column
-// previously held mixed casing ('DRAFT', 'PAUSED') and this badge only ever
-// special-cased 'DRAFT', so paused campaigns rendered as green/active.
-const CAMPAIGN_STATUS_LABELS = {
+// Only the server can match the platform, policy and configuration checks
+// to the same deployment. A successful create alone says nothing about delivery.
+const STATUS_LABELS = {
     draft: 'Draft',
     pending_admin_deployment: 'Pending deployment',
-    active: 'Active',
+    awaiting_activation: 'Awaiting activation',
+    enabled: 'Enabled · delivery unconfirmed',
+    eligible: 'Eligible · awaiting impressions',
+    learning: 'Learning',
+    under_review: 'Under review',
+    needs_review: 'Needs attention',
+    unknown: 'Delivery unconfirmed',
+    mixed: 'Mixed delivery',
+    live: 'Live',
     paused: 'Paused',
     completed: 'Completed',
     ended: 'Ended',
 };
 
-const CAMPAIGN_STATUS_STYLES = {
-    draft: 'bg-yellow-100 text-yellow-800',
-    pending_admin_deployment: 'bg-yellow-100 text-yellow-800',
-    active: 'bg-green-100 text-green-800',
+const STATUS_STYLES = {
+    live: 'bg-green-100 text-green-800',
+    needs_review: 'bg-red-100 text-red-800',
     paused: 'bg-gray-200 text-gray-800',
     completed: 'bg-blue-100 text-blue-800',
     ended: 'bg-gray-100 text-gray-600',
 };
 
-/**
- * Is this strategy actually serving?
- *
- * Narrower than hasDeployed on purpose. That one answers "was a deployment
- * attempted, is there something to look at", which is the right question for
- * showing a status link — it is true for 'failed', 'skipped_plan' and
- * 'deploy_unverified' too. Using it to label a campaign Live would call a
- * campaign whose only strategy failed to deploy live, which is the same class
- * of lie the badge change was fixing.
- */
-const isServing = (strategy) =>
-    Boolean(strategy?.deployed_at)
-    || ['deployed', 'verified', 'active'].includes(strategy?.deployment_status);
-
-/**
- * The badge must not contradict the rows underneath it.
- *
- * `campaigns.status` is one of three status fields and it loses arguments: it
- * syncs from `platform_status`, and the hourly policy-check job writes the
- * column back, so a campaign whose strategies are live on Google can sit at
- * 'draft' until something re-syncs it. The row rendered "Draft" directly above
- * a deployed strategy offering "Review creative".
- *
- * This does not fix that — the two writers still disagree, and that is a
- * server-side problem worth its own change. What it does is stop the page
- * stating something it can see is false: when a strategy has been deployed, the
- * badge says so rather than repeating a column that has fallen behind.
- */
-function badgeFor(campaign) {
-    const deployed = (campaign.strategies ?? []).some(isServing);
-
-    if (deployed && (campaign.status === 'draft' || campaign.status === 'pending_admin_deployment')) {
-        return { label: 'Live', style: CAMPAIGN_STATUS_STYLES.active };
-    }
-
+export function badgeFor(campaign) {
+    const status = campaign.delivery_status ?? campaign.status;
     return {
-        label: CAMPAIGN_STATUS_LABELS[campaign.status] ?? campaign.status,
-        style: CAMPAIGN_STATUS_STYLES[campaign.status] ?? 'bg-gray-100 text-gray-800',
+        label: STATUS_LABELS[status] ?? STATUS_LABELS.unknown,
+        style: STATUS_STYLES[status] ?? 'bg-yellow-100 text-yellow-800',
     };
 }
 

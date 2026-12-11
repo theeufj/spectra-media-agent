@@ -46,6 +46,21 @@ class SetupOnlyHandoverTest extends TestCase
         return $customer;
     }
 
+    public function test_a_failed_safety_pause_blocks_manual_handover_before_inviting(): void
+    {
+        $customer = $this->customer();
+        $customer->campaigns()->firstOrFail()->update([
+            'platform_status' => 'UNKNOWN',
+            'spend_safety_hold' => ['reason' => 'setup_only_pause_unverified'],
+        ]);
+        $this->access('accepted');
+        $result = app(HandOverAccount::class)->handOver($customer);
+        $this->assertSame('pause_unconfirmed', $result['reason']);
+        $this->assertNull($customer->fresh()->handover_at);
+        $this->assertSame([], $this->invitations);
+        Mail::assertNotSent(HandoverComplete::class);
+    }
+
     private function access(string $status, array $inviteResult = ['success' => true]): void
     {
         $record = function (string $account, string $email): void {

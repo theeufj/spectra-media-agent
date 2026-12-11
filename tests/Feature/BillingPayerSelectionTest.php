@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdSpendCredit;
 use App\Models\BrandGuideline;
 use App\Models\Campaign;
 use App\Models\Customer;
@@ -11,12 +12,14 @@ use App\Models\Strategy;
 use App\Models\User;
 use App\Services\AdSpendBillingService;
 use App\Services\Billing\AdSpendPaymentGateway;
+use App\Services\Billing\AdSpendQuote;
 use App\Services\Campaigns\CampaignMarketResearch;
 use App\Services\Creative\CreativeRelease;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia as Assert;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
+use Stripe\PaymentIntent;
 use Tests\TestCase;
 
 /**
@@ -164,6 +167,7 @@ class BillingPayerSelectionTest extends TestCase
         $this->get(route('campaigns.collateral.show', [$campaign, $strategy]))->assertInertia(fn (Assert $page) => $page->where('hasPaymentMethod', true));
         $this->mock(AdSpendPaymentGateway::class)->shouldNotReceive('collect');
         $this->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
             'campaign_id' => $campaign->id, 'strategy_id' => $strategy->id, 'daily_budget' => 20,
             'creative_fingerprints' => [$strategy->id => $fingerprint],
         ])
@@ -184,12 +188,13 @@ class BillingPayerSelectionTest extends TestCase
         $this->actingAs($actor)->withSession(['active_customer_id' => $customer->id]);
         [$campaign, $strategy, $fingerprint] = $this->campaignFor($customer);
 
-        $this->postJson(route('billing.ad-spend.update-payment-method'), ['payment_method_id' => 'pm_replacement'])->assertOk();
+        $this->postJson(route('billing.ad-spend.update-payment-method'), ['customer_uuid' => $customer->uuid, 'payment_method_id' => 'pm_replacement'])->assertOk();
         $this->assertNull($actor->fresh()->pm_type);
         $this->assertSame('0005', $payer->fresh()->pm_last_four);
         $this->get(route('billing.ad-spend'))->assertInertia(fn (Assert $page) => $page->where('paymentMethod.payer_name', $payer->name)->where('paymentMethod.last4', '0005'));
         $this->mock(AdSpendPaymentGateway::class)->shouldNotReceive('collect');
         $this->postJson(route('billing.ad-spend.setup-for-deployment'), [
+            ...AdSpendQuote::deployment($customer, $campaign, $customer->adSpendCredit()->first()),
             'campaign_id' => $campaign->id, 'strategy_id' => $strategy->id, 'daily_budget' => 20,
             'creative_fingerprints' => [$strategy->id => $fingerprint],
         ])->assertOk();
@@ -264,9 +269,193 @@ class BillingPayerSelectionTest extends TestCase
         $payer = $this->attach($customer, 'owner@example.com', 'owner', 'visa');
         $outsider = User::factory()->create(['email_verified_at' => now(), 'subscription_status' => 'active']);
         $this->actingAs($outsider)->withSession(['active_customer_id' => $customer->id]);
-        $this->postJson(route('billing.ad-spend.update-payment-method'), ['payment_method_id' => 'pm_replacement'])->assertNotFound();
+        $this->postJson(route('billing.ad-spend.update-payment-method'), ['customer_uuid' => $customer->uuid, 'payment_method_id' => 'pm_replacement'])->assertNotFound();
         $this->assertSame('visa', $payer->fresh()->pm_type);
         $this->assertSame([], $this->stripe->requests);
+    }
+
+    public function test_a_workspace_switch_invalidates_the_displayed_retry_and_card_form(): void
+    {
+        $original = Customer::factory()->create();
+        $other = Customer::factory()->create();
+        $payer = $this->attach($original, 'payer@example.com', 'owner', 'amex');
+        $payer->forceFill(['subscription_status' => 'active', 'stripe_id' => 'cus_payer'])->save();
+        $other->users()->attach($payer, ['role' => 'owner']);
+        $credit = AdSpendCredit::factory()->paused()->for($original)->create();
+        $otherCredit = AdSpendCredit::factory()->paused()->for($other)->create();
+        $this->actingAs($payer)->withSession(['active_customer_id' => $original->id]);
+        $quote = AdSpendQuote::recovery($original, $credit);
+        $this->get(route('billing.ad-spend'))->assertInertia(fn (Assert $page) => $page->where('recoveryQuote', $quote));
+        $this->post(route('customers.switch', $other))->assertSessionHas('active_customer_id', $other->id);
+
+        $this->postJson(route('billing.ad-spend.retry'), $quote)->assertConflict()->assertJson(['success' => false]);
+        $this->postJson(route('billing.ad-spend.update-payment-method'), [
+            'customer_uuid' => $original->uuid, 'payment_method_id' => 'pm_replacement',
+        ])->assertConflict()->assertJson(['success' => false]);
+
+        $this->assertSame([], $this->stripe->requests);
+        $this->assertSame(0, $otherCredit->transactions()->count());
+    }
+
+    public function test_a_balance_drop_or_edited_total_requires_new_consent_before_any_stripe_call(): void
+    {
+        $customer = Customer::factory()->create();
+        $payer = $this->attach($customer, 'owner@example.com', 'owner', 'amex');
+        $payer->forceFill(['stripe_id' => 'cus_payer'])->save();
+        $this->actingAs($payer)->withSession(['active_customer_id' => $customer->id]);
+        [$campaign, $strategy, $fingerprint] = $this->campaignFor($customer);
+        $credit = AdSpendCredit::factory()->for($customer)->create(['current_balance' => '90.00']);
+        $quote = AdSpendQuote::deployment($customer, $campaign, $credit);
+        $this->assertSame(0, $quote['authorized_amount_cents']);
+        $this->get(route('campaigns.collateral.show', [$campaign, $strategy]))
+            ->assertInertia(fn (Assert $page) => $page->where('fundingQuote', $quote));
+        $request = $quote + ['strategy_id' => $strategy->id, 'creative_fingerprints' => [$strategy->id => $fingerprint],
+            'payment_method_id' => 'pm_replacement'];
+        $route = route('billing.ad-spend.setup-for-deployment');
+        $this->postJson($route, ['authorized_amount_cents' => 4999] + $request)->assertConflict()->assertJson(['success' => false]);
+        $this->postJson($route, ['days_to_charge' => 6] + $request)->assertConflict()->assertJson(['success' => false]);
+        $this->postJson($route, ['currency' => 'AUD'] + $request)->assertConflict()->assertJson(['success' => false]);
+        $this->assertTrue($credit->deduct(50, 'Usage since opening the page'));
+        $this->postJson($route, $request)->assertConflict()->assertJson(['success' => false]);
+        $this->assertSame([], $this->stripe->requests);
+        $this->assertSame('40.00', $credit->fresh()->current_balance);
+    }
+
+    public function test_retrying_the_same_shortfall_uses_one_payment_across_minutes_and_cannot_refill_twice(): void
+    {
+        $customer = Customer::factory()->create(['facebook_ads_account_id' => 'act_47813', 'facebook_page_id' => '7766']);
+        $payer = $this->attach($customer, 'owner@example.com', 'owner', 'amex');
+        $payer->forceFill(['stripe_id' => 'cus_payer', 'subscription_status' => 'active'])->save();
+        $this->stripe->defaults['cus_payer'] = 'pm_saved';
+        $this->actingAs($payer)->withSession(['active_customer_id' => $customer->id]);
+        [$campaign, $strategy, $fingerprint] = $this->campaignFor($customer);
+        $credit = AdSpendCredit::factory()->for($customer)->create(['current_balance' => '90.00']);
+        $quote = AdSpendQuote::deployment($customer, $campaign, $credit);
+        $request = $quote + ['strategy_id' => $strategy->id, 'creative_fingerprints' => [$strategy->id => $fingerprint]];
+        $gateway = new class extends AdSpendPaymentGateway
+        {
+            public array $keys = [];
+
+            protected function create(array $params, string $key): PaymentIntent
+            {
+                $this->keys[] = $key;
+                if (count($this->keys) === 1) {
+                    throw new \RuntimeException('Response lost');
+                }
+
+                return PaymentIntent::constructFrom(['id' => 'pi_retry', 'object' => 'payment_intent',
+                    'amount' => $params['amount'], 'currency' => $params['currency'], 'status' => 'succeeded',
+                    'amount_received' => $params['amount'], 'customer' => $params['customer'], 'metadata' => $params['metadata']]);
+            }
+        };
+        $this->app->instance(AdSpendPaymentGateway::class, $gateway);
+        $route = route('billing.ad-spend.setup-for-deployment');
+        $this->postJson($route, $request)->assertOk()->assertJson(['deferred' => true, 'credit_amount' => 0]);
+        $this->assertSame(0, count($gateway->keys));
+
+        $id = app(\App\Services\Deployment\CampaignLaunchIntent::class)->request($campaign, $payer, $strategy->id, [$strategy->id => $fingerprint]);
+        $this->assertNotNull($id);
+        $funding = app(\App\Services\Billing\LaunchFunding::class);
+        $proof = ['ready' => true, 'platform' => 'facebook', 'account' => '47813', 'currency' => 'USD', 'payer' => 'agency'];
+        $this->assertFalse($funding->reserve($strategy->refresh(), $proof)['ready']);
+        $this->travel(2)->minutes();
+        $this->assertTrue($funding->reserve($strategy->refresh(), $proof)['ready']);
+        $this->assertTrue($funding->reserve($strategy->refresh(), $proof)['ready']);
+        $this->assertSame('launch-reservation:'.$id.':5000', $gateway->keys[0]);
+        $this->postJson($route, $request)->assertConflict()->assertJson(['success' => false]);
+        $this->assertCount(2, $gateway->keys);
+        $this->assertSame($gateway->keys[0], $gateway->keys[1]);
+        $this->assertSame('140.00', $credit->fresh()->current_balance);
+        $this->assertSame(1, $credit->transactions()->count());
+        $this->assertTrue($credit->deduct(50, 'Subsequent usage'));
+        $this->assertNotSame($quote['operation_id'], AdSpendQuote::deployment($customer, $campaign, $credit)['operation_id']);
+        $this->postJson($route, $request)->assertConflict()->assertJson(['success' => false]);
+    }
+
+    public function test_an_old_manual_top_up_cannot_clear_a_later_payment_hold(): void
+    {
+        $customer = Customer::factory()->create();
+        $payer = $this->attach($customer, 'payer@example.com', 'owner', 'amex');
+        $payer->forceFill(['stripe_id' => 'cus_payer'])->save();
+        $this->stripe->defaults['cus_payer'] = 'pm_saved';
+        $this->actingAs($payer)->withSession(['active_customer_id' => $customer->id]);
+        $credit = AdSpendCredit::factory()->for($customer)->create(['current_balance' => '90.00']);
+        $gateway = new class extends AdSpendPaymentGateway
+        {
+            public int $charges = 0;
+
+            protected function create(array $params, string $key): PaymentIntent
+            {
+                $this->charges++;
+
+                return $this->retrieve('pi_manual');
+            }
+
+            protected function retrieve(string $id): PaymentIntent
+            {
+                return PaymentIntent::constructFrom(['id' => $id, 'object' => 'payment_intent',
+                    'amount' => 5000, 'currency' => 'usd', 'status' => 'succeeded']);
+            }
+        };
+        $this->app->instance(AdSpendPaymentGateway::class, $gateway);
+        $route = route('billing.ad-spend.add-credit');
+        $request = ['customer_uuid' => $customer->uuid, 'amount' => 50, 'currency' => 'USD'];
+        $this->postJson($route, $request)->assertUnprocessable()->assertJsonValidationErrors('operation_id');
+        $request['operation_id'] = (string) \Illuminate\Support\Str::uuid();
+        $lock = \Illuminate\Support\Facades\Cache::lock("adspend-settlement:{$customer->id}", 600);
+        $this->assertTrue($lock->get());
+        $this->postJson($route, $request)->assertConflict()->assertJsonPath('success', false);
+        $lock->release();
+        $this->assertSame([], $this->stripe->requests);
+        $this->postJson($route, $request)->assertOk()->assertJsonPath('success', true);
+        $this->travel(3)->minutes();
+        $this->postJson($route, $request)->assertOk()->assertJsonPath('success', true);
+        $this->postJson($route, ['amount' => 55] + $request)->assertBadRequest()->assertJsonPath('success', false);
+        $credit->refresh()->pauseCampaigns();
+        $this->postJson($route, $request)->assertConflict()->assertJsonPath('success', false);
+        $this->postJson($route, ['operation_id' => (string) \Illuminate\Support\Str::uuid()] + $request)
+            ->assertConflict()->assertJsonPath('success', false);
+
+        $this->assertSame(1, $gateway->charges);
+        $this->assertSame(1, $credit->transactions()->count());
+        $this->assertSame('140.00', $credit->refresh()->current_balance);
+        $this->assertSame(AdSpendCredit::PAYMENT_PAUSED, $credit->payment_status);
+    }
+
+    public function test_dashboard_retry_reuses_the_workers_payment_parameters_after_a_lost_response(): void
+    {
+        $customer = Customer::factory()->create();
+        $payer = $this->attach($customer, 'payer@example.com', 'owner', 'amex');
+        $payer->forceFill(['stripe_id' => 'cus_payer'])->save();
+        $this->stripe->defaults['cus_payer'] = 'pm_saved';
+        $this->actingAs($payer)->withSession(['active_customer_id' => $customer->id]);
+        $credit = AdSpendCredit::factory()->paused()->for($customer)->create();
+        $quote = AdSpendQuote::recovery($customer, $credit->refresh());
+        $gateway = new class extends AdSpendPaymentGateway
+        {
+            public array $attempts = [];
+
+            protected function create(array $params, string $key): PaymentIntent
+            {
+                $this->attempts[] = [$params, $key];
+                if (count($this->attempts) === 1) {
+                    throw new \RuntimeException('Lost response');
+                }
+
+                return PaymentIntent::constructFrom(['id' => 'pi_recover', 'object' => 'payment_intent',
+                    'amount' => $params['amount'], 'currency' => $params['currency'], 'status' => 'succeeded']);
+            }
+        };
+        $this->app->instance(AdSpendPaymentGateway::class, $gateway);
+        $attempt = app(AdSpendBillingService::class)->addCreditForOperation($customer, 50, 'Ad spend recovery', $quote['operation_id']);
+        $this->assertFalse($attempt['success']);
+        $this->assertSame(0, $credit->transactions()->count());
+        $this->travel(2)->minutes();
+        $this->postJson(route('billing.ad-spend.retry'), $quote)->assertOk()->assertJsonPath('success', true);
+        $this->assertCount(2, $gateway->attempts);
+        $this->assertSame($gateway->attempts[0], $gateway->attempts[1]);
+        $this->assertSame(1, $credit->transactions()->count());
+        $this->assertSame(AdSpendCredit::PAYMENT_CURRENT, $credit->refresh()->payment_status);
     }
 }
 

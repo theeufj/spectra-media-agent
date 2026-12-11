@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Jobs\FetchGoogleAdsPerformanceData;
+use App\Jobs\RetryBillingCampaignPauses;
 use App\Mail\AdSpendCampaignsPaused;
 use App\Mail\AdSpendCampaignsResumed;
 use App\Mail\AdSpendLowBalance;
@@ -9,12 +11,13 @@ use App\Mail\AdSpendPaymentFailed;
 use App\Mail\AdSpendPaymentWarning;
 use App\Models\AdSpendCredit;
 use App\Models\AdSpendTransaction;
-use App\Models\AgentActivity;
 use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\Notification;
 use App\Services\Agents\BudgetIntelligenceAgent;
-use App\Services\Customers\DeactivateCustomerService;
+use App\Services\Billing\AdSpendQuote;
+use App\Services\Billing\BillingCampaignRecovery;
+use App\Services\Campaigns\GoogleCampaignResources;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -177,13 +180,27 @@ class AdSpendBillingService
         ];
 
         try {
-            $credit = $customer->adSpendCredit;
+            // The daily batch loads customers before it acquires the lock.
+            // Re-read inside it in case a payer has since cleared the hold.
+            $credit = $customer->adSpendCredit()->first();
 
             if (! $credit) {
                 $result['error'] = 'No credit account found';
 
                 return $result;
             }
+
+            // Keep trying unconfirmed stops even if the immediate retry job
+            // exhausted its attempts or a later spend read fails.
+            if ($credit->payment_status === AdSpendCredit::PAYMENT_PAUSED) {
+                $this->pauseAllCampaigns($customer);
+            }
+
+            // Read every platform before moving money, including a paused
+            // account's recovery charge. A failed read retries the whole date.
+            $this->channelSpend = [];
+            $actualSpend = $this->getActualAdSpend($customer);
+            $result['actual_spend'] = $actualSpend;
 
             // If campaigns are already paused, check if we should try to recover
             if ($credit->payment_status === AdSpendCredit::PAYMENT_PAUSED) {
@@ -193,11 +210,6 @@ class AdSpendBillingService
                 }
                 $credit->refresh();
             }
-
-            // Get actual ad spend from yesterday
-            $this->channelSpend = [];
-            $actualSpend = $this->getActualAdSpend($customer);
-            $result['actual_spend'] = $actualSpend;
 
             // Subtract anything already taken for that same day.
             //
@@ -320,6 +332,7 @@ class AdSpendBillingService
                 'customer_id' => $customer->id,
                 'error' => $e->getMessage(),
             ]);
+            $result['success'] = false;
             $result['error'] = $e->getMessage();
 
             // Tell the caller this was an exception, not a declined card. The
@@ -403,7 +416,7 @@ class AdSpendBillingService
                     $customer,
                     Notification::TYPE_BILLING_WARNING,
                     'We could not take your ad spend payment',
-                    'Your card was declined. Your ads keep running for 24 hours — update your payment method to avoid interruption.',
+                    'Please update your payment method within 24 hours to avoid a budget reduction or pause.',
                 );
                 break;
 
@@ -419,25 +432,31 @@ class AdSpendBillingService
                 $this->notifyInApp(
                     $customer,
                     Notification::TYPE_BILLING_WARNING,
-                    'Your daily budgets have been halved',
-                    'We still cannot take payment, so spending is reduced while we retry. Update your payment method to restore full budgets.',
+                    'We requested lower daily budgets',
+                    'Payment failed again. Check whether your daily budgets have been halved as requested and update your payment method.',
                 );
                 break;
 
             default:
                 // Third+ failure - pause all campaigns
                 $credit->pauseCampaigns();
-                $this->pauseAllCampaigns($customer);
+                $summary = $this->pauseAllCampaigns($customer);
+                $unverified = $summary['failed'] > 0;
+                if ($unverified) {
+                    RetryBillingCampaignPauses::dispatch($customer->id)->delay(now()->addMinute());
+                }
 
                 if ($user) {
-                    Mail::to($user->email)->queue(new AdSpendCampaignsPaused($customer, $credit));
+                    Mail::to($user->email)->queue(new AdSpendCampaignsPaused($customer, $credit, $summary));
                 }
 
                 $this->notifyInApp(
                     $customer,
                     Notification::TYPE_BILLING_WARNING,
-                    'Your ads have been paused',
-                    'Payment has failed three times, so your campaigns have stopped serving. They resume as soon as a payment goes through.',
+                    $unverified ? 'Some campaign pauses need review' : 'Ad spend billing is on hold',
+                    $unverified
+                        ? 'Payment failed. We could not confirm every pause. Some ads may still spend while we retry. Check campaign status now.'
+                        : 'Payment failed. Check campaign status to see which ads have been paused, then update your payment method.',
                 );
                 break;
         }
@@ -456,23 +475,24 @@ class AdSpendBillingService
             'error' => null,
         ];
 
-        // Calculate what we need to charge to get back to healthy state
-        $window = $this->fundingWindow($customer, $credit);
-        $replenishAmount = $window['top_up'];
-        if ($window['scoped'] && $replenishAmount <= 0) {
+        // Use the same payment as the dashboard retry. Paused campaigns
+        // have no active budget, which previously triggered a flat 350 charge.
+        $quote = AdSpendQuote::recovery($customer, $credit);
+        if (! $quote) {
             return [...$result, 'success' => true, 'action_taken' => 'No additional approved media allocation to prepay'];
         }
-
-        $chargeResult = $this->chargeCustomer(
+        $chargeResult = $this->addCreditForOperation(
             $customer,
-            $replenishAmount,
+            $quote['authorized_amount_cents'] / 100,
             'Ad spend recovery',
-            $this->idempotencyKey('recovery', $customer, $this->billingDate($customer), $replenishAmount)
+            $quote['operation_id'],
         );
 
         if ($chargeResult['success']) {
-            $credit->addCredit($replenishAmount, 'Credit recovery', $chargeResult['charge_id']);
-            $credit->restoreAccount();
+            $credit->refresh();
+            if (! $credit->canRunCampaigns()) {
+                throw new \RuntimeException('Ad spend recovery did not clear the payment hold.');
+            }
 
             // Resume campaigns and restore budgets to 100%. This branch is only
             // reached from the PAYMENT_PAUSED state, so the pause sweep did run.
@@ -496,9 +516,9 @@ class AdSpendBillingService
                 $this->notifyInApp(
                     $customer,
                     Notification::TYPE_BILLING_SUCCESS,
-                    $recovery['resumed'] > 0 ? 'Your ads are running again' : 'Your ad spend payment was received',
+                    $recovery['resumed'] > 0 ? 'Payment received and campaign restarts confirmed' : 'Your ad spend payment was received',
                     $recovery['resumed'] > 0
-                        ? 'Your payment went through and the ad platforms accepted your campaign restarts.'
+                        ? 'The platforms confirmed your campaigns are enabled. Check delivery on the campaign page.'
                         : 'Your payment went through and your ad spend credit is available.',
                 );
             }
@@ -726,7 +746,8 @@ class AdSpendBillingService
 
     protected function getActualAdSpend(Customer $customer): float
     {
-        $totalSpend = 0;
+        $totalCents = 0;
+        $googleMicros = 0;
 
         try {
             // Bill on ACTUAL recorded spend, independent of the local `status` field.
@@ -737,10 +758,18 @@ class AdSpendBillingService
             // Keying billing off `status` silently under-bills — the leak behind the
             // ReconcileAdSpend divergence. Any campaign with a platform ID is a billing
             // candidate; getXAdsSpend returns 0 for days with no recorded spend. (BILL-8)
+            $googleStrategies = fn ($query) => $query->where(function ($google) {
+                $google->where('google_ads_campaign_id', '!=', '')
+                    ->orWhere(fn ($platform) => $platform->whereRaw('LOWER(platform) LIKE ?', ['%google%'])
+                        ->where(fn ($ids) => $ids->whereNotNull('execution_result->platform_ids->campaign')
+                            ->orWhereNotNull('execution_result->platform_ids->campaign_id')));
+            });
             $billableCampaigns = $customer->campaigns()
-                ->where(function ($q) {
-                    $q->whereHas('strategies', fn ($s) => $s->whereNotNull('google_ads_campaign_id')->orWhereNotNull('facebook_campaign_id'))
-                        ->orWhereNotNull('google_ads_campaign_id')
+                ->with('strategies')
+                ->where(function ($q) use ($googleStrategies) {
+                    $q->whereNotNull('google_ads_campaign_id')
+                        ->orWhereHas('strategies', $googleStrategies)
+                        ->orWhereHas('strategies', fn ($s) => $s->whereNotNull('facebook_campaign_id'))
                         ->orWhereNotNull('facebook_ads_campaign_id')
                         ->orWhereNotNull('microsoft_ads_campaign_id')
                         ->orWhereNotNull('linkedin_campaign_id');
@@ -752,20 +781,30 @@ class AdSpendBillingService
                 if ($customer->service_type === 'setup_only') {
                     continue;
                 }
+                $campaign->setRelation('customer', $customer);
                 $inventory = \App\Services\Campaigns\CampaignResourceInventory::entries($campaign);
                 foreach (['google', 'facebook'] as $platform) {
                     $entries = array_values(array_filter($inventory, fn ($entry) => $entry['platform'] === $platform));
                     $scoped = $campaign->strategies->contains(fn ($s) => ($s->launch_intent['version'] ?? 1) === 2
                         && \App\Services\Campaigns\CampaignResourceInventory::platform($s) === $platform);
+                    if ($platform === 'google') {
+                        if (! $scoped && $customer->isSelfFundedAds()) {
+                            continue;
+                        }
+                        // The sync also recognises old execution-result IDs.
+                        $google = GoogleCampaignResources::inspect($campaign);
+                        if ($google['errors'] !== []) {
+                            throw new \RuntimeException(implode(' ', $google['errors']));
+                        }
+                        $entries = array_values($google['entries']);
+                    }
                     if (! $entries) {
                         if ($scoped) {
                             continue;
                         }
                         // Some pre-inventory records used noncanonical platform IDs.
-                        if ($platform === 'google' && $campaign->google_ads_campaign_id && ! $customer->isSelfFundedAds()) {
-                            $totalSpend += $this->getGoogleAdsSpend($customer, $campaign);
-                        } elseif ($platform === 'facebook' && $campaign->facebook_ads_campaign_id) {
-                            $totalSpend += $this->getFacebookAdsSpend($customer, $campaign);
+                        if ($platform === 'facebook' && $campaign->facebook_ads_campaign_id) {
+                            $totalCents += (int) round($this->getFacebookAdsSpend($customer, $campaign) * 100);
                         }
 
                         continue;
@@ -794,37 +833,25 @@ class AdSpendBillingService
                             continue;
                         }
                         if ($platform === 'google') {
-                            $query = \App\Models\GoogleAdsPerformanceData::where('campaign_id', $campaign->id)->where('date', $this->billingDate($customer));
-                            $query->where(fn ($q) => $q->where('google_campaign_id', $entry['resource_id'])
-                                ->when(! $requiresProof && count($entries) === 1, fn ($fallback) => $fallback->orWhereNull('google_campaign_id')));
-                            if ($requiresProof) {
-                                $unverified = (clone $query)->where('cost', '>', 0)->where(fn ($q) => $q->whereNull('google_account_id')->orWhere('google_account_id', '!=', $entry['account_id'])
-                                    ->orWhereNull('currency')->orWhere('currency', '!=', $customer->billingCurrency()));
-                                if ($unverified->exists()) {
-                                    throw new \RuntimeException('Google daily spend needs a verified reporting account and matching currency before settlement.');
-                                }
-                                $query->where('google_account_id', $entry['account_id'])->where('currency', $customer->billingCurrency());
-                            } else {
-                                $query->where(fn ($q) => $q->whereNull('google_account_id')->orWhere('google_account_id', $entry['account_id']))
-                                    ->where(fn ($q) => $q->whereNull('currency')->orWhere('currency', $customer->billingCurrency()));
-                            }
-                            $spend = (float) $query->sum('cost');
+                            $micros = $this->googleSpendMicros($customer, $campaign, $entry, $requiresProof);
+                            $googleMicros += $micros;
+                            $cents = $this->microsToCents($micros);
                         } else {
                             $resourceCampaign = clone $campaign;
                             $resourceCampaign->facebook_ads_campaign_id = $entry['resource_id'];
-                            $spend = $this->getFacebookAdsSpend($customer, $resourceCampaign);
+                            $cents = (int) round($this->getFacebookAdsSpend($customer, $resourceCampaign) * 100);
+                            $totalCents += $cents;
                         }
-                        $totalSpend += $spend;
                         if ($strategy && ($strategy->launch_intent['version'] ?? 1) === 2) {
-                            $this->channelSpend[] = ['strategy' => $strategy->id, 'resource' => $entry['resource_id'], 'cents' => (int) round($spend * 100)];
+                            $this->channelSpend[] = ['strategy' => $strategy->id, 'resource' => $entry['resource_id'], 'cents' => $cents];
                         }
                     }
                 }
                 if (! empty($campaign->microsoft_ads_campaign_id)) {
-                    $totalSpend += $this->getMicrosoftAdsSpend($customer, $campaign);
+                    $totalCents += (int) round($this->getMicrosoftAdsSpend($customer, $campaign) * 100);
                 }
                 if (! empty($campaign->linkedin_campaign_id)) {
-                    $totalSpend += $this->getLinkedInAdsSpend($customer, $campaign);
+                    $totalCents += (int) round($this->getLinkedInAdsSpend($customer, $campaign) * 100);
                 }
             }
 
@@ -841,7 +868,7 @@ class AdSpendBillingService
             throw $e;
         }
 
-        return $totalSpend;
+        return ($totalCents + $this->microsToCents($googleMicros)) / 100;
     }
 
     private function consumeChannelHolds(Customer $customer): void
@@ -851,32 +878,39 @@ class AdSpendBillingService
         }
     }
 
-    /**
-     * Get spend from Google Ads for yesterday.
-     * Reads from the local GoogleAdsPerformanceData table which is synced by the agents —
-     * avoids a redundant live API call and uses the same data source as the rest of the app.
-     */
-    protected function getGoogleAdsSpend(Customer $customer, Campaign $campaign): float
+    private function microsToCents(int $micros): int
     {
-        try {
-            return (float) \App\Models\GoogleAdsPerformanceData::where('campaign_id', $campaign->id)
-                ->where('date', $this->billingDate($customer))
-                ->where(fn ($q) => $q->whereNull('google_account_id')->orWhere('google_account_id', $customer->cleanGoogleCustomerId()))
-                ->where(fn ($q) => $q->whereNull('currency')->orWhere('currency', $customer->billingCurrency()))
-                ->sum('cost');
-        } catch (\Throwable $e) {
-            // Never resolve a failed lookup to zero. A zero here is
-            // indistinguishable from a genuine no-spend day, so the customer
-            // was under-billed, the run was marked settled, and Log::warning
-            // does not reach runtime_exceptions — the failure was invisible.
-            report($e);
-            Log::error('AdSpendBilling: Failed to get Google Ads spend', [
-                'campaign_id' => $campaign->id,
-                'error' => $e->getMessage(),
-            ]);
+        return intdiv(abs($micros) + 5000, 10000) * ($micros < 0 ? -1 : 1);
+    }
 
-            throw $e;
+    /** Only a complete provider report can distinguish no spend from no sync. */
+    private function googleSpendMicros(Customer $customer, Campaign $campaign, array $entry, bool $requiresProof): int
+    {
+        $date = $this->billingDate($customer);
+        $micros = DB::table('google_campaign_spend_reports')
+            ->where('campaign_id', $campaign->id)->where('spend_date', $date)
+            ->where('resource_name', $entry['resource_name'])->value('cost_micros');
+        if ($micros === null) {
+            // A catch-up date may be outside the rolling report window.
+            FetchGoogleAdsPerformanceData::dispatch($campaign->withoutRelations(), $date);
+            throw new \RuntimeException("Google spend is incomplete for campaign {$campaign->id} on {$date}.");
         }
+
+        $metric = $campaign->googleAdsPerformanceData()->where('date', $date)
+            ->where('google_campaign_id', $entry['resource_id'])->first();
+        if ((int) $micros === 0 && (! $metric || (float) $metric->cost === 0.0)) {
+            // The API omits days without delivery. No currency conversion or
+            // wallet deduction is involved in a confirmed zero.
+            return 0;
+        }
+        if (! $metric || $metric->google_account_id !== $entry['account_id']
+            || $metric->currency !== $customer->billingCurrency()
+            || ($requiresProof && $metric->strategy_id !== $entry['strategy_id'])
+            || $this->microsToCents((int) $micros) !== (int) round($metric->cost * 100)) {
+            throw new \RuntimeException("Google spend does not match the funded account, currency or cost for campaign {$campaign->id} on {$date}.");
+        }
+
+        return (int) $micros;
     }
 
     /**
@@ -884,17 +918,14 @@ class AdSpendBillingService
      */
     protected function getFacebookAdsSpend(Customer $customer, Campaign $campaign): float
     {
-        // Check if customer has Facebook access token
-        if (empty($customer->facebook_ads_account_id)) {
-            return 0;
-        }
-
-        // Check if campaign has Facebook campaign ID
         if (empty($campaign->facebook_ads_campaign_id)) {
             return 0;
         }
 
         try {
+            if (empty($customer->facebook_ads_account_id)) {
+                throw new \RuntimeException("Facebook ad account missing for campaign {$campaign->id}.");
+            }
             $insightService = app(\App\Services\FacebookAds\InsightService::class, ['customer' => $customer]);
             $strict = collect(\App\Services\Campaigns\CampaignResourceInventory::entries($campaign))->contains(function ($entry) use ($campaign) {
                 $strategy = $campaign->strategies->firstWhere('id', $entry['strategy_id']);
@@ -925,20 +956,28 @@ class AdSpendBillingService
                     throw new \RuntimeException('Meta daily spend did not verify the exact funded account, campaign, currency and date.');
                 }
             }
-            if (! empty($insights) && isset($insights[0]['spend'])) {
-                $spend = (float) $insights[0]['spend'];
-
-                Log::info('AdSpendBilling: Retrieved Facebook Ads spend', [
-                    'campaign_id' => $campaign->id,
-                    'facebook_campaign_id' => $campaign->facebook_ads_campaign_id,
-                    'date' => $yesterday,
-                    'spend' => $spend,
-                ]);
-
-                return $spend;
+            if ($insights === []) {
+                return 0;
             }
 
-            return 0;
+            // A single campaign and a single day without breakdowns has
+            // exactly one total when there is delivery.
+            $row = $insights[0] ?? null;
+            if (count($insights) !== 1 || ! is_array($row)
+                || ! is_numeric($row['spend'] ?? null) || ! is_finite((float) $row['spend']) || $row['spend'] < 0
+                || ($row['date_start'] ?? $yesterday) !== $yesterday || ($row['date_stop'] ?? $yesterday) !== $yesterday) {
+                throw new \RuntimeException("Facebook spend unavailable or invalid for campaign {$campaign->id} on {$yesterday}.");
+            }
+
+            $spend = (float) $row['spend'];
+            Log::info('AdSpendBilling: Retrieved Facebook Ads spend', [
+                'campaign_id' => $campaign->id,
+                'facebook_campaign_id' => $campaign->facebook_ads_campaign_id,
+                'date' => $yesterday,
+                'spend' => $spend,
+            ]);
+
+            return $spend;
         } catch (\Throwable $e) {
             // Never resolve a failed lookup to zero. A zero here is
             // indistinguishable from a genuine no-spend day, so the customer
@@ -1018,7 +1057,7 @@ class AdSpendBillingService
     }
 
     /** Refill only the currently serviceable allocation, after preserving other channels' wallet commitments. */
-    private function fundingWindow(Customer $customer, AdSpendCredit $credit): array
+    public function fundingWindow(Customer $customer, AdSpendCredit $credit): array
     {
         $scoped = $customer->campaigns()->whereHas('strategies', fn ($q) => $q->where('launch_intent->version', 2))->exists();
         $daily = $target = 0;
@@ -1082,7 +1121,8 @@ class AdSpendBillingService
                     continue;
                 }
                 if (! $campaign->google_ads_campaign_id && ! $campaign->facebook_ads_campaign_id
-                    && ! $campaign->microsoft_ads_campaign_id && ! $campaign->linkedin_campaign_id) {
+                    && ! $campaign->microsoft_ads_campaign_id && ! $campaign->linkedin_campaign_id
+                    && ! $campaign->strategies()->whereNotNull('google_ads_campaign_id')->exists()) {
                     continue;
                 }
                 $campaign->update(['billing_budget_multiplier' => max(0, min(1, $multiplier))]);
@@ -1098,10 +1138,7 @@ class AdSpendBillingService
                 ]);
                 if ($multiplier < 1) {
                     try {
-                        $paused = app(DeactivateCustomerService::class)->pauseCampaign($customer, $campaign);
-                        if (is_string($paused)) {
-                            report(new \RuntimeException($paused));
-                        }
+                        app(BillingCampaignRecovery::class)->pause($customer, $campaign);
                     } catch (\Throwable $pauseError) {
                         report($pauseError);
                     }
@@ -1110,213 +1147,18 @@ class AdSpendBillingService
         }
     }
 
-    /**
-     * Pause all active campaigns for a customer.
-     *
-     * The platform calls live in DeactivateCustomerService — the same sweep the
-     * "stop this customer spending" path uses. This method had its own copy of
-     * them, and it called UpdateCampaignStatus::pause() with one of the two
-     * arguments that method requires. The resulting ArgumentCountError is an
-     * \Error thrown by the first statement inside the try, so the catch below
-     * swallowed it before Facebook, Microsoft or LinkedIn were touched and
-     * before the campaign was marked paused locally: on the third consecutive
-     * declined charge, every campaign with a Google id kept serving.
-     */
-    protected function pauseAllCampaigns(Customer $customer): void
+    /** @return array{paused: int, failed: int} */
+    protected function pauseAllCampaigns(Customer $customer): array
     {
-        $campaigns = $customer->campaigns()
-            ->where('status', 'active')
-            ->get();
-
-        $deactivator = app(DeactivateCustomerService::class);
-
-        foreach ($campaigns as $campaign) {
-            try {
-                $control = app(\App\Services\Billing\ChannelSpendControl::class);
-                if ($control->applies($campaign)) {
-                    $control->apply($campaign, resume: false);
-
-                    continue;
-                }
-                $result = $deactivator->pauseCampaign($customer, $campaign);
-
-                if (is_string($result)) {
-                    // A platform refused. Report it — the campaign is still
-                    // spending against a card that has declined three times,
-                    // and Log::error alone never reaches the exception dashboard.
-                    report(new \RuntimeException(
-                        "Ad spend pause refused for campaign {$campaign->id}: {$result}"
-                    ));
-                    Log::error('AdSpendBilling: Failed to pause campaign', [
-                        'campaign_id' => $campaign->id,
-                        'error' => $result,
-                    ]);
-
-                    continue;
-                }
-
-                if ($result === true) {
-                    Log::info('AdSpendBilling: Paused campaign', [
-                        'campaign_id' => $campaign->id,
-                        'reason' => 'payment_failure',
-                    ]);
-                }
-            } catch (\Throwable $e) {
-                report($e);
-                Log::error('AdSpendBilling: Failed to pause campaign', [
-                    'campaign_id' => $campaign->id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
+        return app(BillingCampaignRecovery::class)->pauseAll($customer);
     }
 
-    /**
-     * Resume the campaigns the payment-failure pause turned off.
-     *
-     * The filter here used to be `paused_reason = 'Payment failure'`, a column
-     * no migration has ever created: the read threw SQLSTATE 42703 *after*
-     * restoreAccount() had run, so a recovered account read as healthy while
-     * every campaign stayed paused and every budget stayed halved.
-     *
-     * There is no per-campaign reason column, so the set is inferred, and it is
-     * deliberately narrow: paused locally AND paused on the platform, which is
-     * exactly the pair applyPlatformStatus('PAUSED') writes. CheckCampaign-
-     * PolicyViolations only writes the local `status`, so a campaign parked for
-     * a disapproved ad is not swept back on by a credit top-up.
-     * Unverified restarts are counted for review, never blindly retried.
-     *
-     * @return array{resumed: int, failed: int, skipped: int}
-     */
+    /** @return array{resumed: int, failed: int, skipped: int} */
     protected function resumeAllCampaigns(Customer $customer): array
     {
         $summary = $this->resumeBillingPausedResources($customer);
-        $control = app(\App\Services\Billing\ChannelSpendControl::class);
-        $campaigns = $customer->campaigns()
-            ->where('status', 'paused')
-            ->whereIn('platform_status', ['PAUSED', 'UNKNOWN'])
-            ->where(function ($q) {
-                // A platform id, not withDeployedPlatforms(): that scope also
-                // matches on a deployed strategy, and a campaign with no id
-                // anywhere is one the pause sweep never touched.
-                $q->whereNotNull('google_ads_campaign_id')
-                    ->orWhereNotNull('facebook_ads_campaign_id')
-                    ->orWhereNotNull('microsoft_ads_campaign_id')
-                    ->orWhereNotNull('linkedin_campaign_id');
-            })
-            ->get();
-
-        foreach ($campaigns as $campaign) {
-            $attemptedPlatforms = [];
-            $acceptedPlatforms = [];
-            try {
-                if ($control->applies($campaign) || $campaign->platform_status === 'UNKNOWN'
-                    || \App\Services\Campaigns\CampaignSpendGuardrails::automaticChangesSuspended($campaign)) {
-                    $summary['skipped']++;
-                    Log::info('AdSpendBilling: Leaving the campaign unchanged for explicit review', ['campaign_id' => $campaign->id]);
-
-                    continue;
-                }
-
-                // Check every deployed platform before starting any of them.
-                // A missing account must not leave a mixed campaign partly resumed.
-                foreach ([
-                    'Google' => [$campaign->google_ads_campaign_id, $customer->google_ads_customer_id],
-                    'Facebook' => [$campaign->facebook_ads_campaign_id, $customer->facebook_ads_account_id],
-                    'Microsoft' => [$campaign->microsoft_ads_campaign_id, $customer->microsoft_ads_account_id],
-                    'LinkedIn' => [$campaign->linkedin_campaign_id, $customer->linkedin_ads_account_id],
-                ] as $platform => [$campaignId, $accountId]) {
-                    if (! empty($campaignId) && empty($accountId)) {
-                        throw new \RuntimeException("{$platform} ad account is missing.");
-                    }
-                }
-
-                // Resume Google Ads campaign
-                if (! empty($campaign->google_ads_campaign_id)) {
-                    $service = app(\App\Services\GoogleAds\CommonServices\UpdateCampaignStatus::class, ['customer' => $customer]);
-                    $attemptedPlatforms[] = 'google';
-                    $result = $service
-                        ->enable($customer->cleanGoogleCustomerId(), $campaign->googleAdsResourceName(), ownerApprovedRestart: true);
-
-                    // enable() reports failure by return value, so a refusal is
-                    // silent. Don't mark the campaign active off the back of one.
-                    if (! ($result['success'] ?? false)) {
-                        throw new \RuntimeException('Google refused to resume the campaign: '.($result['error'] ?? 'unknown'));
-                    }
-                    $acceptedPlatforms[] = 'google';
-                }
-
-                // Resume Facebook Ads campaign
-                if (! empty($campaign->facebook_ads_campaign_id)) {
-                    $attemptedPlatforms[] = 'facebook';
-                    if (! $this->resumeFacebookCampaign($customer, $campaign->facebook_ads_campaign_id)) {
-                        throw new \RuntimeException('Facebook refused to resume the campaign.');
-                    }
-                    $acceptedPlatforms[] = 'facebook';
-                }
-
-                // Resume Microsoft Ads campaign
-                if (! empty($campaign->microsoft_ads_campaign_id)) {
-                    $msService = app(\App\Services\MicrosoftAds\CampaignService::class, ['customer' => $customer]);
-                    $attemptedPlatforms[] = 'microsoft';
-                    if (! $msService->updateStatus($campaign->microsoft_ads_campaign_id, 'Active')) {
-                        throw new \RuntimeException('Microsoft refused to resume the campaign.');
-                    }
-                    $acceptedPlatforms[] = 'microsoft';
-                }
-
-                // Resume LinkedIn Ads campaign
-                if (! empty($campaign->linkedin_campaign_id)) {
-                    $liService = app(\App\Services\LinkedInAds\CampaignService::class, ['customer' => $customer]);
-                    $attemptedPlatforms[] = 'linkedin';
-                    if ($liService->updateStatus($campaign->linkedin_campaign_id, 'ACTIVE') === null) {
-                        throw new \RuntimeException('LinkedIn refused to resume the campaign.');
-                    }
-                    $acceptedPlatforms[] = 'linkedin';
-                }
-
-                // Both columns together — billing and every serving check read
-                // one or the other, so writing only `status` leaves the campaign
-                // half-resumed.
-                $campaign->applyPlatformStatus('ENABLED');
-                $summary['resumed']++;
-
-                Log::info('AdSpendBilling: Resumed campaign', [
-                    'campaign_id' => $campaign->id,
-                    'facebook_ads_id' => $campaign->facebook_ads_campaign_id,
-                ]);
-
-            } catch (\Throwable $e) {
-                $summary['failed']++;
-                report($e);
-                if ($attemptedPlatforms !== []) {
-                    try {
-                        // A failed or partial write cannot certify that every
-                        // platform remains paused. Require review before retrying.
-                        $campaign->applyPlatformStatus('UNKNOWN');
-                        AgentActivity::record(
-                            'billing',
-                            'campaign_resume_failed',
-                            'Payment recovery could not confirm every campaign restart. Review the campaign before restarting it.',
-                            $customer->id,
-                            $campaign->id,
-                            ['attempted_platforms' => $attemptedPlatforms, 'accepted_platforms' => $acceptedPlatforms,
-                                'error' => $e->getMessage()],
-                            'failed',
-                        );
-                    } catch (\Throwable $recordError) {
-                        report($recordError);
-                        Log::error('AdSpendBilling: Failed to record the unverified resume', [
-                            'campaign_id' => $campaign->id,
-                            'error' => $recordError->getMessage(),
-                        ]);
-                    }
-                }
-                Log::error('AdSpendBilling: Failed to resume campaign', [
-                    'campaign_id' => $campaign->id,
-                    'error' => $e->getMessage(),
-                ]);
-            }
+        foreach (app(BillingCampaignRecovery::class)->resumeAll($customer) as $key => $count) {
+            $summary[$key] += $count;
         }
 
         return $summary;
@@ -1366,28 +1208,11 @@ class AdSpendBillingService
     }
 
     /**
-     * Resume a Facebook Ads campaign.
-     *
-     * (Pausing one now goes through DeactivateCustomerService::pauseCampaign,
-     * which is the only remaining copy of the per-platform pause calls.)
-     */
-    protected function resumeFacebookCampaign(Customer $customer, string $campaignId): bool
-    {
-        if (empty($customer->facebook_ads_account_id)) {
-            throw new \RuntimeException('Facebook ad account is missing.');
-        }
-
-        $campaignService = app(\App\Services\FacebookAds\CampaignService::class, ['customer' => $customer]);
-
-        return $campaignService->updateCampaign($campaignId, ['status' => 'ACTIVE']);
-    }
-
-    /**
      * Add credit to a customer's account (manual top-up).
      */
-    public function addCredit(Customer $customer, float $amount, ?string $description = null): array
+    public function addCreditForOperation(Customer $customer, float $amount, string $description, string $operationId): array
     {
-        $credit = $customer->adSpendCredit;
+        $credit = $customer->adSpendCredit()->first();
 
         if (! $credit) {
             return [
@@ -1396,34 +1221,38 @@ class AdSpendBillingService
             ];
         }
 
-        // Scoped to the minute, not the day: an admin may legitimately top the
-        // same account up twice for the same amount, and a day-wide key would
-        // make Stripe silently replay the first charge instead of taking the
-        // second. A minute is wide enough to absorb a double-submit or an
-        // in-request retry, narrow enough not to swallow a deliberate repeat.
+        // The gateway persists this operation and rejects amount/currency drift.
+        // Keep retries on the same Stripe intent across minute boundaries.
+        $key = "adspend:manual:{$customer->id}:{$operationId}";
         $chargeResult = $this->chargeCustomer(
             $customer,
             $amount,
-            $description ?? 'Manual credit top-up',
-            $this->idempotencyKey('manual', $customer, now()->format('Y-m-d\TH:i'), $amount)
+            // A worker and the dashboard can retry the same payment. Stripe
+            // requires identical parameters, including this description.
+            'Ad spend credit',
+            $key
         );
 
-        if ($chargeResult['success']) {
-            $credit->addCredit($amount, $description ?? 'Manual credit top-up', $chargeResult['charge_id']);
+        if (! $chargeResult['success']) {
+            return $chargeResult;
+        }
 
-            // A successful charge is the answer to whatever the failure state was
-            // recording. Without this a manual top-up left the account in grace
-            // period, still counting up the failure ladder towards halved budgets
-            // and paused campaigns — with the money already taken.
-            $credit->restoreAccount();
+        return DB::transaction(function () use ($credit, $amount, $description, $chargeResult) {
+            $locked = AdSpendCredit::query()->lockForUpdate()->findOrFail($credit->id);
+            // A replay must not clear a payment hold that started after the
+            // original top-up. Restore the account together with the ledger.
+            $credited = $locked->transactions()->where('type', AdSpendTransaction::TYPE_CREDIT)
+                ->where('stripe_charge_id', $chargeResult['charge_id'])->exists();
+            if (! $credited) {
+                $locked->addCredit($amount, $description, $chargeResult['charge_id']);
+                $locked->restoreAccount();
+            }
 
             return [
                 'success' => true,
-                'new_balance' => $credit->fresh()->current_balance,
+                'new_balance' => $locked->current_balance,
                 'charge_id' => $chargeResult['charge_id'],
             ];
-        }
-
-        return $chargeResult;
+        });
     }
 }

@@ -113,6 +113,19 @@ class LinkedInAdsDeployIntegrityTest extends TestCase
         ];
     }
 
+    public function test_the_created_linkedin_creative_id_survives_a_strategy_reload(): void
+    {
+        $this->fakeLinkedIn();
+        $context = $this->context();
+        $context->customer->update(['website' => 'https://example.test/']);
+        $context->strategy->adCopies()->create([
+            'platform' => 'LinkedIn Ads', 'headlines' => ['A new offer'],
+            'descriptions' => ['Approved copy'], 'should_deploy' => true,
+        ]);
+        $this->runPlan($context, [...$this->createAndTargetSteps(), ['action' => 'create_creatives', 'parameters' => []]]);
+        $this->assertSame('urn:li:sponsoredCreative:5', $context->strategy->fresh()->linkedin_creative_id);
+    }
+
     public function test_a_campaign_create_that_returns_no_id_is_a_failed_deploy(): void
     {
         // LinkedIn's REST CREATE answers 201 with an empty body and the id in

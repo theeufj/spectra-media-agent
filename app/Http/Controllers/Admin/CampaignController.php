@@ -7,6 +7,8 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\Strategy;
 use App\Services\Campaigns\CampaignSpendGuardrails;
+use App\Services\Customers\DeactivateCustomerService;
+use App\Services\GoogleAds\CommonServices\GetCampaignPerformance;
 use App\Services\GoogleAds\CommonServices\UpdateCampaignStatus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -59,13 +61,13 @@ class CampaignController extends Controller
     {
         $campaign->load('customer');
 
-        // Get date range from request
-        $startDate = $request->input('start_date', now()->subDays(30)->format('Y-m-d'));
-        $endDate = $request->input('end_date', now()->format('Y-m-d'));
-
+        $dates = $request->validate(['start_date' => 'sometimes|date_format:Y-m-d', 'end_date' => 'sometimes|date_format:Y-m-d']);
         $customer = $campaign->customer;
+        $today = now($customer?->timezone ?: config('app.timezone'));
+        $startDate = $dates['start_date'] ?? $today->copy()->subDays(30)->toDateString();
+        $endDate = $dates['end_date'] ?? $today->copy()->subDay()->toDateString();
 
-        if (! $customer?->google_ads_customer_id || ! $campaign->google_ads_campaign_id) {
+        if (! $customer?->google_ads_customer_id) {
             return response()->json([
                 'summary' => [
                     'impressions' => 0,
@@ -82,13 +84,8 @@ class CampaignController extends Controller
         }
 
         try {
-            // Management-account pattern: authenticate as the MCC against the
-            // customer's sub-account. This previously read per-customer OAuth
-            // tokens off a Connection row and passed them as constructor args.
-            $service = new \App\Services\GoogleAds\CommonServices\GetCampaignPerformance($customer);
-
-            $resourceName = $campaign->googleAdsResourceName();
-            $metrics = $service($customer->cleanGoogleCustomerId(), $resourceName, 'LAST_30_DAYS');
+            $metrics = app(GetCampaignPerformance::class, ['customer' => $customer])
+                ->forCampaign($campaign, $startDate, $endDate);
 
             if (! $metrics) {
                 return response()->json([
@@ -139,9 +136,6 @@ class CampaignController extends Controller
         }
     }
 
-    /**
-     * Pause a campaign in Google Ads.
-     */
     /**
      * Admin-triggered deployment for campaigns pending manual setup.
      * Used when a customer had no Google Ads account ID at deploy time.
@@ -200,49 +194,30 @@ class CampaignController extends Controller
     public function pauseCampaign(Campaign $campaign)
     {
         try {
-            if (! $campaign->google_ads_campaign_id) {
-                return redirect()->back()->with('flash', [
-                    'type' => 'error',
-                    'message' => 'Campaign has no Google Ads campaign ID.',
-                ]);
-            }
-
             $customer = $campaign->customer;
-
-            if (! $customer?->google_ads_customer_id) {
+            if (! $customer || ! Campaign::whereKey($campaign->id)->withDeployedPlatforms()->exists()) {
                 return redirect()->back()->with('flash', [
                     'type' => 'error',
-                    'message' => 'Customer has no Google Ads account.',
+                    'message' => 'Campaign has no deployed advertising account.',
                 ]);
             }
 
-            // Management-account pattern: authenticate as the platform MCC and
-            // address the customer's sub-account, rather than per-customer OAuth
-            // tokens (which this method previously read off a Connection row).
-            $campaign->update(['spend_safety_hold' => [
-                'reason' => 'manual_pause', 'requested_at' => now()->toIso8601String(),
-            ]]);
-            $service = new UpdateCampaignStatus($customer);
-
-            $resourceName = $campaign->googleAdsResourceName();
-            $result = $service->pause($customer->cleanGoogleCustomerId(), $resourceName);
-
-            if ($result['success']) {
-                // One call sets both columns; see Campaign::applyPlatformStatus.
-                $campaign->applyPlatformStatus('PAUSED');
-                Log::info("Admin paused campaign {$campaign->id} (Google: {$campaign->google_ads_campaign_id})");
-
-                return redirect()->back()->with('flash', [
-                    'type' => 'success',
-                    'message' => 'Campaign paused successfully.',
-                ]);
+            if (! $campaign->spend_safety_hold) {
+                $campaign->update(['spend_safety_hold' => [
+                    'reason' => 'manual_pause', 'requested_at' => now()->toIso8601String(),
+                ]]);
             }
+            $result = app(DeactivateCustomerService::class)->pauseCampaign($customer, $campaign);
+            if ($result !== true) {
+                throw new \RuntimeException($result ?? 'No campaign could be verified as paused.');
+            }
+
+            Log::info("Admin paused campaign {$campaign->id}");
 
             return redirect()->back()->with('flash', [
-                'type' => 'error',
-                'message' => 'Failed to pause campaign: '.($result['error'] ?? 'Unknown error'),
+                'type' => 'success',
+                'message' => 'Campaign paused successfully.',
             ]);
-
         } catch (\Throwable $e) {
             // \Throwable, not \Exception: a TypeError or missing class in the
             // Google service would sail past the narrower catch. report() so a

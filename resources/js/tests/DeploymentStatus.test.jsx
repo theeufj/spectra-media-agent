@@ -2,6 +2,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { router } from '@inertiajs/react';
+import { badgeFor } from '@/Pages/Campaigns/Index';
 import DeploymentStatus from '@/Pages/Campaigns/DeploymentStatus';
 
 const toast = vi.hoisted(() => ({ success: vi.fn() }));
@@ -239,11 +240,21 @@ describe('deployment completion feedback', () => {
         expect(screen.getByText('75%')).toBeInTheDocument();
     });
 
-    it('never relabels a setup-only paused handover as live from inconsistent serving data', () => {
+    it('withholds the handover when setup-only delivery data conflicts with a local pause', () => {
         render(<DeploymentStatus campaign={{ ...campaign, status: 'paused' }} deployments={[liveDeployment]} setupOnly />);
         expect(screen.queryByText(/^Live$/)).toBeNull();
-        expect(screen.getByRole('heading', { name: 'Your paused ads have been created' })).toBeVisible();
-        expect(screen.getByText(/Your ads remain paused/)).toBeVisible();
+        expect(screen.getByRole('heading', { name: 'Pause not confirmed' })).toBeVisible();
+        expect(screen.queryByText(/Your ads remain paused/)).toBeNull();
+        expect(screen.queryByText(/View handover checklist/)).toBeNull();
+    });
+
+    it('uses the same delivery evidence for list badges as the deployment screen', () => {
+        const created = { status: 'draft', strategies: [{ deployed_at: '2026-12-01', deployment_status: 'active' }] };
+        expect(badgeFor(created).label).toBe('Draft');
+        expect(badgeFor({ ...created, status: 'active' }).label).toBe('Delivery unconfirmed');
+        expect(badgeFor({ ...created, delivery_status: 'mixed' }).label).toBe('Mixed delivery');
+        expect(badgeFor({ ...created, delivery_status: 'needs_review' }).label).toBe('Needs attention');
+        expect(badgeFor({ ...created, status: 'active', delivery_status: 'live' }).label).toBe('Live');
     });
 
     it('keeps legacy terminal behavior for other platforms without a delivery presentation', async () => {
@@ -306,7 +317,7 @@ describe('deployment completion feedback', () => {
     it('uses fresh Inertia props and preserves the paused promise for setup-only campaigns', () => {
         fetch.mockReturnValue(new Promise(() => {}));
         const { rerender } = render(<DeploymentStatus campaign={campaign} deployments={[deployment]} setupOnly />);
-        rerender(<DeploymentStatus campaign={campaign} deployments={[{ ...deployment, status: 'verified', progress: 4 }]} setupOnly />);
+        rerender(<DeploymentStatus campaign={campaign} deployments={[{ ...deployment, status: 'verified', progress: 4, delivery_status: { status: 'paused' } }]} setupOnly />);
         expect(screen.getByRole('heading', { name: 'Your paused ads have been created' })).toBeVisible();
         expect(screen.getByText(/Your ads remain paused/)).toBeVisible();
         expect(screen.getByText('100%')).toBeInTheDocument();
@@ -324,7 +335,7 @@ describe('deployment completion feedback', () => {
 
     it('offers the verified paused handover while keeping conversion blockers visible', () => {
         render(<DeploymentStatus campaign={campaign} setupOnly deployments={[{
-            ...deployment, status: 'verified', progress: 4,
+            ...deployment, status: 'verified', progress: 4, delivery_status: { status: 'paused' },
             conversion_goal_readiness: { status: 'needs_review', ready: false,
                 issues: [{ code: 'conversion_goal_primary_ambiguous', message: 'The intended goal has no matching enabled primary action.' }] },
         }]} />);

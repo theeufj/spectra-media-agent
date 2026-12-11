@@ -156,8 +156,9 @@ class GooglePolicyEvidenceTest extends TestCase
     {
         $campaign = $this->campaign();
         $gemini = $this->createMock(GeminiService::class);
+        $this->app->instance(GeminiService::class, $gemini);
         $gemini->expects($this->never())->method('generateContent');
-        $agent = new SelfHealingAgent($gemini);
+        $agent = app(SelfHealingAgent::class);
         $ad = $this->ad();
         $results = $this->handleDestination($agent, $campaign, $ad);
         $this->handleDestination($agent, $campaign, $ad);
@@ -198,11 +199,12 @@ class GooglePolicyEvidenceTest extends TestCase
                 $campaign->customer_id, $campaign->id, ['violation_topic' => 'MISLEADING_CLAIMS']);
         }
         $gemini = $this->createMock(GeminiService::class);
+        $this->app->instance(GeminiService::class, $gemini);
         $gemini->expects($this->never())->method('generateContent');
         $ad = $this->ad();
         $ad['policy_topics'] = [['topic' => 'MISLEADING_CLAIMS', 'type' => 4, 'evidences' => []]];
 
-        $results = $this->handleDestination(new SelfHealingAgent($gemini), $campaign, $ad);
+        $results = $this->handleDestination(app(SelfHealingAgent::class), $campaign, $ad);
 
         $this->assertSame('escalated_recurring_violation', $results['actions_taken'][0]['type']);
         Notification::assertSentTo($user, CriticalAgentAlert::class, fn ($alert) => $alert->title === 'Recurring Google ad policy violation'

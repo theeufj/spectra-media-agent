@@ -128,6 +128,10 @@ class CustomerController extends Controller
                 'type' => 'success',
                 'message' => "{$customer->name} was already handed over.",
             ],
+            'pause_unconfirmed' => [
+                'type' => 'error',
+                'message' => 'Resolve the spending hold and confirm the pause in Google Ads before handing over this account.',
+            ],
             'no_account' => [
                 'type' => 'error',
                 'message' => "{$customer->name} has no Google Ads account yet, so there is nothing to hand over.",

@@ -14,7 +14,10 @@ class AddAdSpendCreditRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'amount' => 'required|numeric|min:50|max:10000',
+            'customer_uuid' => 'required|uuid',
+            'operation_id' => 'required|uuid',
+            'currency' => 'required|string|size:3',
+            'amount' => 'required|numeric|min:50|max:10000|decimal:0,2',
         ];
     }
 }

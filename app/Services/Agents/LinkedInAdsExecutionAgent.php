@@ -382,12 +382,12 @@ PROMPT;
             'destination' => CampaignTrackingUrl::forStrategy($landingUrl, $campaign, $strategy, 'linkedin'),
         ]);
 
-        if ($creative) {
+        if (! empty($creative['id'])) {
             Log::info('[LinkedInAdsExecutionAgent] Created LinkedIn creative', [
                 'campaign_id' => $campaign->id,
                 'creative' => $creative,
             ]);
-            $strategy->update(['linkedin_creative_id' => $creative['id'] ?? null]);
+            $strategy->update(['linkedin_creative_id' => $creative['id']]);
 
             return ['status' => 'success', 'creative' => $creative];
         }

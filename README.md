@@ -172,7 +172,8 @@ sequenceDiagram
 sequenceDiagram
     participant U as Client
     participant DC as DeployCampaign Job
-    participant ASBS as AdSpendBillingService
+    participant Launch as CampaignLaunchIntent
+    participant LF as LaunchFunding
     participant S as Stripe
     participant DS as DeploymentService
     participant GA as GoogleAdsExecutionAgent
@@ -180,14 +181,19 @@ sequenceDiagram
     participant GAPI as Google Ads API
     participant FAPI as Facebook Ads API
 
-    U->>DC: Click "Deploy"
-    DC->>ASBS: Initialize credit account
-    ASBS->>S: Charge 7 days upfront
-    S-->>ASBS: Payment confirmed
+    U->>Launch: Approve channels and their spending limits
+    loop Each approved managed channel
+        Launch->>LF: Verify account, payer and approved budget
+        LF->>LF: Reserve available credit for up to seven days
+        opt Funding shortfall within the approved limit
+            LF->>S: Collect the shortfall with the launch payment key
+            S-->>LF: Confirm payment
+        end
+    end
+    Launch->>DC: Queue approved, funded placements
+    DC->>DC: Recheck funding and authorised budget allocations
 
-    DC->>DC: Split daily budget evenly across strategies
-
-    loop For each Strategy
+    loop For each approved strategy
         DC->>DS: Deploy strategy
         alt Google platform
             DS->>GA: execute(ExecutionContext)
@@ -204,7 +210,8 @@ sequenceDiagram
             FAPI-->>FA: Platform campaign IDs
         end
     end
-    DC->>U: Deployment notification (success/failure)
+    DC->>DC: Settle deployment and check activation or pause
+    DC->>U: Report creation separately from confirmed delivery
 ```
 
 ### Phase 3: Continuous Monitoring & Optimization
@@ -224,7 +231,7 @@ sequenceDiagram
 
     Note over SCH: Every hour
     SCH->>MCS: Check campaign statuses
-    MCS->>MCS: Poll Google Ads API for status changes
+    MCS->>MCS: Check each platform placement and retain its status
     MCS->>MCS: Update local DB, notify users on changes
 
     SCH->>FPD: Fetch performance data
@@ -256,19 +263,24 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant SCH as Scheduler
-    participant PDB as ProcessDailyBilling
+    participant PDB as ProcessDailyAdSpendBilling
     participant ASBS as AdSpendBillingService
-    participant GAPI as Google Ads API
-    participant FAPI as Facebook Ads API
+    participant Reports as Platform spend reports
     participant S as Stripe
     participant BI as BudgetIntelligenceAgent
 
     Note over SCH: Daily 06:00
     SCH->>PDB: Process billing for all customers
-    PDB->>ASBS: processDailyBilling(customer)
-    ASBS->>GAPI: Get yesterday's Google spend
-    ASBS->>FAPI: Get yesterday's Facebook spend
-    ASBS->>ASBS: Deduct total spend from credit balance
+    PDB->>PDB: Record pending dates through yesterday in the account timezone
+    loop Oldest open date first
+        PDB->>ASBS: processBillingForDate(customer, spendDate)
+        ASBS->>Reports: Read spend for this date
+        alt Incomplete report
+            ASBS-->>PDB: Leave the day open for retry and stop this account
+        else Complete report
+            ASBS->>ASBS: Deduct spend less payments already recorded for this date
+        end
+    end
 
     alt Credit < 3 days remaining
         ASBS->>S: Auto-replenish (charge 7 more days)
@@ -279,12 +291,12 @@ sequenceDiagram
         ASBS->>ASBS: 1st fail → 24h grace period + warning email
         ASBS->>ASBS: 2nd fail → reduce budgets to 50%
         ASBS->>BI: applyBudgetMultiplier(0.5)
-        ASBS->>ASBS: 3rd+ fail → pause ALL campaigns
+        ASBS->>ASBS: 3rd+ failure requests and verifies pauses
     end
 
     alt Payment recovers
-        ASBS->>S: Charge 7 days of average spend
-        ASBS->>ASBS: Resume campaigns, restore budgets
+        ASBS->>S: Use the recovery quote and its payment key
+        ASBS->>ASBS: Verify eligible restarts against billing pause records
     end
 ```
 
@@ -447,7 +459,7 @@ flowchart LR
     end
 
     TB --> DB
-    DB -->|Even split| S1 & S2
+    DB -->|Approved allocations| S1 & S2
     S1 --> GA
     S2 --> FA
     GA & FA --> BI
@@ -460,7 +472,7 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Active: Stripe charges 7 days upfront
+    [*] --> Active: Prepay up to 7 days less existing credit
     Active --> Active: Daily deduction of actual spend
     Active --> LowBalance: Credit < 3 days remaining
     LowBalance --> Active: Auto-replenish 7 days via Stripe
@@ -468,10 +480,25 @@ stateDiagram-v2
     GracePeriod --> Active: Payment recovers within 24h
     GracePeriod --> BudgetReduced: Payment fails again 2nd time
     BudgetReduced --> Active: Payment recovers and budgets restored
-    BudgetReduced --> Paused: Payment fails again 3rd time
-    Paused --> Active: Payment recovers and campaigns resumed
-    Paused --> [*]: Account suspended
+    BudgetReduced --> PauseRequested: Third payment failure
+    PauseRequested --> Review: One or more pauses unconfirmed
+    PauseRequested --> Paused: Platforms confirm all stops
+    Paused --> Review: Owner pause, expired campaign or changed target
+    Paused --> Active: Payment recovered and eligible restarts confirmed
 ```
+
+---
+
+### Operating the billing and delivery checks
+
+- **Card setup** does not charge the customer. After approval, each managed channel reserves its own share of credit and can collect only its approved shortfall.
+- **Funding and payment retries** use the active business, currency, amount in cents and payment operation ID. If the business or quote changes, reload the page and review the new amount. Self-funded accounts pay the platform directly.
+- **Admin → System Health** lists open billing days and unconfirmed pauses. Start with the oldest date for a business. A failed report leaves the day open. An outstanding payment delays later dates without discarding them.
+- **Google reporting** stores closed-day spend in integer micros per account and campaign resource. A complete report with no activity records zero. Missing coverage queues a fetch for the affected day. Weekly reconciliation requests a separate Google total and compares platform spend with the dated ledger. Alerts never adjust the balance.
+- **Campaign delivery** uses per-placement status, policy and configuration checks. A successful create can still be awaiting activation or review. If a pause cannot be verified, check each platform before handover or deletion.
+- **Payment recovery** automatically restarts only eligible placements with matching, verified billing pause records. Historical pauses have no such record. Review those campaigns with the owner before restarting them.
+
+Apply the database migrations before activating the new queue workers. The migrations add LinkedIn creative IDs, billing pause records, closed-day Google spend reports and placement status snapshots. Google reporting now allows multiple placements for one campaign and day. Rolling this constraint back after importing multiple placements would discard data, so rollback stops if it finds such rows. The first reporting sync populates recent Google spend. Older pending dates are fetched individually.
 
 ---
 

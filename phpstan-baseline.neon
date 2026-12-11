@@ -49,12 +49,6 @@ parameters:
 			path: app/Console/Commands/SetConversionPrimaries.php
 
 		-
-			message: '#^Access to an undefined property App\\Models\\Customer\:\:\$adSpendCredit\.$#'
-			identifier: property.notFound
-			count: 5
-			path: app/Http/Controllers/AdSpendBillingController.php
-
-		-
 			message: '#^Access to an undefined property Illuminate\\Database\\Eloquent\\Model\:\:\$email\.$#'
 			identifier: property.notFound
 			count: 1
@@ -817,12 +811,6 @@ parameters:
 			path: app/Providers/AppServiceProvider.php
 
 		-
-			message: '#^Access to an undefined property App\\Models\\Customer\:\:\$adSpendCredit\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Services/AdSpendBillingService.php
-
-		-
 			message: '#^Access to an undefined property Laravel\\Cashier\\Payment\:\:\$id\.$#'
 			identifier: property.notFound
 			count: 1
@@ -1327,12 +1315,6 @@ parameters:
 		-
 			message: '#^Call to method PHPUnit\\Framework\\Assert\:\:assertTrue\(\) with true will always evaluate to true\.$#'
 			identifier: method.alreadyNarrowedType
-			count: 1
-			path: tests/Feature/DeployCampaignTest.php
-
-		-
-			message: '#^Unreachable statement \- code above always terminates\.$#'
-			identifier: deadCode.unreachable
 			count: 1
 			path: tests/Feature/DeployCampaignTest.php
 
@@ -1981,12 +1963,6 @@ parameters:
 		-
 			message: '#^Call to an undefined static method Illuminate\\Support\\Facades\\Log\:\:shouldHaveReceived\(\)\.$#'
 			identifier: staticMethod.notFound
-			count: 1
-			path: tests/Unit/Agents/SelfHealingAgentTest.php
-
-		-
-			message: '#^Property Tests\\Unit\\Agents\\SelfHealingAgentTest\:\:\$geminiMock \(App\\Services\\GeminiService\) does not accept Mockery\\MockInterface\.$#'
-			identifier: assign.propertyType
 			count: 1
 			path: tests/Unit/Agents/SelfHealingAgentTest.php
 

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Pgvector\Laravel\HasNeighbors; // Corrected trait name
 use Pgvector\Laravel\Vector; // Import the Vector class
 
+/** @property string|null $embedding_model */
 class KnowledgeBase extends Model
 {
     use BelongsToCustomer;

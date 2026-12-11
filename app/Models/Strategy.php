@@ -58,6 +58,21 @@ class Strategy extends Model
         return in_array($this->deployment_status, self::DEPLOYED_STATUSES, true);
     }
 
+    /** These deployments intentionally create a paused campaign for later activation. */
+    public function awaitsActivation(): bool
+    {
+        if (! in_array($this->deployment_status, self::ACTIVATABLE_STATUSES, true)) {
+            return false;
+        }
+
+        $metadata = $this->execution_result['metadata'] ?? [];
+
+        return array_key_exists('facebook_activation_pending', $metadata)
+            || isset($metadata['google_pmax_staging'])
+            || (isset($metadata['google_search_staging']) && ($metadata['search_reach_activation']['enabled_verified'] ?? false) !== true)
+            || ($this->launch_intent !== null && in_array(\App\Services\DeploymentService::normalizePlatform($this->platform), ['microsoft', 'linkedin'], true));
+    }
+
     /** Prior platform objects can still spend after requeueing or plan filtering. */
     public function hasDeploymentFootprint(): bool
     {
@@ -113,6 +128,7 @@ class Strategy extends Model
         'collateral_errors',
         'generate_video',
         'google_ads_ad_group_id',
+        'linkedin_creative_id',
         'status',
         'deployed_at',
         'deployment_status',

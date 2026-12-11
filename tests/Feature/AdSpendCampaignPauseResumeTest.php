@@ -119,6 +119,7 @@ class AdSpendCampaignPauseResumeTest extends TestCase
             'status' => 'paused',
             'platform_status' => 'PAUSED',
             'microsoft_ads_campaign_id' => 'ms-999',
+            'billing_pause_receipt' => ['state' => 'verified', 'targets' => [['microsoft', 'missing-account', 'ms-999']]],
         ]);
 
         $this->invoke('resumeAllCampaigns', $customer);

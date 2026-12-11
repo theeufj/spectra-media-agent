@@ -6,6 +6,8 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\Strategy;
 use App\Models\User;
+use App\Notifications\CampaignStatusUpdated;
+use App\Notifications\DeploymentCompleted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -175,6 +177,74 @@ class DeploymentStatusReachableTest extends TestCase
         $this->assertSame('active', $campaign->refresh()->status->value);
     }
 
+    public function test_the_list_email_and_bell_require_the_same_live_evidence_for_every_placement(): void
+    {
+        [$campaign, $strategy] = $this->servingGoogleCampaign();
+        $user = $campaign->customer->users()->firstOrFail();
+        $live = new DeploymentCompleted($campaign, 1, 0);
+        $this->assertStringContainsString('is live', $live->toMail($user)->subject);
+        $this->assertStringContainsString('ads are running', $live->toArray($user)['message']);
+        $this->assertStringContainsString('running', (new CampaignStatusUpdated($campaign))->toArray($user)['title']);
+        $this->get(route('campaigns.index'))->assertOk()->assertInertia(fn ($page) => $page
+            ->where('campaigns.0.delivery_status', 'live')->missing('campaigns.0.customer'));
+
+        $other = $strategy->replicate();
+        $other->google_ads_campaign_id = 'customers/1234567890/campaigns/222';
+        $other->save();
+        $this->get(route('campaigns.index'))->assertOk()->assertInertia(fn ($page) => $page
+            ->where('campaigns.0.delivery_status', 'mixed'));
+        $mixed = new DeploymentCompleted($campaign->fresh(), 2, 0);
+        $this->assertStringNotContainsString('is live', $mixed->toMail($user)->subject);
+        $this->assertStringNotContainsString('ads are running', $mixed->toArray($user)['message']);
+
+        $partial = new DeploymentCompleted($campaign->fresh(), 1, 1);
+        $this->assertStringContainsString('failed', $partial->toArray($user)['message']);
+        $this->assertStringNotContainsString('live', $partial->toMail($user)->subject);
+    }
+
+    public function test_a_payment_pause_or_partial_restart_cannot_reuse_old_delivery_evidence(): void
+    {
+        [$campaign] = $this->servingGoogleCampaign();
+        foreach (['pending', 'restarting', 'review'] as $state) {
+            $campaign->forceFill(['billing_pause_receipt' => ['state' => $state]])->save();
+            $this->get(route('campaigns.index'))->assertOk()->assertInertia(fn ($page) => $page
+                ->where('campaigns.0.delivery_status', 'needs_review'));
+            $this->getJson(route('api.campaigns.deployment-status', $campaign))->assertOk()
+                ->assertJsonPath('deployments.0.delivery_status.status', 'unknown');
+        }
+        $campaign->applyPlatformStatus('PAUSED');
+        $this->get(route('campaigns.index'))->assertOk()->assertInertia(fn ($page) => $page
+            ->where('campaigns.0.delivery_status', 'paused'));
+    }
+
+    public function test_a_siblings_enabled_state_does_not_make_the_primary_placement_live(): void
+    {
+        [$campaign] = $this->servingGoogleCampaign();
+        $campaign->forceFill(['placement_statuses' => [
+            'checked_at' => now()->toIso8601String(),
+            'google' => [
+                'customers/1234567890/campaigns/111' => ['platform_status' => 'PAUSED', 'primary_status' => 'PAUSED'],
+                'customers/1234567890/campaigns/222' => ['platform_status' => 'ENABLED', 'primary_status' => 'ELIGIBLE'],
+            ],
+        ]])->save();
+        $this->getJson(route('api.campaigns.deployment-status', $campaign))->assertOk()
+            ->assertJsonPath('deployments.0.delivery_status.status', 'paused');
+        $campaign->forceFill(['placement_statuses' => ['checked_at' => now()->toIso8601String(), 'google' => []]])->save();
+        $this->getJson(route('api.campaigns.deployment-status', $campaign))->assertOk()
+            ->assertJsonPath('deployments.0.delivery_status.status', 'unknown');
+    }
+
+    public function test_created_ads_in_a_draft_are_not_presented_as_serving(): void
+    {
+        [$user, $campaign] = $this->ownedCampaign(['deployment_status' => 'deployed', 'deployed_at' => now()]);
+        $campaign->update(['status' => 'draft']);
+        $notification = new DeploymentCompleted($campaign->fresh(), 1, 0);
+        $this->assertStringNotContainsString('is live', $notification->toMail($user)->subject);
+        $this->assertStringContainsString('not yet been confirmed', $notification->toArray($user)['message']);
+        $this->get(route('campaigns.index'))->assertOk()->assertInertia(fn ($page) => $page
+            ->where('campaigns.0.delivery_status', 'unknown'));
+    }
+
     public function test_performance_max_learning_and_first_impression_are_separate_from_verified_deployment(): void
     {
         [$campaign, $strategy] = $this->servingGoogleCampaign();
@@ -238,6 +308,9 @@ class DeploymentStatusReachableTest extends TestCase
             ->assertJsonPath('deployments.0.deployment_complete', true);
         $campaign->update(['status' => 'active']);
         $campaign->customer->update(['service_type' => 'setup_only']);
+        $this->getJson(route('api.campaigns.deployment-status', $campaign))->assertOk()
+            ->assertJsonPath('deployments.0.delivery_status.status', 'unknown');
+        $campaign->update(['status' => 'paused', 'platform_status' => 'PAUSED']);
         $result = $strategy->execution_result;
         $result['metadata']['configuration_verification']['scope'] = 'paused_objects';
         $strategy->update(['execution_result' => $result]);

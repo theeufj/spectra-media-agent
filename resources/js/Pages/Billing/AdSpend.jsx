@@ -30,7 +30,7 @@ const CARD_ELEMENT_OPTIONS = {
 };
 
 // Payment Form Component
-const PaymentForm = ({ onSuccess, buttonText = 'Update Payment Method', isRetry = false }) => {
+const PaymentForm = ({ customerUuid, recoveryQuote, onSuccess, buttonText = 'Update Payment Method', isRetry = false }) => {
     const stripe = useStripe();
     const elements = useElements();
     const [error, setError] = useState(null);
@@ -39,6 +39,7 @@ const PaymentForm = ({ onSuccess, buttonText = 'Update Payment Method', isRetry 
 
     const handleSubmit = async (event) => {
         event.preventDefault();
+        if (processing || succeeded || !customerUuid || (isRetry && !recoveryQuote)) return;
         setProcessing(true);
         setError(null);
 
@@ -48,25 +49,21 @@ const PaymentForm = ({ onSuccess, buttonText = 'Update Payment Method', isRetry 
             return;
         }
 
-        const cardElement = elements.getElement(CardElement);
-
-        // Create payment method
-        const { error: pmError, paymentMethod } = await stripe.createPaymentMethod({
-            type: 'card',
-            card: cardElement,
-        });
-
-        if (pmError) {
-            setError(pmError.message);
-            setProcessing(false);
-            return;
-        }
-
-        // Send to server
         try {
+            const { error: pmError, paymentMethod } = await stripe.createPaymentMethod({
+                type: 'card',
+                card: elements.getElement(CardElement),
+            });
+            if (pmError) {
+                setError(pmError.message);
+                return;
+            }
+
             const result = await fetchJson('/billing/ad-spend/update-payment-method', {
                 method: 'POST',
                 json: {
+                    customer_uuid: customerUuid,
+                    ...(isRetry ? recoveryQuote : {}),
                     payment_method_id: paymentMethod.id,
                     retry_payment: isRetry,
                 },
@@ -80,9 +77,9 @@ const PaymentForm = ({ onSuccess, buttonText = 'Update Payment Method', isRetry 
             }
         } catch (err) {
             setError(err?.body?.error || 'We could not update your payment method. Please try again.');
+        } finally {
+            setProcessing(false);
         }
-
-        setProcessing(false);
     };
 
     return (
@@ -103,9 +100,14 @@ const PaymentForm = ({ onSuccess, buttonText = 'Update Payment Method', isRetry 
                 </div>
             )}
             
+            {isRetry && recoveryQuote && (
+                <p className="text-sm font-medium text-gray-900">
+                    Updating this card will charge {money(recoveryQuote.authorized_amount_cents / 100, recoveryQuote.currency)} for ad spend credit.
+                </p>
+            )}
             <button
                 type="submit"
-                disabled={!stripe || processing || succeeded}
+                disabled={!stripe || processing || succeeded || !customerUuid || (isRetry && !recoveryQuote)}
                 className={`w-full py-3 px-4 rounded-lg font-medium text-white transition-colors ${
                     processing || succeeded
                         ? 'bg-gray-400 cursor-not-allowed'
@@ -121,8 +123,11 @@ const PaymentForm = ({ onSuccess, buttonText = 'Update Payment Method', isRetry 
 };
 
 // Main Component
-const AdSpend = ({ auth, credit, transactions, paymentFailed, paymentMethod = null, topUp = null, reservations = [] }) => {
+const AdSpend = ({ auth, credit, transactions, paymentFailed, recoveryQuote: quote, paymentMethod = null, topUp = null, reservations = [] }) => {
     const currency = useCurrency();
+    const customerUuid = auth.user?.active_customer?.uuid;
+    const recoveryQuote = customerUuid && quote?.customer_uuid === customerUuid
+        && Number.isSafeInteger(quote.authorized_amount_cents) && quote.authorized_amount_cents > 0 ? quote : null;
     const [showPaymentForm, setShowPaymentForm] = useState(false);
     const [retrying, setRetrying] = useState(false);
     const toast = useToast();
@@ -147,7 +152,7 @@ const AdSpend = ({ auth, credit, transactions, paymentFailed, paymentMethod = nu
             // and the hand-written '/billing/ad-spend/retry' 404'd — which the old
             // response.json() then turned into a generic "an error occurred", so
             // every retry on this page looked like a declined card.
-            const result = await fetchJson(route('billing.ad-spend.retry'), { method: 'POST' });
+            const result = await fetchJson(route('billing.ad-spend.retry'), { method: 'POST', json: recoveryQuote });
             if (result.success) {
                 reloadAfterPayment(result);
             } else {
@@ -225,21 +230,25 @@ const AdSpend = ({ auth, credit, transactions, paymentFailed, paymentMethod = nu
                                     </svg>
                                 </div>
                                 <div className="ml-3 flex-1">
-                                    <h3 className="text-lg font-medium text-red-800">{credit?.payment_status === 'paused' ? 'Ads paused after a payment issue' : credit?.payment_status === 'grace_period' ? 'Payment needs attention' : 'Payment failed'}</h3>
+                                    <h3 className="text-lg font-medium text-red-800">{credit?.payment_status === 'paused' ? 'Billing is on hold' : credit?.payment_status === 'grace_period' ? 'Payment needs attention' : 'Payment failed'}</h3>
                                     <p className="mt-1 text-red-700">
                                         Your last payment attempt failed. Please update your payment method to avoid campaign disruption.
-                                        {credit?.failed_payments_count >= 2 && (
-                                            <span className="font-bold"> Your campaigns have been paused.</span>
+                                        {credit?.payment_status === 'paused' && (
+                                            <span className="font-bold"> Check campaign status to confirm whether ads have stopped.</span>
                                         )}
                                     </p>
+                                    <p className="mt-2 font-medium text-red-900">{recoveryQuote
+                                        ? `Retrying will charge ${money(recoveryQuote.authorized_amount_cents / 100, recoveryQuote.currency)} for ad spend credit.`
+                                        : quote === null ? 'No payment is due for the current channel allocations. Check campaign status before restarting.'
+                                            : 'Reload to review the payment amount.'}</p>
                                     <div className="mt-4 flex flex-wrap gap-3">
-                                        <button
+                                        {quote !== null && <button
                                             onClick={handleRetryPayment}
-                                            disabled={retrying}
+                                            disabled={retrying || !recoveryQuote}
                                             className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
                                         >
                                             {retrying ? 'Retrying...' : 'Retry Payment'}
-                                        </button>
+                                        </button>}
                                         <button
                                             onClick={() => setShowPaymentForm(true)}
                                             className="px-4 py-2 bg-white text-red-600 border border-red-600 rounded-lg hover:bg-red-50"
@@ -317,10 +326,12 @@ const AdSpend = ({ auth, credit, transactions, paymentFailed, paymentMethod = nu
                             </div>
 
                             {showPaymentForm ? (
-                                <StripeCardElements>
+                                <StripeCardElements key={customerUuid}>
                                     <PaymentForm
-                                        isRetry={paymentFailed}
-                                        buttonText={paymentFailed ? 'Update & Retry Payment' : 'Update Payment Method'}
+                                        customerUuid={customerUuid}
+                                        recoveryQuote={recoveryQuote}
+                                        isRetry={paymentFailed && quote !== null}
+                                        buttonText={paymentFailed && quote !== null ? 'Update & Retry Payment' : 'Update Payment Method'}
                                         onSuccess={reloadAfterPayment}
                                     />
                                     <button
@@ -354,7 +365,7 @@ const AdSpend = ({ auth, credit, transactions, paymentFailed, paymentMethod = nu
                                         <span className="text-brand-dark font-bold">1</span>
                                     </div>
                                     <h4 className="font-medium text-gray-900">Initial Charge</h4>
-                                    <p className="text-sm text-gray-500 mt-1">7 days of estimated spend charged upfront</p>
+                                    <p className="text-sm text-gray-500 mt-1">Up to 7 days of estimated spend, less existing credit</p>
                                 </div>
                                 <div className="text-center p-4">
                                     <div className="w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-3" style={{ backgroundColor: brandTint(20) }}>

@@ -97,7 +97,7 @@ class TenantEmailBrandingTest extends TestCase
         $mail = (new DeploymentCompleted($campaign->fresh('customer'), successCount: 1, failureCount: 0, strategies: []))
             ->toMail($user);
 
-        $this->assertStringContainsString('https://realpropertyads.com/dashboard', $mail->actionUrl);
+        $this->assertSame('https://realpropertyads.com'.route('campaigns.deployment-status', $campaign, false), $mail->actionUrl);
         $this->assertStringContainsString('Real Property Ads Team', $mail->salutation);
     }
 
@@ -123,7 +123,7 @@ class TenantEmailBrandingTest extends TestCase
         $campaign = Campaign::factory()->create(['customer_id' => $customer->id, 'name' => 'Spring Launch']);
         $user = User::factory()->create();
 
-        $html = (new DeploymentCompleted($campaign->fresh('customer'), successCount: 1, failureCount: 0, strategies: []))
+        $html = (new DeploymentCompleted($campaign->fresh('customer'), successCount: 1, failureCount: 0, strategies: [['platform' => 'Google Ads', 'daily_budget' => 40]]))
             ->toMail($user)->render();
 
         $this->assertStringNotContainsString('**', $html);

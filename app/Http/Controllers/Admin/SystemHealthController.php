@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdSpendCredit;
 use App\Services\GeminiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -39,10 +40,60 @@ class SystemHealthController extends Controller
             'apis' => $this->checkApiConnectivity(),
             'database' => $this->checkDatabase(),
             'queue' => $this->getQueueStats(),
+            'billing' => $this->billingHealth(),
             'storage' => $this->checkStorage(),
             'cache' => $this->checkCache(),
             'checkedAt' => now()->toISOString(),
         ];
+    }
+
+    /** Admin-only, cross-workspace summary. Never return platform IDs or payment credentials. */
+    private function billingHealth(): array
+    {
+        try {
+            $runs = DB::table('ad_spend_billing_runs as r')
+                ->join('customers as c', 'c.id', '=', 'r.customer_id')
+                ->whereNull('c.deleted_at')
+                ->whereNotNull('r.spend_date')
+                ->where(fn ($query) => $query->whereIn('r.status', ['pending', 'failed', 'awaiting_payment'])
+                    ->orWhere(fn ($expired) => $expired->where('r.status', 'processing')->where('r.lease_expires_at', '<=', now())));
+            $counts = (clone $runs)->groupBy('r.status')->selectRaw('r.status, count(*) as total')->pluck('total', 'status');
+            $oldest = $runs->orderBy('r.spend_date')->orderBy('r.id')->limit(8)
+                ->get(['r.id', 'r.spend_date', 'r.status', 'c.uuid as customer_uuid', 'c.name as customer_name']);
+
+            $pauses = DB::table('campaigns as a')
+                ->join('customers as c', 'c.id', '=', 'a.customer_id')
+                ->whereNull('c.deleted_at')
+                ->leftJoin('ad_spend_credits as credit', 'credit.customer_id', '=', 'a.customer_id')
+                ->where(function ($query) {
+                    $query->whereIn('a.billing_pause_receipt->state', ['pending', 'review', 'restarting'])
+                        ->orWhere(fn ($paid) => $paid->where('a.billing_pause_receipt->state', 'verified')
+                            ->where('credit.payment_status', AdSpendCredit::PAYMENT_CURRENT))
+                        ->orWhere(fn ($hold) => $hold->whereIn('a.spend_safety_hold->reason', [
+                            'setup_only_pause_unverified', 'deployment_activation_pause_unverified',
+                        ])->whereNull('a.spend_safety_hold->verified_at'));
+                });
+            $pauseCount = (clone $pauses)->count();
+            $campaigns = $pauses->orderBy('a.updated_at')->orderBy('a.id')->limit(8)
+                ->select(['a.id', 'a.name as campaign_name', 'c.uuid as customer_uuid', 'c.name as customer_name',
+                    'a.billing_pause_receipt->state as billing_state'])
+                ->selectRaw("CASE WHEN a.spend_safety_hold->>'verified_at' IS NULL THEN a.spend_safety_hold->>'reason' END AS hold_reason")
+                ->get();
+
+            return [
+                'status' => $counts->isNotEmpty() || $pauseCount ? 'warning' : 'healthy',
+                'runCount' => $counts->sum(),
+                'failedCount' => $counts->get('failed', 0),
+                'oldestSpendDate' => $oldest->first()->spend_date ?? null,
+                'runs' => $oldest,
+                'pauseCount' => $pauseCount,
+                'pauses' => $campaigns,
+            ];
+        } catch (\Throwable $e) {
+            report($e);
+
+            return ['status' => 'error'];
+        }
     }
 
     /**

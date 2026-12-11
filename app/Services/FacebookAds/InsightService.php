@@ -38,6 +38,7 @@ class InsightService extends BaseFacebookAdsService
 
     /**
      * Get insights for a campaign.
+     * A valid empty data list means no delivery. Null signals an unavailable read.
      *
      * @param  string  $campaignId  The Facebook campaign ID
      * @param  string  $dateStart  Start date in format YYYY-MM-DD
@@ -84,7 +85,7 @@ class InsightService extends BaseFacebookAdsService
                 'limit' => 100,
             ]);
 
-            if (is_array($response['data'] ?? null) && empty($response['paging']['next'])) {
+            if (! isset($response['error']) && is_array($response['data'] ?? null) && array_is_list($response['data']) && empty($response['paging']['next'])) {
                 Log::info("Retrieved campaign insights for campaign {$campaignId}", [
                     'customer_id' => $this->customer->id,
                     'data_points' => count($response['data']),
@@ -93,9 +94,9 @@ class InsightService extends BaseFacebookAdsService
                 return $response['data'];
             }
 
-            Log::warning('Empty or invalid data returned.', [
+            Log::warning('Facebook campaign insights unavailable or invalid.', [
                 'customer_id' => $this->customer->id,
-                'response' => $response ?? null,
+                'campaign_id' => $campaignId,
             ]);
 
             return null;

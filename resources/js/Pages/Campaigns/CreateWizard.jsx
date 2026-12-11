@@ -90,7 +90,14 @@ const WIZARD_STEPS = [
    Defaulted rather than required: a page rendered without them should show the
    ordinary managed copy, not crash.
 */
-export default function CreateWizard({ auth, pages = [], brandGuideline, selectablePlatforms = [], allowedPlatforms = [], configuredPlatforms = [], enabledPlatforms = [], platformPlans = [], setupOnly = false, setupFeePaid = false }) {
+export default function CreateWizard(props) {
+    // Inertia preserves component state on validation redirects. Switching
+    // workspace in another tab must never transplant that draft or its files.
+    const customer = props.auth.user?.active_customer;
+    return <WorkspaceWizard key={`${props.auth.user?.id}:${customer?.uuid}`} {...props} />;
+}
+
+function WorkspaceWizard({ auth, pages = [], brandGuideline, selectablePlatforms = [], allowedPlatforms = [], configuredPlatforms = [], enabledPlatforms = [], platformPlans = [], setupOnly = false, setupFeePaid = false }) {
     const tenant = useTenant();
     const tenantVertical = tenant?.vertical ?? null;
 
@@ -106,6 +113,7 @@ export default function CreateWizard({ auth, pages = [], brandGuideline, selecta
     const kpiInputRef = useRef(null);
     // active_customer is the full model, so the uuid is already in the props.
     const customerUuid = auth.user?.active_customer?.uuid;
+    const serverErrors = usePage().props.errors;
     
     // Build initial form values from brand guidelines if available
     const brandDefaults = brandGuideline ? {
@@ -316,6 +324,7 @@ export default function CreateWizard({ auth, pages = [], brandGuideline, selecta
 
         form.transform((d) => ({
             ...d,
+            customer_uuid: customerUuid,
             images: stagedImages.filter(s => !s.isSeed).map(s => s.file),
             seed_images: stagedImages.filter(s => s.isSeed).map(s => s.file),
             videos: stagedVideos,
@@ -1244,7 +1253,7 @@ export default function CreateWizard({ auth, pages = [], brandGuideline, selecta
                             type="button"; this closes the keyboard path.
                         */}
                         <form onSubmit={submit} onKeyDown={handleFormKeyDown}>
-                            <FormErrorSummary errors={errors} />
+                            <FormErrorSummary errors={{ ...serverErrors, ...errors }} />
                             {uploadError && <p role="alert" className="mb-4 text-sm text-red-700">{uploadError}</p>}
                             {renderStepBody(STEP_BODY[currentStep] ?? currentStep)}
                             

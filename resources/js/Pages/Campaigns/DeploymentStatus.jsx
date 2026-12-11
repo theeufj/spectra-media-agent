@@ -72,6 +72,8 @@ export default function DeploymentStatus({ campaign, deployments: initialDeploym
     const allComplete = deployments.length > 0 && deployments.every(isTerminal);
     const allDeployed = deployments.length > 0 && deployments.every(isDeployed);
     const allVerified = deployments.length > 0 && deployments.every(isVerified);
+    const setupPauseConfirmed = setupOnly && allDeployed && deployments.every(d => d.delivery_status?.status === 'paused');
+    const pauseUnconfirmed = setupOnly && allDeployed && !setupPauseConfirmed;
     const allServing = deployments.length > 0 && deployments.every(isConfirmedLive);
     const failedStrategy = deployments.find(deployment => deployment.status === 'failed' && deployment.uuid);
     const campaignReview = route('campaigns.show', campaign.uuid || campaign.id);
@@ -126,11 +128,11 @@ export default function DeploymentStatus({ campaign, deployments: initialDeploym
     }, [polled]);
 
     useEffect(() => {
-        if (allDeployed && !notifiedRef.current) {
+        if (allDeployed && !pauseUnconfirmed && !notifiedRef.current) {
             toast.success(setupOnly ? 'Your paused ads have been created.' : 'Your campaign has been deployed.', 10000);
             notifiedRef.current = true;
         }
-    }, [allDeployed, setupOnly, toast]);
+    }, [allDeployed, pauseUnconfirmed, setupOnly, toast]);
 
     const checkAgain = () => {
         router.reload({
@@ -227,6 +229,7 @@ export default function DeploymentStatus({ campaign, deployments: initialDeploym
         if (deployments.some(d => !isTerminal(d)) && deployments.some(d => ['failed', 'deploy_unverified', 'skipped_plan'].includes(d.status))) return 'verifying';
         if (hasFailure) return 'failed';
         if (deployments.some(d => ['deploy_unverified', 'skipped_plan'].includes(d.status))) return 'attention';
+        if (pauseUnconfirmed) return 'attention';
         // The one-time package delivers verified paused objects. Billing,
         // tracking and Google quality checks belong to the handover, not to
         // whether creation completed successfully.
@@ -323,6 +326,7 @@ export default function DeploymentStatus({ campaign, deployments: initialDeploym
     });
     const displayStatus = deployment => {
         if (isConfirmedLive(deployment)) return 'live';
+        if (setupOnly && isDeployed(deployment)) return deployment.delivery_status?.status === 'paused' ? 'paused' : 'unknown';
         if (!setupOnly && isDeployed(deployment) && deployment.delivery_status?.status) {
             const status = deployment.delivery_status.status;
             return status === 'needs_review' ? 'attention' : status === 'live' ? 'unknown' : status;
@@ -372,7 +376,15 @@ export default function DeploymentStatus({ campaign, deployments: initialDeploym
                         </div>
                     )}
 
-                    {allDeployed && (
+                    {pauseUnconfirmed && (
+                        <div role="alert" className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-6 text-amber-950">
+                            <h3 className="text-lg font-semibold">Pause not confirmed</h3>
+                            <p className="mt-2">Your ads were created. We could not confirm that every placement is paused. Check Google Ads now for active campaigns and spend.</p>
+                            <button type="button" onClick={checkAgain} className="mt-3 font-semibold underline">Check pause again</button>
+                        </div>
+                    )}
+
+                    {allDeployed && !pauseUnconfirmed && (
                         <div role="status" aria-live="polite" className="mb-6 bg-green-50 border border-green-200 rounded-lg p-6">
                             <h3 className="text-lg font-semibold text-green-800">
                                 {setupOnly ? 'Your paused ads have been created' : allServing ? 'Your campaign is live' : 'Your campaign has been deployed'}
@@ -503,7 +515,7 @@ export default function DeploymentStatus({ campaign, deployments: initialDeploym
                     )}
 
                     {/* Needs attention: nothing failed outright, but nothing is confirmed live either */}
-                    {(overallStatus === 'attention' || setupOnly && allVerified && googleNeedsAttention) && (
+                    {!pauseUnconfirmed && (overallStatus === 'attention' || setupOnly && allVerified && googleNeedsAttention) && (
                         <div className="mt-6 bg-yellow-50 border border-yellow-200 rounded-lg p-6">
                             <h3 className="text-lg font-semibold text-yellow-800 mb-2">⚠️ Needs a closer look</h3>
                             <p className="text-yellow-700">

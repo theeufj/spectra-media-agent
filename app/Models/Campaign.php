@@ -93,6 +93,13 @@ class Campaign extends Model
         return in_array($this->primary_status, self::SERVING_PRIMARY_STATUSES, true);
     }
 
+    /** A remote pause during staged deployment is expected until approval checks finish. */
+    public function hasStagedLaunch(): bool
+    {
+        return $this->strategies()->whereIn('deployment_status', Strategy::ACTIVATABLE_STATUSES)
+            ->get()->contains(fn (Strategy $strategy) => $strategy->awaitsActivation());
+    }
+
     /** The customer's approved end date is a hard stop for platform spend. */
     public function hasPassedEndDate(): bool
     {
@@ -168,6 +175,7 @@ class Campaign extends Model
         'start_date' => 'date',
         'end_date' => 'date',
         'primary_status_reasons' => 'array',
+        'placement_statuses' => 'array',
         'auto_generated_at' => 'datetime',
         'budget_confirmed_at' => 'datetime',
         'last_checked_at' => 'datetime',
@@ -188,6 +196,7 @@ class Campaign extends Model
         'policy_checks' => 'array',
         'spend_guardrails' => 'array',
         'spend_safety_hold' => 'array',
+        'billing_pause_receipt' => 'array',
         'search_delivery_state' => 'array',
     ];
 
@@ -402,7 +411,10 @@ class Campaign extends Model
                 ->orWhereNotNull('linkedin_campaign_id')
                 ->orWhereHas('strategies', function ($strategyQuery) {
                     $strategyQuery->whereIn('deployment_status', Strategy::DEPLOYED_STATUSES)
-                        ->orWhereNotNull('google_ads_campaign_id')->orWhereNotNull('facebook_campaign_id');
+                        ->orWhereNotNull('google_ads_campaign_id')
+                        ->orWhereNotNull('facebook_campaign_id')
+                        ->orWhereNotNull('execution_result->platform_ids->campaign')
+                        ->orWhereNotNull('execution_result->platform_ids->campaign_id');
                 });
         });
     }

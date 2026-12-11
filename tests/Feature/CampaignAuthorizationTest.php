@@ -135,6 +135,7 @@ class CampaignAuthorizationTest extends TestCase
         $response = $this->actingAs($this->owner)
             ->withSession(['active_customer_id' => $this->otherCustomer->id])
             ->post(route('campaigns.store'), [
+                'customer_uuid' => $this->otherCustomer->uuid,
                 'name' => 'Test Campaign',
                 'reason' => 'Test',
                 'goals' => 'Test goals',

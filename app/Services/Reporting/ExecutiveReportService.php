@@ -48,10 +48,7 @@ class ExecutiveReportService
         }
 
         $campaigns = Campaign::where('customer_id', $customer->id)
-            ->where(function ($q) {
-                $q->whereNotNull('google_ads_campaign_id')
-                    ->orWhereNotNull('facebook_ads_campaign_id');
-            })
+            ->withDeployedPlatforms()
             ->get();
 
         $googlePerformance = $this->getGooglePerformance($customer, $campaigns, $days);
@@ -100,19 +97,17 @@ class ExecutiveReportService
     protected function getGooglePerformance(Customer $customer, $campaigns, int $days): array
     {
         $results = [];
-        $dateRange = $days <= 7 ? 'LAST_7_DAYS' : 'LAST_30_DAYS';
+        if (! $customer->google_ads_customer_id) {
+            return [];
+        }
+        $today = now($customer->timezone ?: config('app.timezone'));
+        $start = $today->copy()->subDays($days)->toDateString();
+        $end = $today->copy()->subDay()->toDateString();
 
         foreach ($campaigns as $campaign) {
-            if (! $campaign->google_ads_campaign_id) {
-                continue;
-            }
-
             try {
-                $service = new GetCampaignPerformance($customer);
-                $customerId = $customer->google_ads_customer_id;
-                $resourceName = $campaign->googleAdsResourceName();
-
-                $metrics = ($service)($customerId, $resourceName, $dateRange);
+                $campaign->setRelation('customer', $customer);
+                $metrics = app(GetCampaignPerformance::class, ['customer' => $customer])->forCampaign($campaign, $start, $end);
                 if ($metrics) {
                     $metrics['campaign_name'] = $campaign->name;
                     $metrics['campaign_id'] = $campaign->id;

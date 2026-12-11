@@ -156,6 +156,7 @@ class ActivateCampaigns extends Command
             }
 
             if ($activated) {
+                $wasStaged = $strategy->awaitsActivation();
                 $strategy->update(['deployment_status' => 'active']);
                 // Keep platform_status in step with what we just told the
                 // platform. Without it MonitorCampaignStatus reads ENABLED an
@@ -164,11 +165,8 @@ class ActivateCampaigns extends Command
                 if ($platform !== 'facebook' || ! $campaign->google_ads_campaign_id) {
                     $campaign->applyPlatformStatus('ENABLED');
                 }
-                if (($platform === 'facebook' || $strategy->campaign_type === 'performance_max')
-                    && ! $campaign->strategies()->deployed()->whereKeyNot($strategy->id)->get()
-                        ->contains(fn (Strategy $other) => $other->deployment_status === 'active'
-                            || ! array_key_exists('facebook_activation_pending', $other->execution_result['metadata'] ?? [])
-                                && ! isset($other->execution_result['metadata']['google_pmax_staging']))) {
+                if ($wasStaged && ! $campaign->strategies()->deployed()->whereKeyNot($strategy->id)->get()
+                    ->contains(fn (Strategy $other) => ! $other->awaitsActivation())) {
                     RecordSiteConversion::dispatch($customer, 'campaign_live');
                 }
                 $this->info('    Activated successfully.');
@@ -445,7 +443,7 @@ class ActivateCampaigns extends Command
             (string) $liCampaignId,
             CampaignStatusHelper::getLinkedInAdsStatus('ACTIVE'),
         );
-        if ($result && $strategy->launch_intent !== null) {
+        if ($result !== null && $strategy->launch_intent !== null) {
             if (! app(CampaignLaunchIntent::class)->canPublish($strategy)) {
                 if ($service->updateStatus((string) $liCampaignId, 'PAUSED') === null || ($service->getCampaign((string) $liCampaignId)['status'] ?? null) !== 'PAUSED') {
                     throw new \RuntimeException('The LinkedIn launch approval changed and the safety pause could not be verified.');

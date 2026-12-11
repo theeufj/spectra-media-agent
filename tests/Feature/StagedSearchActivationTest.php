@@ -331,6 +331,8 @@ class StagedSearchActivationTest extends TestCase
     public static function protectedCampaigns(): array
     {
         return [['attributes' => ['status' => 'paused']], ['attributes' => ['spend_safety_hold' => ['reason' => 'owner review']]],
+            ['attributes' => ['status' => 'completed']], ['attributes' => ['status' => 'ended']],
+            ['attributes' => ['end_date' => '2000-01-01']],
             ['attributes' => ['spend_guardrails' => ['enabled' => true]]]];
     }
 

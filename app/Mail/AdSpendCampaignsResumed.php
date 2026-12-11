@@ -24,7 +24,7 @@ class AdSpendCampaignsResumed extends AppMailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: '✅ Payment Received - Campaigns Resumed',
+            subject: 'Payment received and campaign restarts confirmed',
         );
     }
 

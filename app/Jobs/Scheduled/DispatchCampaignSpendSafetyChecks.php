@@ -31,7 +31,13 @@ class DispatchCampaignSpendSafetyChecks implements ShouldQueue
         $started = $this->startRun();
         $dispatched = $errors = 0;
         try {
-            Campaign::withoutCustomerScope()->whereNotNull('google_ads_campaign_id')
+            Campaign::withoutCustomerScope()
+                ->where(fn ($google) => $google->whereNotNull('google_ads_campaign_id')
+                    ->orWhere('spend_guardrails->enabled', true)
+                    ->orWhereHas('strategies', fn ($strategies) => $strategies->whereNotNull('google_ads_campaign_id')
+                        ->orWhere(fn ($strategy) => $strategy->whereRaw('LOWER(platform) LIKE ?', ['%google%'])
+                            ->where(fn ($ids) => $ids->whereNotNull('execution_result->platform_ids->campaign')
+                                ->orWhereNotNull('execution_result->platform_ids->campaign_id')))))
                 ->whereHas('customer')
                 ->where(fn ($query) => $query->where('status', 'active')
                     ->orWhereIn('primary_status', Campaign::SERVING_PRIMARY_STATUSES)

@@ -82,7 +82,7 @@ export function UnlockAction({ setupOnly, singlePlan = false, label, className }
     );
 }
 
-export default function Collateral({ campaign, currentStrategy, allStrategies, adCopy, imageCollaterals, videoCollaterals, collateralErrors = {}, hasActiveSubscription, hasPaymentMethod, deploymentEnabled, managedBillingEnabled, adSpendCredit, creativeUsage, harvestedAssetCount = 0, setupOnly = false, singlePlan = false, generationPending = false, supportsVideo = true, reviewSummary = {}, creativeReview = null, creativeRelease = null, brandVerified = true, googleNeedsSetup = false, googleLinkNeedsApproval = false }) {
+export default function Collateral({ campaign, currentStrategy, allStrategies, adCopy, imageCollaterals, videoCollaterals, collateralErrors = {}, hasActiveSubscription, hasPaymentMethod, deploymentEnabled, managedBillingEnabled, adSpendCredit, fundingQuote = null, creativeUsage, harvestedAssetCount = 0, setupOnly = false, singlePlan = false, generationPending = false, supportsVideo = true, reviewSummary = {}, creativeReview = null, creativeRelease = null, brandVerified = true, googleNeedsSetup = false, googleLinkNeedsApproval = false }) {
     const currency = useCurrency();
     const searchOffers = currentStrategy.bidding_strategy?.search_offer_groups || [];
     const { auth } = usePage().props;
@@ -412,8 +412,8 @@ export default function Collateral({ campaign, currentStrategy, allStrategies, a
         if (campaign?.auto_generated_at && !campaign?.budget_confirmed_at) {
             toast.warning('Confirm your daily budget before launch.'); router.visit(route('campaigns.show', campaign.uuid)); return;
         }
-        if (!setupOnly && managedBillingEnabled && adSpendCredit?.payment_status === 'paused') {
-            toast.warning('Ad spend billing is paused. Update your payment method in Billing → Ad Spend before launch.'); return;
+        if (!setupOnly && managedBillingEnabled && ['paused', 'failed'].includes(adSpendCredit?.payment_status)) {
+            toast.warning('Ad spend billing needs attention. Update your payment method in Billing → Ad Spend before launch.'); return;
         }
         if (googleLinkNeedsApproval && selected.some(item => /google/i.test(item.platform))) {
             requestLaunchConsent(strategy, 'Your Google account still needs to accept our manager invitation.'); return;
@@ -533,6 +533,7 @@ export default function Collateral({ campaign, currentStrategy, allStrategies, a
                 strategy={deployTarget}
                 creativeFingerprints={creativeFingerprints}
                 existingCredit={adSpendCredit}
+                quote={fundingQuote}
                 hasPaymentMethod={hasPaymentMethod}
             />
 

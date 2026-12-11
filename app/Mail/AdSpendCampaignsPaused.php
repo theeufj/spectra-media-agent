@@ -10,7 +10,7 @@ use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Sent when campaigns have been paused due to payment failure.
+ * Sent on a billing hold, with the actual outcome of the pause attempts.
  */
 class AdSpendCampaignsPaused extends AppMailable
 {
@@ -18,13 +18,16 @@ class AdSpendCampaignsPaused extends AppMailable
 
     public function __construct(
         public Customer $customer,
-        public AdSpendCredit $credit
+        public AdSpendCredit $credit,
+        public array $summary = [],
     ) {}
 
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: '⛔ Campaigns Paused - Payment Required',
+            subject: ($this->summary['failed'] ?? 0) > 0
+                ? 'Payment required and campaign pauses need review'
+                : 'Ad spend billing is on hold',
         );
     }
 

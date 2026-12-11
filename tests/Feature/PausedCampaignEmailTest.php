@@ -28,7 +28,7 @@ class PausedCampaignEmailTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private function render(string $serviceType): string
+    private function render(string $serviceType, bool $confirmed = true): string
     {
         $customer = Customer::factory()->create(['service_type' => $serviceType]);
         $user = User::factory()->create();
@@ -37,9 +37,17 @@ class PausedCampaignEmailTest extends TestCase
             'customer_id' => $customer->id,
             'name' => 'AI Ecommerce Store Builder',
             'daily_budget' => 40,
+            'status' => $serviceType === 'setup_only' ? 'paused' : 'active',
+            'platform_status' => $confirmed ? 'PAUSED' : 'UNKNOWN',
+            'spend_safety_hold' => $confirmed ? null : ['reason' => 'setup_only_pause_unverified'],
         ]);
 
-        $mail = (new DeploymentCompleted($campaign->fresh('customer'), 1, 0, []))->toMail($user);
+        $notification = new DeploymentCompleted($campaign->fresh('customer'), 1, 0, [['platform' => 'Google Ads', 'daily_budget' => 40]]);
+        $mail = $notification->toMail($user);
+        $bell = $notification->toArray($user);
+        $this->assertSame($mail->subject, $bell['title']);
+        $this->assertContains($bell['message'], $mail->introLines);
+        $this->assertStringNotContainsString("What's running", implode(' ', $mail->introLines));
 
         return json_encode([$mail->subject, $mail->introLines, $mail->outroLines]);
     }
@@ -57,13 +65,10 @@ class PausedCampaignEmailTest extends TestCase
         $this->assertStringContainsString('switch it on', $rendered);
     }
 
-    public function test_a_managed_customer_is_still_told_their_campaign_is_live(): void
+    public function test_an_unverified_pause_cannot_claim_a_safe_handover(): void
     {
-        // Their ads genuinely are running, and saying so is the point of the
-        // email. The setup-only branch must not swallow that.
-        $rendered = $this->render('managed');
-
-        $this->assertStringContainsString('is live', $rendered);
-        $this->assertStringContainsString('ads are running', $rendered);
+        $rendered = $this->render('setup_only', false);
+        $this->assertStringContainsString('could not confirm', $rendered);
+        $this->assertStringNotContainsString('switch it on', $rendered);
     }
 }

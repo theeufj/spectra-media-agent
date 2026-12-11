@@ -3,6 +3,8 @@
 namespace App\Services\GoogleAds\CommonServices;
 
 use App\Contracts\Ads\CampaignPerformanceSource;
+use App\Models\Campaign;
+use App\Services\Campaigns\GoogleCampaignResources;
 use App\Services\GoogleAds\BaseGoogleAdsService;
 use Google\Ads\GoogleAds\Lib\V26\GoogleAdsException;
 use Google\Ads\GoogleAds\V26\Services\GoogleAdsRow;
@@ -16,6 +18,28 @@ class GetCampaignPerformance extends BaseGoogleAdsService implements CampaignPer
      */
     public function __invoke(string $customerId, string $campaignResourceName, string $dateRange = 'LAST_30_DAYS'): ?array
     {
+        return $this->metrics($customerId, "campaign.resource_name = '$campaignResourceName' AND segments.date DURING $dateRange");
+    }
+
+    /** Reports cover the entire local campaign. Placement-specific optimizers use __invoke. */
+    public function forCampaign(Campaign $campaign, string $from, string $to): ?array
+    {
+        $resources = GoogleCampaignResources::forCampaign($campaign);
+        if ($resources === []) {
+            return null;
+        }
+        if (! $this->customer || $campaign->customer_id !== $this->customer->id
+            || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $from) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $to)) {
+            throw new \InvalidArgumentException('Invalid campaign account or report dates.');
+        }
+        $ids = array_map(static fn (string $resource) => basename($resource), $resources);
+
+        return $this->metrics($this->customer->cleanGoogleCustomerId(),
+            'campaign.id IN ('.implode(',', $ids).") AND segments.date BETWEEN '{$from}' AND '{$to}'");
+    }
+
+    private function metrics(string $customerId, string $filter): ?array
+    {
         $this->ensureClient();
 
         $query = 'SELECT '.
@@ -28,8 +52,7 @@ class GetCampaignPerformance extends BaseGoogleAdsService implements CampaignPer
                  'metrics.average_cpc, '.
                  'metrics.cost_per_conversion '.
                  'FROM campaign '.
-                 "WHERE campaign.resource_name = '$campaignResourceName' ".
-                 "AND segments.date DURING $dateRange";
+                 "WHERE {$filter}";
 
         try {
             $response = $this->searchQuery($customerId, $query);
@@ -69,6 +92,12 @@ class GetCampaignPerformance extends BaseGoogleAdsService implements CampaignPer
 
             if ($count === 0) {
                 return null;
+            }
+
+            if ($count > 1) {
+                $metrics['ctr'] = $metrics['impressions'] > 0 ? $metrics['clicks'] / $metrics['impressions'] : 0.0;
+                $metrics['average_cpc'] = $metrics['clicks'] > 0 ? $metrics['cost_micros'] / $metrics['clicks'] : 0.0;
+                $metrics['cost_per_conversion'] = $metrics['conversions'] > 0 ? $metrics['cost_micros'] / $metrics['conversions'] : 0.0;
             }
 
             return $metrics;

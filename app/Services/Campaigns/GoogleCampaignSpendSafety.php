@@ -6,6 +6,7 @@ use App\Enums\CampaignStatus;
 use App\Models\AgentActivity;
 use App\Models\Campaign;
 use App\Models\SpectraConversionEvent;
+use App\Services\Customers\DeactivateCustomerService;
 use App\Services\GoogleAds\ApprovedAiMaxPilotActivation;
 use App\Services\GoogleAds\CommonServices\GetCampaignSpendSafety;
 use App\Services\GoogleAds\CommonServices\GetCampaignStatus;
@@ -28,7 +29,7 @@ class GoogleCampaignSpendSafety
         return Cache::lock("campaign-spend-safety:{$campaign->id}", 180)->block(5, function () use ($campaign) {
             $campaign->refresh()->load('customer');
             $customer = $campaign->customer;
-            if (! $customer || ! $customer->cleanGoogleCustomerId() || ! $campaign->googleAdsResourceName()) {
+            if (! $customer || ! $customer->cleanGoogleCustomerId()) {
                 throw new \RuntimeException("Campaign {$campaign->id} has no valid customer account for spend safety.");
             }
             if ($customer->is_sandbox || $customer->google_ads_link_status === 'revoked'
@@ -39,14 +40,31 @@ class GoogleCampaignSpendSafety
 
             $accountId = $customer->cleanGoogleCustomerId();
             $resource = $campaign->googleAdsResourceName();
-            $snapshot = $this->snapshot($campaign);
-            if ($snapshot['status'] === GoogleStatus::REMOVED) {
+            $shutdown = app(DeactivateCustomerService::class);
+            ['targets' => $targets, 'errors' => $errors] = $shutdown->targets($customer, $campaign);
+            $hasSiblings = $errors !== [] || array_sum(array_map('count', $targets)) > 1;
+            $resources = $targets['google'];
+            $trial = CampaignSpendGuardrails::activeTrial($campaign);
+            $pilot = CampaignSpendGuardrails::aiMaxPilot($campaign);
+            $trialChanged = ($trial && ($hasSiblings || ! $this->matchesTrial($campaign, $resources, $trial)))
+                || ($pilot && ($errors !== [] || $resources !== [$resource]));
+            $hold = $campaign->spend_safety_hold;
+            if (! $resources && ! $trialChanged) {
+                throw new \RuntimeException('No Google campaign could be identified for spend safety.');
+            }
+            // An expanded trial has no valid combined baseline. Stop before
+            // requesting metrics, even if the new placement cannot be read.
+            if ($trialChanged && (! isset($hold['verified_at']) || $errors || ($hold['verified_targets'] ?? []) != $targets)) {
+                $snapshot = ['status' => GoogleStatus::UNKNOWN, 'trial_targets_changed' => true];
+            } else {
+                $snapshot = $this->combinedSnapshot($campaign, $resources);
+            }
+            if ($snapshot['status'] === GoogleStatus::REMOVED && ! $hasSiblings && ! $trialChanged) {
                 $campaign->applyPlatformStatus('REMOVED');
 
                 return ['action' => 'skipped', 'reason' => 'campaign was removed'];
             }
-            $hold = $campaign->spend_safety_hold;
-            $reason = $hold['reason'] ?? $this->stopReason($campaign, $snapshot);
+            $reason = $hold['reason'] ?? ($trialChanged ? 'trial_targets_changed' : $this->stopReason($campaign, $snapshot));
             // Configuration reads may be slow. A newer owner hold always wins,
             // including one placed while validating the activation handshake.
             $campaign->refresh()->load('customer');
@@ -56,7 +74,8 @@ class GoogleCampaignSpendSafety
             $hold = $campaign->spend_safety_hold;
             $reason = $hold['reason'] ?? $reason;
             if ($reason === null) {
-                if ($snapshot['status'] === GoogleStatus::PAUSED) {
+                // The monitor reconciles a mixed campaign after reading every platform.
+                if ($snapshot['status'] === GoogleStatus::PAUSED && ! $hasSiblings && ! $campaign->hasStagedLaunch()) {
                     $campaign->applyPlatformStatus('PAUSED');
                 }
                 if (($pilot = CampaignSpendGuardrails::aiMaxPilot($campaign)) !== null) {
@@ -75,8 +94,11 @@ class GoogleCampaignSpendSafety
 
                 return ['action' => 'observed', 'cost_micros' => $snapshot['cost_micros']];
             }
-            if ($snapshot['status'] === GoogleStatus::PAUSED && isset($hold['verified_at'])) {
-                $this->recordDelayedSpend($campaign, $snapshot);
+            if ($snapshot['status'] === GoogleStatus::PAUSED && isset($hold['verified_at'])
+                && (! $hasSiblings || ($campaign->platform_status === 'PAUSED' && $errors === [] && ($hold['verified_targets'] ?? []) == $targets))) {
+                if (! $trialChanged) {
+                    $this->recordDelayedSpend($campaign, $snapshot);
+                }
 
                 return ['action' => 'held', 'reason' => $reason];
             }
@@ -99,21 +121,29 @@ class GoogleCampaignSpendSafety
             });
             $reason = $intent['reason'];
             $campaign->refresh()->load('customer');
-            if ($snapshot['status'] !== GoogleStatus::PAUSED && ! $this->pause($campaign)) {
-                throw new \RuntimeException("Google rejected the spend safety pause for campaign {$campaign->id}.");
-            }
-            if (! $this->isPaused($campaign)) {
-                throw new \RuntimeException("Google has not verified the spend safety pause for campaign {$campaign->id}.");
+            if ($hasSiblings || $trialChanged || ! $campaign->googleAdsResourceName()) {
+                $result = $shutdown->pauseCampaign($customer, $campaign);
+                if ($result !== true) {
+                    throw new \RuntimeException($result ?? 'No placement could be verified as paused.');
+                }
+            } else {
+                if ($snapshot['status'] !== GoogleStatus::PAUSED && ! $this->pause($campaign)) {
+                    throw new \RuntimeException("Google rejected the spend safety pause for campaign {$campaign->id}.");
+                }
+                if (! $this->isPaused($campaign)) {
+                    throw new \RuntimeException("Google has not verified the spend safety pause for campaign {$campaign->id}.");
+                }
             }
 
-            $trial = CampaignSpendGuardrails::activeTrial($campaign);
-            $pilot = CampaignSpendGuardrails::aiMaxPilot($campaign);
+            $trial = $trialChanged ? null : CampaignSpendGuardrails::activeTrial($campaign);
+            $pilot = $trialChanged ? null : CampaignSpendGuardrails::aiMaxPilot($campaign);
             $baseline = $trial['baseline_cost_micros'] ?? $pilot['baseline_cost_micros'] ?? null;
             $threshold = $trial['max_spend_micros'] ?? $pilot['review_spend_micros'] ?? null;
-            $spend = is_int($baseline) ? max(0, $snapshot['cost_micros'] - $baseline) : $snapshot['window_matured_cost_micros'];
+            $spend = is_int($baseline) ? max(0, $snapshot['cost_micros'] - $baseline) : null;
             $overshoot = is_int($threshold) ? max(0, $spend - $threshold) : 0;
             $verified = $campaign->spend_safety_hold;
             $verified['verified_at'] = now()->toIso8601String();
+            $verified['verified_targets'] = $targets;
             $verified['observed_cap_overshoot_micros'] = $overshoot;
             $verified['last_alerted_overshoot_micros'] = $overshoot;
             DB::transaction(function () use ($campaign, $verified, $reason, $snapshot, $trial, $pilot, $spend, $overshoot) {
@@ -149,6 +179,7 @@ class GoogleCampaignSpendSafety
             if (! $campaign->customer || ! $campaign->googleAdsResourceName()) {
                 throw new \RuntimeException('A bounded trial requires a valid Google customer and campaign.');
             }
+            $resource = $this->singleTrialResource($campaign);
             $snapshot = $this->snapshot($campaign);
             if ($snapshot['status'] !== GoogleStatus::PAUSED) {
                 throw new \RuntimeException('Pause the Google campaign before configuring a bounded trial.');
@@ -161,6 +192,7 @@ class GoogleCampaignSpendSafety
             }
             $trial = [
                 'enabled' => true, 'started_at' => now()->toIso8601String(),
+                'campaign_resource' => $resource,
                 'baseline_cost_micros' => $snapshot['cost_micros'],
                 'baseline_conversions' => $snapshot['conversions'],
                 'max_spend_micros' => $maxSpendMicros,
@@ -177,6 +209,9 @@ class GoogleCampaignSpendSafety
                 }
                 if (CampaignSpendGuardrails::hasGoogleTotalBudget($locked)) {
                     throw new \RuntimeException('A daily-budget trial cannot replace the approved Google Search total budget.');
+                }
+                if ($this->singleTrialResource($locked) !== $trial['campaign_resource']) {
+                    throw new \RuntimeException('Google trial target changed during approval.');
                 }
                 $locked->update(['spend_guardrails' => $trial]);
                 AgentActivity::record('spend_safety', 'bounded_trial_configured',
@@ -197,8 +232,15 @@ class GoogleCampaignSpendSafety
         }
         Cache::lock("campaign-spend-safety:{$campaign->id}", 180)->block(5, function () use ($campaign, $approval) {
             $campaign->refresh()->load('customer');
-            $snapshot = $this->snapshot($campaign);
-            if (RestartOwnedSignupCampaign::handles($campaign) && $snapshot['campaign_type'] === AdvertisingChannelType::PERFORMANCE_MAX) {
+            $resources = GoogleCampaignResources::forCampaign($campaign);
+            if ($trial = CampaignSpendGuardrails::activeTrial($campaign)) {
+                $this->singleTrialResource($campaign);
+                if (! $this->matchesTrial($campaign, $resources, $trial)) {
+                    throw new \RuntimeException('The approved trial target changed. Review the trial before restarting.');
+                }
+            }
+            $snapshot = $this->combinedSnapshot($campaign, $resources);
+            if (RestartOwnedSignupCampaign::handles($campaign) && in_array(AdvertisingChannelType::PERFORMANCE_MAX, array_column($snapshot['placements'] ?? [$snapshot], 'campaign_type'), true)) {
                 throw new \RuntimeException('Restart this held campaign through the reviewed signup repair workflow.');
             }
             if ($snapshot['status'] !== GoogleStatus::PAUSED || $this->stopReason($campaign, $snapshot, false) !== null) {
@@ -217,6 +259,57 @@ class GoogleCampaignSpendSafety
             });
             $campaign->refresh();
         });
+    }
+
+    private function singleTrialResource(Campaign $campaign): string
+    {
+        ['targets' => $targets, 'errors' => $errors] = app(DeactivateCustomerService::class)->targets($campaign->customer, $campaign);
+        $resource = $campaign->googleAdsResourceName();
+        if (! $resource || $errors || $targets['google'] !== [$resource] || array_sum(array_map('count', $targets)) !== 1) {
+            throw new \RuntimeException('A bounded trial requires exactly one unambiguous Google campaign and no other placements.');
+        }
+
+        return $resource;
+    }
+
+    private function matchesTrial(Campaign $campaign, array $resources, array $trial): bool
+    {
+        $approved = $trial['campaign_resource'] ?? $campaign->googleAdsResourceName();
+
+        return $approved && $resources === [$approved] && $campaign->googleAdsResourceName() === $approved;
+    }
+
+    /** Use a separate model for each read so the stored primary ID never changes. */
+    private function combinedSnapshot(Campaign $campaign, array $resources): array
+    {
+        if (! $resources) {
+            throw new \RuntimeException('Spend safety requires a Google campaign.');
+        }
+        $placements = [];
+        foreach ($resources as $resource) {
+            $placement = clone $campaign;
+            $placement->google_ads_campaign_id = $resource;
+            $placements[$resource] = $this->snapshot($placement);
+        }
+        if (count($placements) === 1) {
+            return reset($placements);
+        }
+
+        $statuses = array_column($placements, 'status');
+        $combined = [
+            'placements' => $placements,
+            'status' => match (true) {
+                in_array(GoogleStatus::ENABLED, $statuses, true) => GoogleStatus::ENABLED,
+                (bool) array_diff($statuses, [GoogleStatus::PAUSED, GoogleStatus::REMOVED]) => GoogleStatus::UNKNOWN,
+                in_array(GoogleStatus::PAUSED, $statuses, true) => GoogleStatus::PAUSED,
+                default => GoogleStatus::REMOVED,
+            },
+        ];
+        foreach (['cost_micros', 'conversions', 'matured_cost_micros', 'window_matured_cost_micros', 'window_conversions'] as $key) {
+            $combined[$key] = array_sum(array_column($placements, $key));
+        }
+
+        return $combined;
     }
 
     private function stopReason(Campaign $campaign, array &$snapshot, bool $respectLocalPause = true): ?string
