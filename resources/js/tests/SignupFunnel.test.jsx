@@ -164,13 +164,66 @@ describe('owned first-party signup funnel', () => {
         expect(input).not.toHaveAttribute('aria-invalid');
         expect(screen.queryByRole('alert')).toBeNull();
         fireEvent.click(button);
-        expect(preview).toHaveBeenCalledExactlyOnceWith({ url: 'https://business.example' });
+        expect(preview).toHaveBeenCalledExactlyOnceWith({ url: 'https://business.example/' });
         expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
         expect(screen.getByRole('link', { name: 'Save this ad draft' })).toBeVisible();
         expect(events).toEqual([
-            { stage: 'landing_visible' }, { stage: 'preview_started' }, { stage: 'preview_failed', reason: 'validation' },
+            { stage: 'landing_visible' }, { stage: 'preview_started' }, { stage: 'preview_failed', reason: 'website_empty' },
+            { stage: 'preview_failed', reason: 'website_format' },
             { stage: 'preview_submitted' }, { stage: 'preview_succeeded' },
         ]);
+    });
+
+    it.each([
+        ['//business.example', 'https://business.example/'],
+        ['https:/business.example/service', 'https://business.example/service'],
+        ['business.example/my service', 'https://business.example/my%20service'],
+        ['https://café.example/résumé', 'https://xn--caf-dma.example/r%C3%A9sum%C3%A9'],
+    ])('submits the normalized address after a visitor replaces invalid text', async (inputValue, normalized) => {
+        preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
+        render(<WebsiteAdPreview measureFunnel />);
+        const input = screen.getByLabelText('Your website URL');
+        const form = screen.getByRole('form', { name: 'Preview my Google ad' });
+
+        fireEvent.change(input, { target: { value: 'not a website' } });
+        fireEvent.submit(form);
+        expect(screen.getByRole('alert')).toBeVisible();
+        expect(preview).not.toHaveBeenCalled();
+
+        fireEvent.change(input, { target: { value: inputValue } });
+        fireEvent.submit(form);
+
+        expect(preview).toHaveBeenCalledExactlyOnceWith({ url: normalized });
+        expect(await screen.findByRole('link', { name: 'Save this ad draft' })).toBeVisible();
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('uses a silently autofilled address when the visitor retries the form', async () => {
+        preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
+        render(<WebsiteAdPreview measureFunnel />);
+        const input = screen.getByLabelText('Your website URL');
+        const form = screen.getByRole('form', { name: 'Preview my Google ad' });
+
+        fireEvent.submit(form);
+        expect(input).toHaveFocus();
+        input.value = website; // The visible value can change without a React change event.
+        fireEvent.submit(form);
+
+        expect(preview).toHaveBeenCalledExactlyOnceWith({ url: website });
+        expect(await screen.findByRole('link', { name: 'Save this ad draft' })).toBeVisible();
+    });
+
+    it('suggests a bare domain for an overlong link without transmitting the invalid value', () => {
+        render(<WebsiteAdPreview measureFunnel />);
+        const input = screen.getByLabelText('Your website URL');
+        const pasted = website + '?ref=' + 'a'.repeat(255);
+        fireEvent.change(input, { target: { value: pasted } });
+        fireEvent.submit(screen.getByRole('form', { name: 'Preview my Google ad' }));
+
+        expect(screen.getByRole('alert')).toHaveTextContent('Try entering just your domain');
+        expect(input).toHaveValue(pasted);
+        expect(preview).not.toHaveBeenCalled();
+        expect(events).toContainEqual({ stage: 'preview_failed', reason: 'website_too_long' });
     });
 
     it('lets a visitor correct a server-rejected address and submit it again', async () => {
@@ -192,7 +245,7 @@ describe('owned first-party signup funnel', () => {
         fireEvent.change(input, { target: { value: website } });
         expect(screen.queryByRole('alert')).toBeNull();
         fireEvent.click(button);
-        expect(preview.mock.calls).toEqual([[{ url: 'https://typo.example' }], [{ url: website }]]);
+        expect(preview.mock.calls).toEqual([[{ url: 'https://typo.example/' }], [{ url: website }]]);
         expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
         expect(events).toContainEqual({ stage: 'preview_succeeded' });
     });

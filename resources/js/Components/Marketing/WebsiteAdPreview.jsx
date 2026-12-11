@@ -15,20 +15,21 @@ function previewFailureReason(error) {
 }
 
 function websiteAddress(value) {
-    const address = /^https?:\/\//i.test(value) ? value : 'https://' + value;
-    if (address.length > 255 || /[\s\\]/.test(address)) return null;
+    if (!value || /[\r\n\t\\]/.test(value)) return null;
 
     try {
-        const { hostname, username, password } = new URL(address);
+        const hasScheme = /^(?:https?:|[a-z][a-z\d+.-]*:\/\/)/i.test(value);
+        const address = new URL(hasScheme ? value : 'https://' + value);
+        const { hostname, username, password, protocol } = address;
         const hasPublicAddressFormat = hostname.replace(/\.$/, '').includes('.') || hostname.startsWith('[');
-        return hasPublicAddressFormat && !username && !password ? address : null;
+        const isWebAddress = protocol === 'https:' || protocol === 'http:';
+        return isWebAddress && hasPublicAddressFormat && !username && !password ? address.href : null;
     } catch {
         return null;
     }
 }
 
 export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
-    const [url, setUrl] = useState('');
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
     const [error, setError] = useState(null);
@@ -64,14 +65,22 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
         e.preventDefault();
         if (demoRequest.current) return;
         recordStage('preview_started');
-        const value = url.trim();
-        const website = value && websiteAddress(value);
-        if (!website) {
-            recordStage('preview_failed', 'validation');
-            setError({
-                field: true,
-                message: value ? 'Enter a valid website address, like yourbusiness.com.' : 'Enter your website address to get a preview.',
-            });
+        // Read the field itself because browser autofill can update it without a change event.
+        const value = websiteInput.current.value.trim();
+        const website = websiteAddress(value);
+        if (!website || website.length > 255) {
+            let reason = 'website_format';
+            let message = 'Enter a valid website address, like yourbusiness.com.';
+            if (!value) {
+                reason = 'website_empty';
+                message = 'Enter your website address to get a preview.';
+            } else if (website) {
+                reason = 'website_too_long';
+                message = 'This link is too long. Try entering just your domain, like yourbusiness.com.';
+            }
+            websiteInput.current.focus();
+            recordStage('preview_failed', reason);
+            setError({ field: true, message });
             return;
         }
         recordStage('preview_submitted');
@@ -128,13 +137,12 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
                             <label htmlFor="demo-url" className="sr-only">Your website URL</label>
                             <input
                                 ref={websiteInput}
-                                autoComplete="url" autoCapitalize="none" spellCheck={false} inputMode="url" enterKeyHint="go" maxLength={255}
+                                autoComplete="url" autoCapitalize="none" spellCheck={false} inputMode="url" enterKeyHint="go"
                                 id="demo-url"
+                                name="url"
                                 type="text"
                                 required
-                                value={url}
-                                onChange={e => {
-                                    setUrl(e.target.value);
+                                onChange={() => {
                                     setError(null);
                                     recordStage('preview_started');
                                 }}
