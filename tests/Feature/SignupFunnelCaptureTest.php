@@ -134,6 +134,19 @@ class SignupFunnelCaptureTest extends TestCase
         }
     }
 
+    public function test_phone_journey_can_recover_on_the_homepage_after_entering_via_pricing(): void
+    {
+        $this->withHeader('Sec-CH-UA-Mobile', '?1')->visit('/pricing')->assertOk();
+        $id = $this->currentJourneyId();
+        $this->visit('/')->assertOk();
+
+        $this->stage('mobile_recovery_shown', ['reason' => 'website_format'])->assertNoContent();
+
+        $this->assertDatabaseHas('signup_funnel_journeys', ['id' => $id, 'entry_surface' => 'pricing']);
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'home_preview_viewed']);
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'mobile_recovery_shown']);
+    }
+
     public static function outsideMobileHomepage(): array
     {
         return [

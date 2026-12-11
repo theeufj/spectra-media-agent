@@ -78,8 +78,12 @@ class SignupFunnel
 
                 return;
             }
-            if (DB::table('signup_funnel_journeys')->where('id', $id)->exists()) {
+            $journey = DB::table('signup_funnel_journeys')->where('id', $id)->first(['entry_surface']);
+            if ($journey !== null) {
                 $this->write($id, $stage);
+                if ($journey->entry_surface !== 'home_preview' && $this->entrySurface($request) === 'home_preview') {
+                    $this->write($id, 'home_preview_viewed');
+                }
             } else {
                 // The old session can still be in flight after opt-out or pruning.
                 $request->session()->put(self::SESSION_KEY, false);
@@ -170,7 +174,12 @@ class SignupFunnel
     {
         $isPhone = $request->header('Sec-CH-UA-Mobile') === '?1'
             || preg_match('/\b(iPhone|iPod|Windows Phone|IEMobile|Opera Mini)\b|\bAndroid\b.*\bMobile\b/i', (string) $request->userAgent());
-        if (! $isPhone || ! DB::table('signup_funnel_journeys')->where('id', $id)->where('entry_surface', 'home_preview')->exists()) {
+        if (! $isPhone) {
+            return;
+        }
+
+        $enteredOnHome = DB::table('signup_funnel_journeys')->where('id', $id)->where('entry_surface', 'home_preview')->exists();
+        if (! $enteredOnHome && ! DB::table('signup_funnel_stages')->where('journey_id', $id)->where('stage', 'home_preview_viewed')->exists()) {
             return;
         }
 

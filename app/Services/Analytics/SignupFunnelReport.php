@@ -39,7 +39,12 @@ class SignupFunnelReport
         // Each (journey_id, stage) is unique. A later milestone can only join through its prerequisite.
         $rows = DB::table('signup_funnel_stages as invalid')
             ->join('signup_funnel_journeys as j', 'j.id', '=', 'invalid.journey_id')
-            ->where('j.entry_surface', 'home_preview')
+            ->where(fn ($query) => $query->where('j.entry_surface', 'home_preview')
+                ->orWhereExists(fn ($visit) => $visit->selectRaw('1')
+                    ->from('signup_funnel_stages as home')
+                    ->whereColumn('home.journey_id', 'invalid.journey_id')
+                    ->where('home.stage', 'home_preview_viewed')
+                    ->whereRaw('(home.occurred_at, home.id) < (invalid.occurred_at, invalid.id)')))
             ->where('invalid.stage', 'mobile_website_invalid')
             ->whereIn('invalid.reason', SignupFunnel::MOBILE_WEBSITE_VALIDATION_REASONS)
             ->where('invalid.occurred_at', '>=', $start->toIso8601String())
