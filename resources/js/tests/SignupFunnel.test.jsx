@@ -169,8 +169,9 @@ describe('owned first-party signup funnel', () => {
         expect(screen.getByRole('link', { name: 'Save this ad draft' })).toBeVisible();
         expect(events).toEqual([
             { stage: 'landing_visible' }, { stage: 'preview_started' }, { stage: 'preview_failed', reason: 'website_empty' },
-            { stage: 'preview_failed', reason: 'website_format' },
-            { stage: 'preview_submitted' }, { stage: 'preview_succeeded' },
+            { stage: 'mobile_website_invalid', reason: 'website_empty' }, { stage: 'preview_failed', reason: 'website_format' },
+            { stage: 'preview_submitted' }, { stage: 'mobile_website_corrected', reason: 'website_empty' },
+            { stage: 'preview_succeeded' }, { stage: 'mobile_recovery_shown', reason: 'website_empty' },
         ]);
     });
 
@@ -226,7 +227,9 @@ describe('owned first-party signup funnel', () => {
         expect(events).toContainEqual({ stage: 'preview_failed', reason: 'website_too_long' });
     });
 
-    it('lets a visitor correct a server-rejected address and submit it again', async () => {
+    it('counts a corrected server-rejected address only after the resulting draft is visible', async () => {
+        let visibility = 'visible';
+        vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
         preview.mockResolvedValueOnce(new globalThis.Response(
             '{"errors":{"url":["That address does not look like a reachable public website."]}}',
             { status: 422 },
@@ -242,12 +245,35 @@ describe('owned first-party signup funnel', () => {
         expect(input).toHaveFocus();
         expect(input).toHaveValue('typo.example');
 
+        visibility = 'hidden';
         fireEvent.change(input, { target: { value: website } });
         expect(screen.queryByRole('alert')).toBeNull();
         fireEvent.click(button);
         expect(preview.mock.calls).toEqual([[{ url: 'https://typo.example/' }], [{ url: website }]]);
         expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
+        expect(events).toContainEqual({ stage: 'mobile_website_corrected', reason: 'website_rejected' });
+        expect(events.some(event => event.stage === 'mobile_recovery_shown')).toBe(false);
+
+        visibility = 'visible';
+        fireEvent(document, new Event('visibilitychange'));
         expect(events).toContainEqual({ stage: 'preview_succeeded' });
+        expect(events).toContainEqual({ stage: 'mobile_recovery_shown', reason: 'website_rejected' });
+    });
+
+    it('does not count a retry of the same rejected address as a correction', async () => {
+        preview.mockResolvedValueOnce(new globalThis.Response(
+            '{"errors":{"url":["Website could not be verified."]}}',
+            { status: 422 },
+        )).mockResolvedValueOnce(new globalThis.Response(JSON.stringify(completed)));
+        render(<WebsiteAdPreview measureFunnel />);
+        const form = fillPreview();
+
+        fireEvent.submit(form);
+        await screen.findByRole('alert');
+        fireEvent.submit(form);
+        expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
+        expect(events).toContainEqual({ stage: 'mobile_website_invalid', reason: 'website_rejected' });
+        expect(events.some(event => ['mobile_website_corrected', 'mobile_recovery_shown'].includes(event.stage))).toBe(false);
     });
 
     it('records the pricing page signup link without requiring a preview', () => {
