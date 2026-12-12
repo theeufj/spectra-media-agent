@@ -19,7 +19,6 @@ Site to Spend's monthly Google Ads plan costs US$99/month for one business works
 
 - [Google Ads management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) compares cash costs and owner time for DIY, Site to Spend and an agency quote.
 - [AI management vs an agency](https://sitetospend.com/blog/ai-google-ads-manager-vs-agency) compares who handles the work.
-- [Seven-day Google Ads experiment](https://sitetospend.com/blog/google-ads-small-budget-test) reports Site to Spend’s own campaign costs, ad assets, keyword changes and limitations.
 - [Google Ads for local businesses](https://sitetospend.com/blog/google-ads-for-local-businesses) includes examples for [plumbers](https://sitetospend.com/blog/google-ads-for-plumbers), [electricians](https://sitetospend.com/blog/google-ads-for-electricians) and [dentists](https://sitetospend.com/blog/google-ads-for-dentists).
 
 - [Conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works) explains how to check that a successful enquiry is recorded.
@@ -137,7 +136,7 @@ If the business website is down, an ad rewrite alone cannot repair it. The accou
 
 #### How do I track changes suggested by AI?
 
-In the campaign activity history, separate a suggestion from an applied change. If you have access to the Google Ads account, compare the time and campaign with [Google Ads Change history](https://support.google.com/google-ads/answer/2454137?hl=en). Then check delivery and lead quality after the change. Our [small-budget Search test](https://sitetospend.com/blog/google-ads-small-budget-test) shows how we reviewed our own advertising.
+In the campaign activity history, separate a suggestion from an applied change. If you have access to the Google Ads account, compare the time and campaign with [Google Ads Change history](https://support.google.com/google-ads/answer/2454137?hl=en). Then check delivery and lead quality after the change. Before comparing results, [test your conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works).
 
 Look for the affected campaign, the observation that prompted a decision, what changed, when it changed and the verification result. If a report says “improved performance”, ask which metric, which period and how much relevant data support the conclusion.
 
@@ -180,7 +179,7 @@ Compare a sample of leads with your sales records. If you assign a value to each
 
 - Can you reproduce a real conversion? If a failed form counts or a successful one goes missing, fix the trigger before letting it guide bids.
 
-- Are you reaching potential customers? In [our seven-day test](https://sitetospend.com/blog/google-ads-small-budget-test), one click and zero conversions left us with no observed cost per conversion. With so little traffic, first check eligibility, search demand and bid limits.
+- Are you reaching potential customers? If the campaign has very few clicks, first check eligibility, search demand and bid limits. You need a recorded conversion to calculate cost per conversion.
 
 - Would one extra lead change your decision? At A$120 in spend, two enquiries cost A$60 each. Three bring the average to A$40. If that difference would change your target, allow for late enquiries and review a longer period before drawing conclusions.
 
@@ -943,7 +942,7 @@ Example using assumed numbers. If you can accept four more jobs and can afford U
 
 Check those assumptions against a real job. A [plumber](https://sitetospend.com/blog/google-ads-for-plumbers) may lose calls outside dispatch hours. An [electrician](https://sitetospend.com/blog/google-ads-for-electricians) may spend time quoting work that never proceeds. A [dental practice](https://sitetospend.com/blog/google-ads-for-dentists) may run out of available appointments. Each changes the number of customers you can win from the same spend.
 
-See what happened when [we tested Google Search on a small budget](https://sitetospend.com/blog/google-ads-small-budget-test). Google explains how [campaign spending limits](https://support.google.com/google-ads/answer/1704424?hl=en) work. An average daily budget can vary from actual daily spend.
+Google explains how [campaign spending limits](https://support.google.com/google-ads/answer/1704424?hl=en) work. An average daily budget can vary from actual daily spend.
 
 
 #### What if the cheapest clicks bring fewer leads?
@@ -1044,69 +1043,6 @@ Do not force a structure change just to make a chart cleaner. Check whether the 
 After you verify [conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works), compare the cost per accepted enquiry for each ad group. If leak repairs get cheaper clicks but most callers are outside Brisbane, check the locations and search terms before shifting budget away from installations. Our [first Google Ads review for small businesses](https://sitetospend.com/blog/why-small-businesses-lose-on-google-ads) shows how to compare two groups with different click costs and lead quality.
 
 Google's [account organisation guide](https://support.google.com/google-ads/answer/2375470?hl=en) explains the hierarchy. For practical budget checks, use [our pacing example](https://sitetospend.com/blog/how-budget-pacing-works). Site to Spend's [Google Ads management](https://sitetospend.com/google-ads-management) prepares a campaign around your confirmed business information and lets you inspect it before deployment.
-
----
-
-### [Our A$154 Google Ads test spent A$3.95](https://sitetospend.com/blog/google-ads-small-budget-test)
-**Category:** Google Ads | **Updated:** 2026-12-12
-**Description:** A seven-day Google Search test earned 16 impressions and one click. See our ad copy, keyword changes and how we checked delivery before judging the offer.
-
-#### Did the campaign reach enough people to judge the offer?
-
-No. We used Site to Spend to advertise our own free Google ad preview for seven days. Google reported 16 impressions, one click at A$3.95 and no conversions. That single click tells us very little about what a small business would pay for ongoing management.
-
-We ran Google Search from 29 November to 5 December 2026, Sydney time. We set a total media budget of A$154, equivalent to A$22 a day over seven days. The subscription in the ad was priced in US dollars. All campaign costs below are in Australian dollars.
-
-
-#### What did we advertise?
-
-Our website lets a visitor [preview a Search ad from their own website](https://sitetospend.com/#build-my-ads) before deciding whether to save it. We used that sequence to write these assets for the responsive search ad that received the click.
-
-
-- Headline “See Your Ad Before You Sign Up”
-
-- Description “See a free Google ad draft written for your website. Sign up to save your ad.”
-
-- Alternative description “Get a preview free. Google Ads management is US$99/month. Advertising spend is separate.”
-
-
-Google combines [responsive search ad assets](https://sitetospend.com/blog/how-responsive-search-ads-work). The asset list alone cannot tell us which combination the visitor saw.
-
-
-#### What changed on 29 November?
-
-With owner approval, our campaign agent added three phrase-match keywords at an A$4.40 maximum cost per click. We wanted to test whether searches for an ad generator could reach people interested in a free draft. The total budget stayed at A$154.
-
-Google Ads keyword results for the seven days
-
-Keyword | Impressions | Clicks |
-
-
-ad copy generator | 0 | 0 |
-
-ai ad generator | 0 | 0 |
-
-google ads for ecommerce | 0 | 0 |
-
-google advertising company | 16 | 1 |
-
-
-The existing keyword “google advertising company” accounted for every impression. The only click came on 3 December. A keyword is the targeting rule in our account. It does not tell us exactly what someone typed.
-
-
-#### What would we check before spending more?
-
-
-- Delivery. We used about 2.6% of the cap. Raising that cap alone would leave the keyword bids and targeting unchanged. Check the [Google Search delivery diagnostics](https://support.google.com/google-ads/answer/9208915?hl=en) for eligibility, search volume and auction constraints. These results alone cannot isolate the cause.
-
-- Intent. A person looking for an advertising company might want ongoing management. Someone looking for an ad generator may just want copy. Keep those groups separate and compare the number of actual previews and saved drafts for each.
-
-- Measurement. Our website recorded five visible sessions carrying the campaign tag during those dates. None submitted a website. A tagged link can be opened repeatedly or shared. We cannot turn those five sessions into five paid clicks or identify which visit belonged to the click.
-
-
-For your own test, first [check the conversion action](https://sitetospend.com/blog/how-conversion-tracking-works), then choose a [campaign structure that separates buyer needs](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes). Decide what would justify another test before increasing the budget.
-
-Sources and scope. Site to Spend’s own Google Ads campaign, keyword and ad reports, our dated change record and first-party session totals, reviewed 12 December 2026. This is one internal experiment. Results include no customer accounts and provide no forecast for another business.
 
 ---
 
@@ -1406,7 +1342,7 @@ Review [Google’s location options](https://support.google.com/google-ads/answe
 
 Use the [plumbing dispatch example](https://sitetospend.com/blog/google-ads-for-plumbers) for callouts, the [electrical quote checklist](https://sitetospend.com/blog/google-ads-for-electricians) for scheduled work or the [dental booking guide](https://sitetospend.com/blog/google-ads-for-dentists) for a practice where customers travel to you.
 
-Set a [small business advertising budget](https://sitetospend.com/blog/why-small-businesses-lose-on-google-ads) and use the [management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) with amounts in US dollars. Check whether ads actually reach buyers before judging the offer. Our [seven-day Google Ads test](https://sitetospend.com/blog/google-ads-small-budget-test) shows how little of a budget can be spent.
+Set a [small business advertising budget](https://sitetospend.com/blog/why-small-businesses-lose-on-google-ads) and use the [management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) with amounts in US dollars. If the campaign receives few impressions, [check what is limiting delivery](https://sitetospend.com/blog/why-your-google-ads-stop-working) before increasing the budget.
 
 [Preview a Google ad from your website](https://sitetospend.com/#build-my-ads). Check the service area and reply times against the schedule your team can cover.
 

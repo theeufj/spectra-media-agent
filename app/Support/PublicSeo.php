@@ -35,7 +35,6 @@ class PublicSeo
         // the original article instead of producing another copy at launch.
         $paths = [
             '/blog/understanding-roas',
-            '/blog/google-ads-small-budget-test',
             '/blog/true-cost-of-managing-google-ads-yourself',
             '/blog/google-ads-for-local-businesses',
             '/blog/ai-google-ads-manager-vs-agency',

@@ -27,7 +27,7 @@ class IndustryGuideTest extends TestCase
             'why-small-businesses-lose-on-google-ads' => [
                 'google-ads-for-plumbers', 'google-ads-for-electricians', 'google-ads-for-dentists',
             ],
-            'how-ai-agents-work' => ['ai-google-ads-manager-vs-agency', 'google-ads-small-budget-test'],
+            'how-ai-agents-work' => ['ai-google-ads-manager-vs-agency', 'how-conversion-tracking-works'],
         ];
 
         foreach ($sources as $slug => $targets) {
@@ -48,7 +48,7 @@ class IndustryGuideTest extends TestCase
             $this->assertStringContainsString($phrase, $copy);
         }
         foreach (['google-ads-for-plumbers', 'google-ads-for-electricians', 'google-ads-for-dentists',
-            'why-small-businesses-lose-on-google-ads', 'true-cost-of-managing-google-ads-yourself', 'google-ads-small-budget-test'] as $slug) {
+            'why-small-businesses-lose-on-google-ads', 'true-cost-of-managing-google-ads-yourself', 'why-your-google-ads-stop-working'] as $slug) {
             $this->assertNotEmpty($local->evaluate("normalize-space(//main/article//a[@href='/blog/{$slug}'])"), $slug);
         }
         $this->assertNotEmpty($local->evaluate('normalize-space(//main/article//a[@href="https://sitetospend.com/#build-my-ads"])'));

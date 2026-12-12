@@ -22,6 +22,30 @@ class OrganicDiscoveryTest extends TestCase
         return new DOMXPath($doc);
     }
 
+    public function test_unpublished_campaign_results_are_unavailable_and_absent_from_public_content(): void
+    {
+        $slug = 'google-ads-small-budget-test';
+        $this->assertNull(HelpArticles::find($slug));
+
+        foreach (['https://sitetospend.com', 'https://realpropertyads.com'] as $host) {
+            $this->get($host.'/blog/'.$slug)->assertNotFound()->assertDontSee('A$3.95');
+            $this->get($host.'/sitemap.xml')->assertOk()->assertDontSee($slug);
+        }
+
+        foreach (['/', '/about', '/google-ads-management', '/blog'] as $path) {
+            $this->get('https://sitetospend.com'.$path)->assertOk()
+                ->assertDontSee($slug)->assertDontSee('A$3.95')->assertDontSee('our seven-day Search test');
+        }
+        foreach (HelpArticles::all() as $guide) {
+            $this->assertStringNotContainsString($slug, $guide['content']);
+        }
+        foreach (['llms.txt', 'llms-full.txt'] as $file) {
+            $export = file_get_contents(public_path($file));
+            $this->assertStringNotContainsString($slug, $export);
+            $this->assertStringNotContainsString('A$3.95', $export);
+        }
+    }
+
     public function test_the_generator_is_the_verified_homepage_only_on_the_flagship_domain(): void
     {
         $home = $this->get('https://sitetospend.com/')->assertOk();
