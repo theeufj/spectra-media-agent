@@ -228,8 +228,6 @@ HTML;
 <p>You choose a daily ad budget in addition to the monthly management fee. On an account we manage with prepaid ad credit, the first credit covers seven days of estimated spend. A US$20 daily budget would require US$140 in initial ad credit. Actual spend draws down that balance and low balances trigger top-ups. See <a href="/pricing">pricing and ad-credit details</a>.</p>
 <h2>What does a campaign report show?</h2>
 <p>In this <a href="/#sample-report">fictional leak-repair campaign report</a>, US$280 in Google ad spend produced seven tracked enquiry forms. That works out to US$40 in ad spend per enquiry, before the management fee. The plumber can check which enquiries became booked jobs before deciding whether to raise the budget.</p>
-<h2>What did we learn from running our own ads?</h2>
-<p>From 29 November to 5 December 2026, we spent A$3.95 of an A$154 campaign budget. All 16 impressions and the only click came from one existing keyword. Three new keywords earned no impressions. Read <a href="/blog/google-ads-small-budget-test">what we checked before considering a bigger budget</a>, including the ad copy and keyword bids.</p>
 <h2>Should I manage ads myself or use an agency?</h2>
 <p>DIY makes sense if you have time to test tracking, review searches and investigate changes in spend. If you need someone to handle changes across multiple channels and landing pages, ask for an agency scope. <a href="/blog/ai-google-ads-manager-vs-agency">Compare DIY, AI management and an agency</a> using the same ad budget.</p>
 <h2>Can I bring an existing Google Ads account?</h2>

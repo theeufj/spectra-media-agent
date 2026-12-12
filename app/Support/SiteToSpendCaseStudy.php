@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+/** Unpublished draft. Keep out of the public guide catalogue and search exports. */
 final class SiteToSpendCaseStudy
 {
     /** @return array<string, string> */

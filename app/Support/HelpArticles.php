@@ -26,7 +26,6 @@ class HelpArticles
             self::hiddenCostOfManaging(),
             self::whySmallBusinessLoses(),
             self::campaignStructureMistakes(),
-            SiteToSpendCaseStudy::article(),
             self::compareManagement(),
             self::plumbers(),
             self::electricians(),
@@ -67,7 +66,7 @@ class HelpArticles
             ['how-conversion-tracking-works', 'what-is-smart-bidding', 'understanding-roas', 'why-your-google-ads-stop-working'],
             ['how-budget-pacing-works', 'true-cost-of-managing-google-ads-yourself', 'google-ads-campaign-structure-mistakes', 'getting-started'],
             ['negative-keywords-explained', 'google-ads-campaign-structure-mistakes', 'what-is-ad-rank', 'how-responsive-search-ads-work'],
-            ['ai-google-ads-manager-vs-agency', 'how-ai-agents-work', 'true-cost-of-managing-google-ads-yourself', 'google-ads-small-budget-test'],
+            ['ai-google-ads-manager-vs-agency', 'how-ai-agents-work', 'true-cost-of-managing-google-ads-yourself', 'how-conversion-tracking-works'],
             ['google-ads-for-plumbers', 'negative-keywords-explained', 'how-conversion-tracking-works', 'why-small-businesses-lose-on-google-ads'],
             ['google-ads-for-electricians', 'google-ads-campaign-structure-mistakes', 'how-budget-pacing-works', 'how-responsive-search-ads-work'],
             ['google-ads-for-dentists', 'how-conversion-tracking-works', 'landing-page-conversion-rate-optimisation', 'google-ads-audience-targeting'],
@@ -161,7 +160,7 @@ HTML,
 <ol><li>Read the ad's policy status and identify the affected destination.</li><li>Check that the page loads and offers what the ad promises.</li><li>If a valid replacement page exists for the same offer, make a supported destination edit and record the reason.</li><li>Verify Google's resulting review state and actual delivery.</li></ol>
 <p>If the business website is down, an ad rewrite alone cannot repair it. The account owner or website administrator must act. An agent should make that dependency visible rather than repeatedly claiming that the campaign was fixed.</p>
 <h2>How do I track changes suggested by AI?</h2>
-<p>In the campaign activity history, separate a suggestion from an applied change. If you have access to the Google Ads account, compare the time and campaign with <a href="https://support.google.com/google-ads/answer/2454137?hl=en">Google Ads Change history</a>. Then check delivery and lead quality after the change. Our <a href="/blog/google-ads-small-budget-test">small-budget Search test</a> shows how we reviewed our own advertising.</p>
+<p>In the campaign activity history, separate a suggestion from an applied change. If you have access to the Google Ads account, compare the time and campaign with <a href="https://support.google.com/google-ads/answer/2454137?hl=en">Google Ads Change history</a>. Then check delivery and lead quality after the change. Before comparing results, <a href="/blog/how-conversion-tracking-works">test your conversion tracking</a>.</p>
 <p>Look for the affected campaign, the observation that prompted a decision, what changed, when it changed and the verification result. If a report says “improved performance”, ask which metric, which period and how much relevant data support the conclusion.</p>
 <p>A few clicks can produce large percentage swings. A lead that becomes a sale several days later also changes the interpretation of recent results. Reliable <a href="/blog/how-conversion-tracking-works">conversion tracking</a> and a sensible review period are prerequisites for performance decisions.</p>
 <h2>What still needs you</h2>
@@ -195,7 +194,7 @@ HTML,
 <p>Compare a sample of leads with your sales records. If you assign a value to each enquiry, use the share that become customers and the average sale amount to estimate expected revenue. Keep those estimates separate from confirmed sales when reviewing profit.</p>
 <h2>Is a low-volume campaign ready?</h2>
 <ol><li><strong>Can you reproduce a real conversion?</strong> If a failed form counts or a successful one goes missing, fix the trigger before letting it guide bids.</li>
-<li><strong>Are you reaching potential customers?</strong> In <a href="/blog/google-ads-small-budget-test">our seven-day test</a>, one click and zero conversions left us with no observed cost per conversion. With so little traffic, first check eligibility, search demand and bid limits.</li>
+<li><strong>Are you reaching potential customers?</strong> If the campaign has very few clicks, first check eligibility, search demand and bid limits. You need a recorded conversion to calculate cost per conversion.</li>
 <li><strong>Would one extra lead change your decision?</strong> At A$120 in spend, two enquiries cost A$60 each. Three bring the average to A$40. If that difference would change your target, allow for late enquiries and review a longer period before drawing conclusions.</li></ol>
 <p>If tracking works but reliable purchase values are missing, start by comparing strategies that count the actions you want. Revisit value-based bidding once you can verify the values and meet the strategy’s requirements.</p>
 <h2>Is a proposed target CPA realistic?</h2>
@@ -411,7 +410,7 @@ HTML,
 <p>Start with the number of new customers you can serve this month. Multiply it by what you can afford to pay to acquire one customer, then subtract management fees and other acquisition costs. Treat the smaller of that figure and the cash you can risk on a test as your advertising limit. You could spend it without making a sale.</p>
 <p><strong>Example using assumed numbers.</strong> If you can accept four more jobs and can afford US$100 to win each one, your monthly allowance is US$400. After a US$99 management fee, that leaves US$301 for advertising before other costs. If you close one in four qualified enquiries, you need 16 enquiries for four jobs at that rate. US$301 divided by 16 gives a target of about US$18.81 in ad spend per qualified enquiry.</p>
 <p>Check those assumptions against a real job. A <a href="/blog/google-ads-for-plumbers">plumber</a> may lose calls outside dispatch hours. An <a href="/blog/google-ads-for-electricians">electrician</a> may spend time quoting work that never proceeds. A <a href="/blog/google-ads-for-dentists">dental practice</a> may run out of available appointments. Each changes the number of customers you can win from the same spend.</p>
-<p>See what happened when <a href="/blog/google-ads-small-budget-test">we tested Google Search on a small budget</a>. Google explains how <a href="https://support.google.com/google-ads/answer/1704424?hl=en">campaign spending limits</a> work. An average daily budget can vary from actual daily spend.</p>
+<p>Google explains how <a href="https://support.google.com/google-ads/answer/1704424?hl=en">campaign spending limits</a> work. An average daily budget can vary from actual daily spend.</p>
 <h2>What if the cheapest clicks bring fewer leads?</h2>
 <p><strong>Illustrative example.</strong> Campaign A spends US$200 for 100 clicks and two accepted enquiries. Campaign B spends US$200 for 40 clicks and four accepted enquiries.</p>
 <p>Campaign A pays US$2 per click and US$100 per accepted enquiry. Campaign B pays US$5 per click and US$50 per accepted enquiry. Campaign B gets twice as many useful leads for the same money.</p>
@@ -970,7 +969,7 @@ HTML,
 <li><strong>Before spending.</strong> Test the phone link and submit one form on a mobile. Match the test to the callback list. If a customer calls after submitting, count one booking. Keep phone numbers and addresses out of analytics events.</li></ol>
 <h2>Choose a test for your business</h2>
 <p>Use the <a href="/blog/google-ads-for-plumbers">plumbing dispatch example</a> for callouts, the <a href="/blog/google-ads-for-electricians">electrical quote checklist</a> for scheduled work or the <a href="/blog/google-ads-for-dentists">dental booking guide</a> for a practice where customers travel to you.</p>
-<p>Set a <a href="/blog/why-small-businesses-lose-on-google-ads">small business advertising budget</a> and use the <a href="/blog/true-cost-of-managing-google-ads-yourself">management cost calculator</a> with amounts in US dollars. Check whether ads actually reach buyers before judging the offer. Our <a href="/blog/google-ads-small-budget-test">seven-day Google Ads test</a> shows how little of a budget can be spent.</p>
+<p>Set a <a href="/blog/why-small-businesses-lose-on-google-ads">small business advertising budget</a> and use the <a href="/blog/true-cost-of-managing-google-ads-yourself">management cost calculator</a> with amounts in US dollars. If the campaign receives few impressions, <a href="/blog/why-your-google-ads-stop-working">check what is limiting delivery</a> before increasing the budget.</p>
 <p><a href="https://sitetospend.com/#build-my-ads">Preview a Google ad from your website</a>. Check the service area and reply times against the schedule your team can cover.</p>
 HTML,
         ];

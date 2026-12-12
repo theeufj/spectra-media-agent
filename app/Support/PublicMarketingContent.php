@@ -76,7 +76,7 @@ class PublicMarketingContent
                     'About' => [
                         ['title' => 'Who runs the service?', 'body' => 'Site to Spend is based in New South Wales, Australia. We build the software that turns a business website into a Google Search ad draft and manages approved campaigns.'],
                         ['title' => 'What do you control?', 'body' => 'You check the offer, ads and budget before launch. Your workspace shows tracked results and the reasons for campaign changes. Google controls ad review and delivery.'],
-                        ['title' => 'How do we test it?', 'body' => 'We run our own ads through Site to Spend. In our seven-day Search test, Google recorded one click. We publish the spend, ad assets and limitations so you can judge the evidence.'],
+                        ['title' => 'How do we test it?', 'body' => 'We check the ad preview on mobile and desktop. On a phone, for example, we test whether someone can correct a website address and see their draft.'],
                     ],
                     'Features' => [
                         ['title' => 'Filter out training searches', 'body' => 'A plumber sees clicks for “plumbing courses” in the search terms. Excluding training searches keeps the budget focused on repair enquiries.'],
@@ -98,11 +98,10 @@ class PublicMarketingContent
                     ...($component === 'Landing' ? [
                         ['href' => '/blog/google-ads-for-local-businesses', 'label' => 'Google Ads for local businesses'],
                         ['href' => '/blog/why-small-businesses-lose-on-google-ads', 'label' => 'Plan a small business budget'],
-                        ['href' => '/blog/google-ads-small-budget-test', 'label' => 'Our seven-day Google Ads test'],
                         ['href' => '/blog/how-responsive-search-ads-work', 'label' => 'How Google combines ad headlines'],
                     ] : []),
                     ...($component === 'About' ? [
-                        ['href' => '/blog/google-ads-small-budget-test', 'label' => 'Read our campaign results'],
+                        ['href' => '/blog/how-conversion-tracking-works', 'label' => 'How we test conversion tracking'],
                         ['href' => '/blog/how-ai-agents-work', 'label' => 'How we check campaign changes'],
                     ] : []),
                     ...($component === 'Features' ? [
