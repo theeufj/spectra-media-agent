@@ -78,7 +78,8 @@ class PublicContentDiscoveryTest extends TestCase
             $this->assertNotEmpty($dates['https://sitetospend.com'.$path], $path);
         }
         $this->assertSame(HelpArticles::find('what-is-smart-bidding')['modified'], $dates['https://sitetospend.com/blog/what-is-smart-bidding']);
-        $this->assertSame('', $dates['https://sitetospend.com/privacy-policy']);
+        $this->assertSame('2026-12-12', $dates['https://sitetospend.com/privacy-policy']);
+        $this->assertSame('', $dates['https://sitetospend.com/terms-of-service']);
     }
 
     public function test_category_and_page_are_normalised_for_the_rendered_listing(): void
@@ -89,7 +90,7 @@ class PublicContentDiscoveryTest extends TestCase
         $this->assertSame(3, $props['pagination']['current_page']);
         $this->assertNull($props['activeCategory']);
         $this->assertSame('https://sitetospend.com/blog?page=3', $props['meta']['canonical']);
-        $this->assertCount(2, $props['articles']);
+        $this->assertSame(array_column(array_slice(HelpArticles::index(), 18), 'slug'), array_column($props['articles'], 'slug'));
     }
 
     public function test_article_serves_the_same_body_and_relevant_links_before_javascript(): void

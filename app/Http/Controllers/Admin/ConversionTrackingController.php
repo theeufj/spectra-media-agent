@@ -7,6 +7,7 @@ use App\Jobs\RecordSiteGoogleConversion;
 use App\Models\Setting;
 use App\Services\Analytics\SignupFunnelReport;
 use App\Services\GoogleAds\OwnSiteConversionDelivery;
+use App\Services\SignupFunnel;
 use App\Support\ConversionTargets;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -24,7 +25,7 @@ class ConversionTrackingController extends Controller
         $filters = $request->validate([
             'funnel_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'funnel_to' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today', Rule::when($request->filled('funnel_from'), 'after_or_equal:funnel_from')],
-            'funnel_source' => ['nullable', Rule::in(['google', 'meta', 'unattributed'])],
+            'funnel_source' => ['nullable', 'string', Rule::in(array_keys(SignupFunnel::SOURCE_LABELS))],
             'funnel_entry_surface' => ['nullable', Rule::in(['home_preview', 'google_ads_service', 'pricing', 'other_marketing', 'guides', 'register', 'unspecified'])],
             'funnel_campaign' => ['nullable', 'string', 'max:32', 'regex:/^spectra_[1-9][0-9]{0,17}$/D'],
         ]);

@@ -26,8 +26,14 @@ class HelpArticles
             self::hiddenCostOfManaging(),
             self::whySmallBusinessLoses(),
             self::campaignStructureMistakes(),
+            SiteToSpendCaseStudy::article(),
+            self::compareManagement(),
+            self::plumbers(),
+            self::electricians(),
+            self::dentists(),
             self::landingPageConversions(),
             self::facebookAdsExplained(),
+            self::localBusinesses(),
         ];
     }
 
@@ -57,14 +63,22 @@ class HelpArticles
             return [];
         }
         $clusters = [
+            ['google-ads-for-local-businesses', 'google-ads-for-plumbers', 'google-ads-for-electricians', 'google-ads-for-dentists'],
             ['how-conversion-tracking-works', 'what-is-smart-bidding', 'understanding-roas', 'why-your-google-ads-stop-working'],
             ['how-budget-pacing-works', 'true-cost-of-managing-google-ads-yourself', 'google-ads-campaign-structure-mistakes', 'getting-started'],
             ['negative-keywords-explained', 'google-ads-campaign-structure-mistakes', 'what-is-ad-rank', 'how-responsive-search-ads-work'],
+            ['ai-google-ads-manager-vs-agency', 'how-ai-agents-work', 'true-cost-of-managing-google-ads-yourself', 'google-ads-small-budget-test'],
+            ['google-ads-for-plumbers', 'negative-keywords-explained', 'how-conversion-tracking-works', 'why-small-businesses-lose-on-google-ads'],
+            ['google-ads-for-electricians', 'google-ads-campaign-structure-mistakes', 'how-budget-pacing-works', 'how-responsive-search-ads-work'],
+            ['google-ads-for-dentists', 'how-conversion-tracking-works', 'landing-page-conversion-rate-optimisation', 'google-ads-audience-targeting'],
         ];
         $preferred = [];
         foreach ($clusters as $cluster) {
             if (in_array($slug, $cluster, true)) {
-                $preferred = [...$preferred, ...$cluster];
+                // Keep the first editorial cluster ahead of later cross-links.
+                // New industries must not displace an existing guide's core links.
+                $preferred = $cluster;
+                break;
             }
         }
         $articles = array_values(array_filter(self::index(), fn (array $item) => $item['slug'] !== $slug));
@@ -103,6 +117,12 @@ class HelpArticles
 <li><strong>Successful submission.</strong> Complete the field and submit. The site should save one enquiry and send one success event. The Google Ads conversion tag should fire once.</li>
 <li><strong>Page refresh.</strong> Reload the confirmation. The enquiry count stays at one and no new success event fires. If the tag fires again, check for a trigger tied to every page load.</li></ul>
 <p>For a purchase, check the amount and currency against the order. Pass a <a href="https://support.google.com/google-ads/answer/6386790?hl=en">unique transaction ID</a> for each order so Google Ads can recognise a repeat of the same purchase for the same conversion action. Keep personal details out of the ID.</p>
+<h2>What did a real mobile retry look like?</h2>
+<p>On 12 December 2026 we tested the <a href="https://sitetospend.com/#build-my-ads">Site to Spend ad preview</a> on a phone. Our first-party report showed one session with these events in Sydney time.</p>
+<ol><li><time datetime="2026-12-12T11:43:26+11:00">11:43:26</time> — The server rejected the website address.</li>
+<li><time datetime="2026-12-12T11:43:35+11:00">11:43:35</time> — We submitted a corrected address.</li>
+<li><time datetime="2026-12-12T11:43:57+11:00">11:43:57</time> — The phone displayed the draft. The report counted one displayed preview.</li></ol>
+<p>The website recorded the events automatically. We checked the sequence against the draft on the phone. This was an internal test with no manually sent events or customer data. It confirmed recovery from a validation error and did not establish a Google Ads conversion.</p>
 <h2>An installed GTM container is only the starting point</h2>
 <p>Google Tag Manager loads the tags published in a container. Its snippet does not prove a Google Ads conversion tag exists, uses the right account or fires at the right time. Check the container ID on the website, the published version and the trigger attached to the conversion tag.</p>
 <p>Site to Spend can prepare conversion actions and publish tracking where the required permissions and integration are available. A website owner may still need to install the container or expose a reliable success event. Access to an existing container is required to change it.</p>
@@ -127,10 +147,11 @@ HTML,
             'category' => 'Platform',
             'read_time' => '5 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-11-25',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
-<h2>An agent needs a goal, evidence and a supported action</h2>
-<p>Generating a campaign and managing it are different jobs. Generation prepares a proposal from your business sources. Ongoing management reads platform status and performance, decides whether a change is justified and checks the outcome. More automated changes do not necessarily mean better advertising.</p>
+<h2>Can AI manage my Google Ads?</h2>
+<p>Yes, within the scope you approve. At Site to Spend you choose the offer, review the campaign and set the budget before launch. An agent can monitor delivery, check search terms and make supported adjustments. You still need to tell it when your prices change, your calendar fills up or an enquiry turns into paid work.</p>
+<p>To see which responsibilities you would keep, <a href="/blog/ai-google-ads-manager-vs-agency">compare managing ads yourself with AI management and an agency</a>.</p>
 <p>Site to Spend's agents work with your confirmed business profile, campaign goal, available reporting and the permissions of the customer advertising account. Their roles include competitor research, delivery and policy monitoring, budget review, creative testing and audience work. This work continues after launch on the managed Google Ads plan.</p>
 <h2>What each part contributes</h2>
 <ul><li><strong>Business context:</strong> the service, offer, audience, locations and claims the campaign may use.</li><li><strong>Platform evidence:</strong> account restrictions, campaign and ad eligibility, spend, search terms and conversion signals.</li><li><strong>A change:</strong> a supported edit such as correcting copy, excluding unsuitable intent or adjusting a campaign setting.</li><li><strong>Verification:</strong> a later platform check showing whether the problem is resolved.</li></ul>
@@ -139,7 +160,8 @@ HTML,
 <p><strong>Hypothetical diagnostic example, not a customer result.</strong> An ad stops serving because its destination returns an error. The campaign is still enabled, and its daily budget has not changed.</p>
 <ol><li>Read the ad's policy status and identify the affected destination.</li><li>Check that the page loads and offers what the ad promises.</li><li>If a valid replacement page exists for the same offer, make a supported destination edit and record the reason.</li><li>Verify Google's resulting review state and actual delivery.</li></ol>
 <p>If the business website is down, an ad rewrite alone cannot repair it. The account owner or website administrator must act. An agent should make that dependency visible rather than repeatedly claiming that the campaign was fixed.</p>
-<h2>Inspect an action record</h2>
+<h2>How do I track changes suggested by AI?</h2>
+<p>In the campaign activity history, separate a suggestion from an applied change. If you have access to the Google Ads account, compare the time and campaign with <a href="https://support.google.com/google-ads/answer/2454137?hl=en">Google Ads Change history</a>. Then check delivery and lead quality after the change. Our <a href="/blog/google-ads-small-budget-test">small-budget Search test</a> shows how we reviewed our own advertising.</p>
 <p>Look for the affected campaign, the observation that prompted a decision, what changed, when it changed and the verification result. If a report says “improved performance”, ask which metric, which period and how much relevant data support the conclusion.</p>
 <p>A few clicks can produce large percentage swings. A lead that becomes a sale several days later also changes the interpretation of recent results. Reliable <a href="/blog/how-conversion-tracking-works">conversion tracking</a> and a sensible review period are prerequisites for performance decisions.</p>
 <h2>What still needs you</h2>
@@ -171,6 +193,11 @@ HTML,
 <h2>Can you trust the data?</h2>
 <p>Use the <a href="/blog/how-conversion-tracking-works">conversion tracking checklist</a> to confirm that one enquiry triggers the tag once. Check which goal the campaign uses. If the campaign treats a contact-button click as a lead, it can bid for people who leave before sending the form.</p>
 <p>Compare a sample of leads with your sales records. If you assign a value to each enquiry, use the share that become customers and the average sale amount to estimate expected revenue. Keep those estimates separate from confirmed sales when reviewing profit.</p>
+<h2>Is a low-volume campaign ready?</h2>
+<ol><li><strong>Can you reproduce a real conversion?</strong> If a failed form counts or a successful one goes missing, fix the trigger before letting it guide bids.</li>
+<li><strong>Are you reaching potential customers?</strong> In <a href="/blog/google-ads-small-budget-test">our seven-day test</a>, one click and zero conversions left us with no observed cost per conversion. With so little traffic, first check eligibility, search demand and bid limits.</li>
+<li><strong>Would one extra lead change your decision?</strong> At A$120 in spend, two enquiries cost A$60 each. Three bring the average to A$40. If that difference would change your target, allow for late enquiries and review a longer period before drawing conclusions.</li></ol>
+<p>If tracking works but reliable purchase values are missing, start by comparing strategies that count the actions you want. Revisit value-based bidding once you can verify the values and meet the strategy’s requirements.</p>
 <h2>Is a proposed target CPA realistic?</h2>
 <p>Suppose a campaign spent A$400 and recorded eight genuine enquiries. Dividing A$400 by eight gives an average cost of A$50 per enquiry. A proposed A$10 target would require an 80% drop in average cost.</p>
 <p>Check which enquiries led to sales and whether the ad or landing page could attract more suitable customers. A very low target can reduce how often the campaign competes for traffic. The cost of any individual enquiry can still exceed your target.</p>
@@ -224,17 +251,18 @@ HTML,
     {
         return [
             'slug' => 'getting-started',
-            'title' => 'Getting Started: Profile to Reviewed Ads',
-            'description' => 'Prepare your website, confirm business facts and choose a goal before deploying. Review the Google Ads management fee, advertising budget and launch steps.',
+            'title' => 'Preview a Google Ad From Your Website',
+            'description' => 'Generate a free Google Search ad from your website. See when to sign up, what to check in the draft and how to approve your campaign and budget.',
             'category' => 'Getting Started',
             'read_time' => '5 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-11-25',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
-<h2>Prepare the facts before the campaign</h2>
-<p>Site to Spend starts from your business website and supplied sources. The campaign can only be as useful as the offer, audience and destination it has to work with. A page that says “we help businesses grow” gives less direction than one describing a specific service, service area and next action.</p>
-<p>Before signing up, have a readable website, an email you can verify and someone able to handle account and website tasks. Creating the platform account is separate from completing Google advertiser verification or installing website tracking.</p>
-<h2>Your onboarding checklist</h2>
+<h2>Try the free ad preview first</h2>
+<ol><li>Open the <a href="https://sitetospend.com/#build-my-ads">free Google ad preview</a>. Enter your public business website and request a draft. You can read it without an account or card.</li>
+<li>Check the service, location and promises in the draft. If the address is rejected, correct it in the same field and try again. Use a page a customer can read without signing in.</li>
+<li>Choose the save option if you want to keep your draft. Create a free account to save it. This step leaves the campaign unpublished.</li></ol>
+<h2>What to check before paying for management</h2>
 <ol><li><strong>Verify your email:</strong> use an address you can access, with the correct spelling.</li><li><strong>Enter the website:</strong> include useful source pages for the offer you want to advertise.</li><li><strong>Review the business profile:</strong> confirm services, locations, tone and any extracted prices.</li><li><strong>Choose the goal:</strong> describe the useful enquiry, signup or sale.</li><li><strong>Check the cost:</strong> review your monthly management fee and your separate media budget.</li><li><strong>Review the campaign and budget:</strong> check ads, search intent and destination before deployment.</li></ol>
 <p>A generated draft does not authorise spending. The campaign budget must be confirmed, and deployment remains subject to payment, account readiness and platform eligibility.</p>
 <h2>Worked example: a narrow first offer</h2>
@@ -334,33 +362,34 @@ HTML,
     {
         return [
             'slug' => 'true-cost-of-managing-google-ads-yourself',
-            'title' => 'Google Ads Management Cost: Fees and Time',
-            'description' => 'Compare Google Ads management costs without confusing fees with media spend. Work through DIY time, flat fees and one-time setup using your own numbers.',
+            'title' => 'Google Ads Management Cost Calculator',
+            'description' => 'Compare DIY, Site to Spend at US$99 per month and an agency quote. Include ad spend, management fees and your own hours in the cost calculator.',
             'category' => 'Getting Started',
             'read_time' => '6 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-11-25',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
 <h2>Compare the total cost, using the same scope</h2>
-<p>Google Ads management cost has three parts: the fee for the service, the money paid for advertising and the time your team contributes. Tracking, landing-page work or creative production may be extra. Ask what is included before comparing two prices.</p>
+<p>As of 12 December 2026, Site to Spend charges US$99 a month for Google Ads management for one business. Advertising spend is separate. Compare the monthly fee, advertising budget and time each option takes. Include any extra work on tracking, landing pages or creative in your quote.</p>
 <p>An inexpensive quote can still exclude work you need. A higher fee is not evidence of better results. Compare the proposed responsibilities, who owns access, what gets measured and how you will judge the campaign after launch.</p>
 <h2>Four management models</h2>
-<ul><li><strong>Do it yourself:</strong> no external management fee, but you own setup, monitoring, reporting and changes.</li><li><strong>Flat fee:</strong> a stated recurring charge for an agreed scope. See the <a href="/pricing">Site to Spend management fee</a>.</li><li><strong>Percentage of spend:</strong> the fee changes as media spend changes; confirm any minimum charge and extra services.</li><li><strong>One-time setup:</strong> pay for a build and handover, then take responsibility for ongoing work.</li></ul>
+<ul><li><strong>Do it yourself:</strong> no external management fee, but you own setup, monitoring, reporting and changes.</li><li><strong>Flat fee:</strong> a stated recurring charge for an agreed scope. See the <a href="https://sitetospend.com/pricing">Site to Spend management fee</a>.</li><li><strong>Percentage of spend:</strong> the fee changes as media spend changes; confirm any minimum charge and extra services.</li><li><strong>One-time setup:</strong> pay for a build and handover, then take responsibility for ongoing work.</li></ul>
 <p>No model guarantees profitable traffic. The useful question is whether the scope and total cost fit your business, rather than which headline fee looks smallest.</p>
-<h2>Worked example: valuing DIY time</h2>
-<p><strong>Hypothetical comparison in USD, not an agency-price benchmark.</strong> A business plans US$1,000 of media spend per month and expects to spend four hours managing the account. It values that time at US$40 per hour.</p>
-<ul><li>DIY media spend: US$1,000.</li><li>Illustrative value of management time: 4 × US$40 = US$160.</li><li>Combined economic cost: US$1,160, before any tracking or page work.</li></ul>
-<p>For a hypothetical flat management fee of US$200, with one hour still required internally, the comparable total would be US$1,240 (1,000 + 200 + 40). These assumptions are deliberately explicit. Delegating could be worth the difference if it frees useful time; it has not automatically saved money or improved conversion performance.</p>
-<p>Replace the sample fee with a real quote or current published plan. Use your team's actual hours. If an agency charges 15% in a quote you receive, calculate that against your planned media spend, then include the minimum fee and any tax instead of assuming 15% is the whole bill.</p>
-<h2>Calculate acquisition cost from qualified outcomes</h2>
-<p>Suppose total media and management cost is US$1,240 and the campaign produces eight qualified leads. The combined cost per qualified lead is US$155. If two become customers, acquisition cost is US$620. Whether that works depends on contribution margin, retention and your cash flow.</p>
+<h2>When would saving time cover the fee?</h2>
+<p><strong>Illustrative monthly comparison in US dollars.</strong> Suppose you plan to spend US$1,000 on ads. You value each hour of your time at US$40. You expect to spend four hours managing ads yourself or one hour reviewing ads and leads with help.</p>
+<ul><li><strong>DIY.</strong> US$1,000 in ad spend plus four hours worth US$160 comes to US$1,160 including time.</li>
+<li><strong>Site to Spend.</strong> US$1,000 in ad spend plus US$99 for management costs US$1,099 in cash. Add one hour worth US$40 for a total of US$1,139 including time.</li>
+<li><strong>Agency.</strong> Enter your quote and the time you expect to spend working with the agency. Include minimum charges when converting a percentage to a monthly fee.</li></ul>
+<p>Here the three hours saved are worth US$120. After the US$99 fee, the difference is US$21. If you saved only two hours at US$40 each, the fee would exceed the value of that time by US$19. Compare <a href="/blog/ai-google-ads-manager-vs-agency">who does what under each option</a> before estimating the hours.</p>
+<h2>How much would a new customer cost?</h2>
+<p>Suppose the US$1,099 in ad spend and management fees produces eight qualified leads. That works out to US$137.38 per qualified lead, rounded to cents. If two become paying customers, each costs US$549.50 to acquire before owner time. Compare that with the margin you expect from a customer.</p>
 <p>Google Ads' platform CPA commonly uses advertising cost and measured conversions. Your business decision also needs the management fee and real lead quality. Keep both views so the platform's optimisation metric does not obscure your economics.</p>
 <h2>Questions to ask before paying</h2>
 <ol><li>Is this setup only or ongoing management?</li><li>Who holds administrator access to the advertising account?</li><li>Is media spend billed separately, in which currency, and through which process?</li><li>Does tracking cover the actual successful form or purchase event?</li><li>How are account restrictions and ads that stop delivering surfaced?</li><li>What evidence will support keyword, creative or budget changes?</li></ol>
 <p>Use <a href="/blog/how-conversion-tracking-works">conversion testing</a> and the <a href="/blog/why-your-google-ads-stop-working">delivery checklist</a> to make those questions concrete.</p>
 <h2>Know what Site to Spend offers</h2>
-<p>Site to Spend manages Google Ads for one business workspace. The <a href="/pricing">pricing page</a> explains the monthly fee, how ad-spend credit works and which account terms apply.</p>
-<p>Google's <a href="https://support.google.com/google-ads/answer/1704424?hl=en">guide to managing spend</a> explains platform budget limits. Our <a href="/google-ads-management">small business management overview</a> explains the practical work around those limits.</p>
+<p>Site to Spend manages Google Ads for one business workspace. The <a href="https://sitetospend.com/pricing">pricing page</a> explains the monthly fee, how ad-spend credit works and which account terms apply.</p>
+<p>Google's <a href="https://support.google.com/google-ads/answer/1704424?hl=en">guide to managing spend</a> explains platform budget limits. Our <a href="https://sitetospend.com/google-ads-management">small business management overview</a> explains the practical work around those limits.</p>
 HTML,
         ];
     }
@@ -371,19 +400,21 @@ HTML,
     {
         return [
             'slug' => 'why-small-businesses-lose-on-google-ads',
-            'title' => 'Small Business Google Ads: A First Review',
-            'description' => 'Review offer, location, lead quality and budget before scaling a small-business campaign. Includes a worked example using transparent assumptions.',
+            'title' => 'Google Ads Budgets for Small Businesses',
+            'description' => 'Work backwards from the customers you can serve and the price you can pay per sale. Estimate a Google Ads budget and check your first leads.',
             'category' => 'Getting Started',
             'read_time' => '5 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-10-09',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
-<h2>A small budget needs a specific offer</h2>
-<p>A small business can lose money when its campaign describes a broad industry instead of the service it actually sells. High search volume, low estimated CPC or an impressive-looking ad are not enough. Ask whether the searcher is a plausible customer and whether the destination can turn that interest into a useful action.</p>
-<p>Start with one offer, the area you serve and a measured enquiry or sale. This makes the first review understandable. It also avoids treating every click as equally valuable.</p>
-<h2>Worked example: the cheapest clicks are not the best customers</h2>
-<p><strong>Hypothetical comparison, not a benchmark.</strong> Campaign A spends A$200 for 100 clicks and two accepted enquiries. Campaign B spends A$200 for 40 clicks and four accepted enquiries.</p>
-<p>A has A$2 CPC and A$100 cost per accepted enquiry. B has A$5 CPC and A$50 cost per accepted enquiry. Judging by click price alone favours A; judging by the defined business action favours B.</p>
+<h2>How much should a small business spend on Google Ads?</h2>
+<p>Start with the number of new customers you can serve this month. Multiply it by what you can afford to pay to acquire one customer, then subtract management fees and other acquisition costs. Treat the smaller of that figure and the cash you can risk on a test as your advertising limit. You could spend it without making a sale.</p>
+<p><strong>Example using assumed numbers.</strong> If you can accept four more jobs and can afford US$100 to win each one, your monthly allowance is US$400. After a US$99 management fee, that leaves US$301 for advertising before other costs. If you close one in four qualified enquiries, you need 16 enquiries for four jobs at that rate. US$301 divided by 16 gives a target of about US$18.81 in ad spend per qualified enquiry.</p>
+<p>Check those assumptions against a real job. A <a href="/blog/google-ads-for-plumbers">plumber</a> may lose calls outside dispatch hours. An <a href="/blog/google-ads-for-electricians">electrician</a> may spend time quoting work that never proceeds. A <a href="/blog/google-ads-for-dentists">dental practice</a> may run out of available appointments. Each changes the number of customers you can win from the same spend.</p>
+<p>See what happened when <a href="/blog/google-ads-small-budget-test">we tested Google Search on a small budget</a>. Google explains how <a href="https://support.google.com/google-ads/answer/1704424?hl=en">campaign spending limits</a> work. An average daily budget can vary from actual daily spend.</p>
+<h2>What if the cheapest clicks bring fewer leads?</h2>
+<p><strong>Illustrative example.</strong> Campaign A spends US$200 for 100 clicks and two accepted enquiries. Campaign B spends US$200 for 40 clicks and four accepted enquiries.</p>
+<p>Campaign A pays US$2 per click and US$100 per accepted enquiry. Campaign B pays US$5 per click and US$50 per accepted enquiry. Campaign B gets twice as many useful leads for the same money.</p>
 <p>This example assumes comparable enquiries and correct measurement. It does not show that any real keyword, industry or platform will produce those rates. Actual customer value and close rate still decide whether either option is affordable.</p>
 <h2>Check the six common gaps</h2>
 <ol><li><strong>Offer:</strong> ads mention a service or price the business cannot fulfil.</li><li><strong>Intent:</strong> queries concern jobs, training, research or another product.</li><li><strong>Location:</strong> targeting reaches people the business cannot serve.</li><li><strong>Destination:</strong> the page does not explain the promised offer or action.</li><li><strong>Measurement:</strong> a page view or failed form is counted as a lead.</li><li><strong>Follow-up:</strong> suitable enquiries arrive but nobody responds promptly.</li></ol>
@@ -392,7 +423,7 @@ HTML,
 <p>Many tiny campaigns, channels and creative variants can leave little evidence for any decision. Separate campaigns when the budget, service area or goal needs independent control. Use relevant ad groups for related searches and messages.</p>
 <p>There is no universal minimum budget that makes every business viable. Use the expected click costs, your risk allowance and the outcome you can afford. Avoid spending beyond that allowance just to hit an arbitrary conversion count.</p>
 <h2>Account for the full economics</h2>
-<p>Media spend is not the only cost. Management, setup, website work and lead-handling time can affect acquisition cost. Use <a href="/blog/true-cost-of-managing-google-ads-yourself">the cost worksheet example</a> and <a href="/blog/understanding-roas">margin-aware ROAS</a> rather than assuming revenue attributed to ads is profit.</p>
+<p>Media spend is not the only cost. Management, setup, website work and lead-handling time can affect acquisition cost. Use <a href="/blog/true-cost-of-managing-google-ads-yourself">the management cost calculator</a> and <a href="/blog/understanding-roas">margin-aware ROAS</a> rather than assuming revenue attributed to ads is profit.</p>
 <p>Google's <a href="https://support.google.com/google-ads/answer/1722066?hl=en">ROI guide</a> describes considering revenue and costs. Use your business's actual margins and sale outcomes, with a clear reporting period.</p>
 <h2>Scale after the journey is verified</h2>
 <p>Before increasing the budget, confirm ad eligibility, relevant traffic, a working success event and acceptable customer economics. Review complete periods and conversion delay; a quiet afternoon or a handful of clicks is not enough to establish a lasting trend.</p>
@@ -793,6 +824,154 @@ HTML,
 <h2>Make the decision with complete costs</h2>
 <p>Include media spend, management, creative or landing-page costs where appropriate, and the team's lead-handling time. The <a href="/blog/true-cost-of-managing-google-ads-yourself">management-cost example</a> explains that comparison.</p>
 <p>For multiple channels, reconcile unique business outcomes instead of adding every platform's attributed sales. Use our <a href="/blog/multi-platform-advertising">measurement plan</a> and compare <a href="/pricing">current fees</a> before deciding whether the campaign economics support more spend.</p>
+HTML,
+        ];
+    }
+
+    private static function plumbers(): array
+    {
+        return [
+            'slug' => 'google-ads-for-plumbers',
+            'title' => 'Google Ads for Plumbers Who Want Booked Jobs',
+            'description' => 'Plan a leak repair campaign around dispatch hours and travel time. Check sample ads, exclude training searches and work out ad spend per booked job.',
+            'category' => 'Google Ads',
+            'read_time' => '3 min read',
+            'published' => '2026-12-12',
+            'modified' => '2026-12-12',
+            'content' => <<<'HTML'
+<h2>Which plumbing jobs can you take this week?</h2>
+<p>Start your Google Search campaign with a job your crew can actually book. For a plumber with two weekday appointments left, scheduled leak repairs may be a better offer than an emergency callout. Check your dispatch calendar, travel time and the hours someone answers the phone before you buy a click.</p>
+<h2>Draft a leak repair ad group</h2>
+<p><strong>Example for a residential plumber.</strong> Try searches such as “leaking pipe repair near me” and “plumber for leaking tap”. Send both to the repair page if that page covers both jobs. Keep drain clearing separate if it needs a different crew or booking process.</p>
+<ul><li><strong>Headlines</strong> · Residential Leak Repairs · Book a Weekday Visit · Check Your Suburb</li>
+<li><strong>Description</strong> · Tell us where the leak is and your suburb. Request a weekday visit from our team.</li>
+<li><strong>Landing page</strong> · Show suburbs, appointment hours and any callout fee before the request form.</li></ul>
+<p><a href="https://sitetospend.com/#build-my-ads">Preview a Google ad from your plumbing website</a>. Check that every availability claim matches what the dispatcher can offer. Remove any unsupported arrival time before approving the ad and budget.</p>
+<h2>Protect the travel budget</h2>
+<p>A suburb across a bridge can cost more to reach than one further along your usual route. Mark the places you can reliably serve and compare them with Google’s <a href="https://support.google.com/google-ads/answer/1722043?hl=en">location options</a>. Location signals can be imprecise. Confirm the service postcode on the form or during the call. <a href="/blog/google-ads-for-local-businesses">Compare what a booking is worth in two suburbs</a> before extending your route.</p>
+<p>Review training searches for possible exclusions such as “plumbing courses” and “plumbing apprenticeship”. Avoid excluding “cost” if customers often ask for an estimate. Check <a href="/blog/negative-keywords-explained">negative keyword matching</a> before applying a list to every campaign.</p>
+<h2>What did each booking cost?</h2>
+<p>Suppose US$240 of ad spend generates eight enquiries. Five are in the service area and three book a visit. The cost rises from US$30 per enquiry to US$48 per local enquiry and US$80 per booked visit, before management fees. Record missed calls, out-of-area jobs and unavailable slots separately. A full calendar and a poor search match need different fixes.</p>
+HTML,
+        ];
+    }
+
+    private static function electricians(): array
+    {
+        return [
+            'slug' => 'google-ads-for-electricians',
+            'title' => 'Google Ads for Electricians to Win Local Jobs',
+            'description' => 'Build a Google Search campaign for electrical installation quotes. Separate supply searches from installation work and compare quotes with won jobs.',
+            'category' => 'Google Ads',
+            'read_time' => '3 min read',
+            'published' => '2026-12-12',
+            'modified' => '2026-12-12',
+            'content' => <<<'HTML'
+<h2>What counts as a useful quote request?</h2>
+<p>An electrician who installs ceiling fans can attract people shopping for fans, looking for work or ready to hire an installer. Start with one installation ad group. Decide whether you install customer-supplied fans, supply your own or offer both. That choice affects the searches you want and the questions you ask.</p>
+<h2>Match the search to the work</h2>
+<ul><li><strong>“Electrician to fit a ceiling fan”</strong> is a good candidate for an installation ad. Send it to the fan installation page.</li>
+<li><strong>“Ceiling fan installation cost”</strong> may come from a buyer comparing quotes. Explain what affects the price and how to request an estimate.</li>
+<li><strong>“Buy ceiling fan online”</strong> suggests a retail purchase. If you only install fans, consider excluding this specific query after reviewing actual searches.</li></ul>
+<p>Check for apprenticeships and training queries too. Excluding “supply” everywhere could block “supply and install ceiling fan”. Review Google’s <a href="https://support.google.com/google-ads/answer/2453972?hl=en">negative keyword rules</a> first.</p>
+<h2>Give the estimator a useful brief</h2>
+<p><strong>Example headlines</strong> · Ceiling Fan Installation · Request a Fitting Quote</p>
+<p><strong>Example description</strong> · Tell us your suburb, how many fans you need fitted and whether you have them already.</p>
+<p>Ask for those details on the form. Distinguish a new installation from a replacement. Use the <a href="/blog/google-ads-for-local-businesses">service area and callback checklist</a> to route requests to the right crew. Make it clear whether the customer is requesting a quote or booking a confirmed visit. <a href="https://sitetospend.com/#build-my-ads">Try your electrical services page in the free preview</a> and check any licence, price and availability claims before approval.</p>
+<h2>Follow a quote through to acceptance</h2>
+<p>For example, US$360 in ad spend might produce 12 requests, six quotes and two accepted jobs. That is US$30 per request, US$60 per quote and US$180 per win before fees. Compare the last figure with the margin left after materials, labour and travel.</p>
+<p>If customers take two weeks to decide, review requests from the same fortnight after they have had time to respond. Keep urgent callouts in a <a href="/blog/google-ads-campaign-structure-mistakes">separate campaign</a> if they need different hours or an independent budget.</p>
+HTML,
+        ];
+    }
+
+    private static function dentists(): array
+    {
+        return [
+            'slug' => 'google-ads-for-dentists',
+            'title' => 'Google Ads for Dentists With Open Appointments',
+            'description' => 'Match dental practice ads to available appointments. Review sample headlines, check third-party booking flows and count attended new visits.',
+            'category' => 'Google Ads',
+            'read_time' => '3 min read',
+            'published' => '2026-12-12',
+            'modified' => '2026-12-12',
+            'content' => <<<'HTML'
+<h2>Start with the appointment book</h2>
+<p>For a dental practice accepting new patients, check the next available appointment before choosing Google Ads keywords. A practice with weekday openings next month can promote routine bookings. A search for a same-day appointment needs a different offer and an up-to-date answer from reception.</p>
+<h2>Plan one new patient ad group</h2>
+<p>Use service and location searches such as “dentist accepting new patients” or “dental practice near me”. Review “dental assistant jobs” and “dental school admissions” as possible exclusions. Check whether the practice actually accepts school-age patients before excluding a general word like “school”.</p>
+<ul><li><strong>Headlines</strong> · New Patient Appointments · View Practice Hours</li>
+<li><strong>Description</strong> · Find directions and practice hours. Contact reception to request a visit.</li>
+<li><strong>Destination</strong> · Use a public practice page with contact details, location and a clear booking route.</li></ul>
+<p><a href="https://sitetospend.com/#build-my-ads">Preview an ad using your public practice website</a>. Keep private booking links and patient records out of the preview. Ask the practice manager to check availability, fees and wording before launch.</p>
+<h2>Test the handover to the booking system</h2>
+<ol><li>On a phone, follow the appointment link from the public page. Check that the correct practice location opens.</li>
+<li>Use the booking provider’s test flow. Check whether a person can return without completing a booking. Label a click to the booking provider separately from a confirmed appointment.</li>
+<li>If you cannot verify a booking completion, report outbound clicks separately and review aggregate appointment counts with reception. See the <a href="/blog/how-conversion-tracking-works">conversion testing checklist</a>.</li></ol>
+<p>Keep patient details and reasons for visits out of analytics events and URLs. Review Google’s <a href="https://support.google.com/adspolicy/answer/143465?hl=en">personalised advertising restrictions</a> before choosing audiences. Avoid building audiences around a person’s health information.</p>
+<h2>Compare confirmed and attended visits</h2>
+<p>For an illustrative US$300 in ad spend with six attributable bookings and five attended first visits, each booking costs US$50 and each attended visit costs US$60 before fees. Count a rescheduled appointment once and allow time for the new date to pass before assessing attendance.</p>
+HTML,
+        ];
+    }
+
+    private static function compareManagement(): array
+    {
+        return [
+            'slug' => 'ai-google-ads-manager-vs-agency',
+            'title' => 'AI Google Ads Manager vs Agency vs DIY',
+            'description' => 'Compare Google Ads management fees, owner time, approvals and account control. Use three questions to decide which tasks you want to delegate.',
+            'category' => 'Platform',
+            'read_time' => '3 min read',
+            'published' => '2026-12-12',
+            'modified' => '2026-12-12',
+            'content' => <<<'HTML'
+<h2>Who should manage your Google Ads?</h2>
+<p>Manage Google Ads yourself if you have time to review search terms, tracking and budgets. Consider AI management for repeatable campaign work when someone in your business can check the offer and follow up leads. Ask an agency for a proposal if you need a dedicated specialist to coordinate work across your website, sales team and ad accounts.</p>
+<p>Agencies can also use AI. The practical difference is which decisions and deliverables your agreement covers. We sell Site to Spend, the AI management option in this comparison.</p>
+<h2>Give each option the same brief</h2>
+<p>Suppose your business can take five more local installation jobs next month. You want quote requests from two suburbs and you already have a page describing the service.</p>
+<ul><li><strong>DIY.</strong> You research keywords, write the ad, test the quote form and review lead quality. Include time to investigate quiet campaigns and failed tracking.</li>
+<li><strong>Site to Spend.</strong> US$99 a month covers Google Ads management for one business workspace. You confirm the services, locations and budget. The platform prepares ads and keywords, monitors delivery and records <a href="/blog/how-ai-agents-work">supported campaign changes</a>. You may need to install a website tag.</li>
+<li><strong>Agency.</strong> Ask for an itemised quote. Check whether it includes a landing page, booking integration, lead review and a named contact. Ask how often someone will discuss the quality of enquiries with you.</li></ul>
+<h2>Compare time and cash separately</h2>
+<p>Assume the same US$1,000 monthly ad spend under each option. DIY would cost US$1,000 before time and other expenses. With Site to Spend the equivalent is US$1,099. At US$40 an hour, the management fee is worth about two hours and 29 minutes. Enter an agency quote and your own time estimates in the <a href="/blog/true-cost-of-managing-google-ads-yourself">management cost calculator</a>.</p>
+<h2>Ask three questions before you commit</h2>
+<ol><li>Who approves the initial campaign, and which later changes can happen automatically?</li>
+<li>Where can I check a change? Compare a sample record with <a href="https://support.google.com/google-ads/answer/2454137?hl=en">Google Ads Change history</a> when you have account access.</li>
+<li>Who controls the ad account if I leave, and what cancellation costs could apply? Review <a href="https://sitetospend.com/terms-of-service#early-exit">Site to Spend’s early exit terms for customer-controlled accounts</a>.</li></ol>
+<p><a href="https://sitetospend.com/#build-my-ads">Generate a free ad preview</a> and compare it with a draft you would approve yourself. Saving a draft requires an account. You choose the advertising budget and approve launch separately.</p>
+HTML,
+        ];
+    }
+
+    private static function localBusinesses(): array
+    {
+        return [
+            'slug' => 'google-ads-for-local-businesses',
+            'title' => 'Google Ads for Local Businesses',
+            'description' => 'Choose suburbs by travel time and job margin. Compare two service areas, route calls and forms to the right person and measure booked work.',
+            'category' => 'Google Ads',
+            'read_time' => '3 min read',
+            'published' => '2026-12-12',
+            'modified' => '2026-12-12',
+            'content' => <<<'HTML'
+<h2>Which suburbs should you advertise in?</h2>
+<p>Start with one service, the areas where you can deliver it profitably and the hours someone can respond. Before launching Google Search ads, check the travel time from your usual route at the time of day you expect to do the work. Two customers the same distance away can have very different costs.</p>
+<h2>Compare two jobs on the same map</h2>
+<p><strong>Illustrative example for a Sydney trades business.</strong> A repair leaves A$120 after parts and on-site labour. The owner wants A$50 left after travel and advertising. That leaves A$70 per job to cover both. Assume travel costs A$60 an hour including the vehicle and paid driving time.</p>
+<ul><li><strong>Suburb A.</strong> A 20-minute round trip costs A$20. The business can spend up to A$50 in ads per booked repair.</li>
+<li><strong>Suburb B.</strong> A 60-minute round trip costs A$60. Only A$10 remains for ads per booked repair.</li></ul>
+<p>If one in four enquiries becomes a paid repair, the ad spend limits are A$12.50 per enquiry in A and A$2.50 in B. At A$8 per enquiry, test A first. Consider B on a day when two jobs can share the trip. Recalculate with actual bookings and allow for management fees and overheads before treating any balance as profit.</p>
+<p>Review <a href="https://support.google.com/google-ads/answer/1722043?hl=en">Google’s location options</a>. A local shop may want to reach people nearby. A landlord arranging work from another city may still be a good customer for a local trade. Google uses approximate location signals, so confirm where the job is needed.</p>
+<h2>Where should calls and forms go?</h2>
+<ol><li><strong>During business hours.</strong> Route calls to the person who can confirm a suburb and an available slot. If they miss a call, assign the callback to one person. Check the hours on your <a href="https://support.google.com/google-ads/answer/2453991?hl=en">Google Ads call assets</a>.</li>
+<li><strong>After hours.</strong> Offer a quote form with the service, job postcode and preferred contact time. Give a realistic reply window. Send requests to a monitored inbox and check that the next shift sees them.</li>
+<li><strong>Before spending.</strong> Test the phone link and submit one form on a mobile. Match the test to the callback list. If a customer calls after submitting, count one booking. Keep phone numbers and addresses out of analytics events.</li></ol>
+<h2>Choose a test for your business</h2>
+<p>Use the <a href="/blog/google-ads-for-plumbers">plumbing dispatch example</a> for callouts, the <a href="/blog/google-ads-for-electricians">electrical quote checklist</a> for scheduled work or the <a href="/blog/google-ads-for-dentists">dental booking guide</a> for a practice where customers travel to you.</p>
+<p>Set a <a href="/blog/why-small-businesses-lose-on-google-ads">small business advertising budget</a> and use the <a href="/blog/true-cost-of-managing-google-ads-yourself">management cost calculator</a> with amounts in US dollars. Check whether ads actually reach buyers before judging the offer. Our <a href="/blog/google-ads-small-budget-test">seven-day Google Ads test</a> shows how little of a budget can be spent.</p>
+<p><a href="https://sitetospend.com/#build-my-ads">Preview a Google ad from your website</a>. Check the service area and reply times against the schedule your team can cover.</p>
 HTML,
         ];
     }

@@ -185,7 +185,7 @@ export default function Features({ auth, publicContent, tenant }) {
         <>
             <PageTitle />
             <div className="min-h-screen bg-white">
-                <Header auth={auth} />
+                <Header auth={auth} guestCta={propertySite ? undefined : AD_PREVIEW_CTA} />
 
                 <main>
                     <Hero
@@ -263,7 +263,7 @@ export default function Features({ auth, publicContent, tenant }) {
                     <PublicMarketingResources content={publicContent} />
                 </main>
 
-                <Footer />
+                <Footer guestCta={propertySite ? undefined : AD_PREVIEW_CTA} />
             </div>
         </>
     );

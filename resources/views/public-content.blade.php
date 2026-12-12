@@ -5,7 +5,8 @@
     $publicBrand = data_get($publicTenant, 'logo_text', 'sitetospend');
     $singlePlan = \App\Support\Tenant::singlePlan(data_get($publicTenant, 'key'));
     $previewHomepage = data_get($page, 'component') === 'Landing';
-    $previewEntry = $previewHomepage || $publicType === 'service';
+    $previewGuide = $singlePlan && in_array($publicType, ['blog-article', 'blog-index'], true);
+    $previewEntry = $publicType === 'service' || ($singlePlan && ($previewGuide || $publicType === 'marketing'));
     $earlyExitMonths = data_get($publicProps, 'earlyExitMonths', 3);
     $earlyExitFeeUsd = data_get($publicProps, 'earlyExitFeeUsd');
     $monthlyFeeCents = data_get($publicProps, 'plans.0.price_cents');
@@ -20,7 +21,7 @@
                 <a href="/features">Features</a>
                 <a href="/pricing">Pricing</a>
                 <a href="/blog">Blog</a>
-                @if($previewEntry)<a href="{{ $previewHomepage ? '#build-my-ads' : '/#build-my-ads' }}">{{ $previewHomepage ? 'Preview my ads' : 'Build my ads' }}</a>@else<a href="/register">Get started</a>@endif
+                @if($previewEntry)<a href="{{ $previewHomepage ? '#build-my-ads' : '/#build-my-ads' }}">{{ $publicType === 'service' ? 'Build my ads' : 'Preview my ads' }}</a>@else<a href="/register">Get started</a>@endif
             </div>
         </nav>
     </header>
@@ -28,6 +29,9 @@
         @if($publicType === 'blog-index')
             <h1 class="text-3xl font-extrabold sm:text-4xl">Google Ads &amp; digital advertising guides</h1>
             <p class="mt-5 max-w-3xl text-lg leading-relaxed text-gray-600">Plain-English guides to Google Ads, Smart Bidding, AI campaign management and everything in between.</p>
+            @if($previewGuide)
+                <p class="mt-4"><a href="/#build-my-ads" class="font-semibold underline">Preview my ads</a> · Free with your website. No signup or credit card.</p>
+            @endif
             <nav aria-label="Article categories" class="my-8 flex flex-wrap gap-3">
                 <a href="/blog" class="rounded-full border border-gray-200 bg-white px-4 py-3" @if(!data_get($publicProps, 'activeCategory')) aria-current="page" @endif>All ({{ data_get($publicProps, 'articleCount', 0) }})</a>
                 @foreach(data_get($publicProps, 'categories', []) as $category)
@@ -72,7 +76,23 @@
             <h1 class="text-3xl font-extrabold sm:text-4xl">{{ $article['title'] }}</h1>
             <p class="mt-5 text-lg leading-relaxed text-gray-600">{{ $article['description'] }}</p>
             <p class="mt-4 text-sm text-gray-600">{{ $article['read_time'] }} @if(isset($article['modified'])) · Updated <time datetime="{{ $article['modified'] }}">{{ \Carbon\Carbon::parse($article['modified'])->format('j M Y') }}</time> @endif</p>
+            @if($previewGuide)
+                <p class="mt-4"><a href="/#build-my-ads" class="font-semibold underline">Preview my ads</a> · Free with your website. No signup or credit card.</p>
+            @endif
+            @if(data_get($publicProps, 'publicContent.starterPriceCents') > 0)
+                <noscript><section class="mt-6" id="cost-calculator">
+                    <h2 class="text-2xl font-bold">Compare your monthly costs</h2>
+                    <p>Enable JavaScript to enter your own budget, hours and agency quote, or follow the worked example below.</p>
+                </section></noscript>
+            @endif
             <article class="prose-article mt-8 rounded-2xl border border-gray-200 bg-white p-6 sm:p-10">{!! $article['content'] !!}</article>
+            @if($previewGuide)
+                <section class="mt-8">
+                    <h2 class="text-2xl font-bold">What would your Google ad look like?</h2>
+                    <p>Enter your website for a free draft. Create an account only if you want to save it.</p>
+                    <a class="mt-3 inline-block font-semibold underline" href="/#build-my-ads">Preview my ads</a>
+                </section>
+            @endif
             <aside class="mt-10" aria-label="Related articles">
                 <h2 class="text-2xl font-bold">More articles</h2>
                 <ul class="mt-4 space-y-3">
@@ -100,8 +120,11 @@
                     <p class="mt-2 leading-relaxed text-gray-600">After reviewing search terms, we excluded “plumbing courses” because the business sells repairs. The owner can check which enquiries turned into booked jobs before increasing the budget.</p>
                 </section>
             @endif
+            @if($singlePlan && data_get($page, 'component') === 'About')
+                <p class="mt-4">For help with the service or a guide correction, email <a class="font-semibold underline" href="mailto:support@sitetospend.com">support@sitetospend.com</a>.</p>
+            @endif
             @foreach($marketing['sections'] ?? [] as $section)
-                <section class="mt-8 rounded-2xl border border-gray-200 bg-white p-6 sm:p-8">
+                <section @if(data_get($page, 'component') === 'HowItWorks') id="step-{{ $loop->iteration }}" @endif class="mt-8 rounded-2xl border border-gray-200 bg-white p-6 sm:p-8">
                     <h2 class="text-2xl font-bold">{{ $section['title'] }}</h2>
                     <p class="mt-4 leading-relaxed text-gray-600">{{ $section['body'] }}</p>
                 </section>

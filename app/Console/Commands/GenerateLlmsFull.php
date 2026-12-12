@@ -36,29 +36,23 @@ class GenerateLlmsFull extends Command
         // Section: Blog Articles
         $content .= "## 2. Expert Guides & Blog Articles\n\n";
 
-        $articles = HelpArticles::all();
-        foreach ($articles as $articleData) {
-            $slug = $articleData['slug'];
-            // Fetch full content via find()
-            $article = HelpArticles::find($slug);
-            if ($article) {
-                // Strip HTML tags for clean text, replace <p>, <h2>, etc. with plain text blocks
-                $cleanContent = strip_tags($article['content'], '<h1><h2><h3><h4><h5><h6><p><ul><ol><li><strong><em><blockquote>');
+        foreach (HelpArticles::all() as $article) {
+            $url = 'https://sitetospend.com/blog/'.$article['slug'];
+            $date = $article['modified'] ?? $article['published'];
+            $content .= "### [{$article['title']}]({$url})\n";
+            $content .= "**Category:** {$article['category']} | **Updated:** {$date}\n";
+            $content .= "**Description:** {$article['description']}\n\n";
 
-                // Formatter
-                $cleanContent = preg_replace('/<h[1-6]>(.*?)<\/h[1-6]>/', "\n### $1\n", $cleanContent);
-                $cleanContent = preg_replace('/<p>(.*?)<\/p>/', "$1\n\n", $cleanContent);
-                $cleanContent = preg_replace('/<li>(.*?)<\/li>/', "- $1\n", $cleanContent);
-                $cleanContent = strip_tags($cleanContent);
-                // Decode HTML entities
-                $cleanContent = html_entity_decode($cleanContent);
+            // Preserve citations and separate cells in the worked examples.
+            $body = preg_replace_callback('~<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>~is', static function (array $match): string {
+                $href = str_starts_with($match[1], '/') ? 'https://sitetospend.com'.$match[1] : $match[1];
 
-                $content .= "### Article: {$article['title']}\n";
-                $content .= "**Category:** {$article['category']} | **Read Time:** {$article['read_time']}\n";
-                $content .= "**Description:** {$article['description']}\n\n";
-                $content .= "{$cleanContent}\n\n";
-                $content .= "---\n\n";
-            }
+                return '['.strip_tags($match[2]).']('.$href.')';
+            }, $article['content']) ?? $article['content'];
+            $body = preg_replace('~<h[1-6][^>]*>(.*?)</h[1-6]>~is', "\n#### $1\n", $body) ?? $body;
+            $body = str_replace(['</p>', '<li>', '</li>', '</th>', '</td>', '</tr>', '</caption>'], ["\n", '- ', "\n", ' | ', ' | ', "\n", "\n"], $body);
+            $text = html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $content .= trim(preg_replace('/[ \t]+$/m', '', $text) ?? $text)."\n\n---\n\n";
         }
 
         File::put(public_path('llms-full.txt'), $content);

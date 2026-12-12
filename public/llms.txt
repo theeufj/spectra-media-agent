@@ -1,6 +1,8 @@
 # Site to Spend
 
-> Google Ads management for small businesses.
+> Free Google Search ad generator and Google Ads management for small businesses.
+
+Enter a business website to [preview a Search ad](https://sitetospend.com/#build-my-ads) without a payment card or signup. A free account saves the draft. The preview does not launch ads or commit a budget.
 
 Site to Spend's monthly Google Ads plan costs US$99/month for one business workspace. Check current signup availability on the [pricing page](https://sitetospend.com/pricing). The management fee covers keyword research, ad preparation, monitoring and reporting. Advertising spend is additional. The business approves its ads and budget before launch.
 
@@ -14,6 +16,11 @@ Site to Spend's monthly Google Ads plan costs US$99/month for one business works
 - [Homepage](https://sitetospend.com/) includes the free ad preview and a [fictional campaign report](https://sitetospend.com/#sample-report) with ad spend and tracked enquiries.
 
 ## Practical Google Ads guides
+
+- [Google Ads management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) compares cash costs and owner time for DIY, Site to Spend and an agency quote.
+- [AI management vs an agency](https://sitetospend.com/blog/ai-google-ads-manager-vs-agency) compares who handles the work.
+- [Seven-day Google Ads experiment](https://sitetospend.com/blog/google-ads-small-budget-test) reports Site to Spend’s own campaign costs, ad assets, keyword changes and limitations.
+- [Google Ads for local businesses](https://sitetospend.com/blog/google-ads-for-local-businesses) includes examples for [plumbers](https://sitetospend.com/blog/google-ads-for-plumbers), [electricians](https://sitetospend.com/blog/google-ads-for-electricians) and [dentists](https://sitetospend.com/blog/google-ads-for-dentists).
 
 - [Conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works) explains how to check that a successful enquiry is recorded.
 - [Budget pacing](https://sitetospend.com/blog/how-budget-pacing-works) explains daily budgets and how to review spend.

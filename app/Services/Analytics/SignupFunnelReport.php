@@ -3,6 +3,7 @@
 namespace App\Services\Analytics;
 
 use App\Services\SignupFunnel;
+use App\Support\HelpArticles;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -93,7 +94,7 @@ class SignupFunnelReport
             ->where('started_at', '<=', $asOf->toIso8601String())
             ->when($source, fn ($query) => $query->where('source', $source))
             ->when($campaign, fn ($query) => $query->where('campaign_key', $campaign))
-            ->select('id', 'entry_surface', 'started_at')
+            ->select('id', 'entry_surface', 'started_at', 'source', 'entry_guide')
             ->selectRaw("COALESCE(entry_device, 'unknown') AS entry_device");
         if ($entrySurface !== null) {
             $cohort->where('entry_surface', $entrySurface === 'unspecified' ? null : $entrySurface);
@@ -105,10 +106,10 @@ class SignupFunnelReport
         $orderedStages = DB::query()->fromSub($cohort, 'j')
             ->leftJoinSub(clone $stages, 's', fn ($join) => $join
                 ->on('s.journey_id', '=', 'j.id')->on('s.occurred_at', '>=', 'j.started_at'))
-            ->select('j.id', 'j.entry_surface', 'j.entry_device', 's.stage')
+            ->select('j.id', 'j.entry_surface', 'j.entry_device', 'j.source', 'j.entry_guide', 's.stage')
             ->selectRaw('ROW_NUMBER() OVER (PARTITION BY j.id ORDER BY s.occurred_at, s.id) AS step_order');
-        $journeys = DB::query()->fromSub($orderedStages, 's')
-            ->groupBy('s.id', 's.entry_surface', 's.entry_device')->select('s.id', 's.entry_surface', 's.entry_device');
+        $dimensions = ['s.id', 's.entry_surface', 's.entry_device', 's.source', 's.entry_guide'];
+        $journeys = DB::query()->fromSub($orderedStages, 's')->groupBy($dimensions)->select($dimensions);
         $totals = ['COUNT(*) AS journeys'];
         foreach (self::TRANSITIONS as $stage => $baseline) {
             $journeys->selectRaw("MIN(s.step_order) FILTER (WHERE s.stage = ?) AS {$stage}", [$stage]);
@@ -131,11 +132,29 @@ class SignupFunnelReport
         $totals[] = "COUNT(*) FILTER (WHERE entry_surface = 'register') AS direct_entries";
         $totals[] = "COUNT(signup_completed) FILTER (WHERE entry_surface = 'register') AS direct_signups";
         $totals[] = "COUNT(*) FILTER (WHERE entry_surface = 'register' AND signup_completed <= paid_subscription) AS direct_paid";
-        // ROLLUP produces the existing cohort totals and each device in one pass.
-        // Legacy journeys are already 'unknown', so only the total row has a null device.
-        $rows = DB::query()->fromSub($journeys, 'observed')->select('entry_device')
-            ->selectRaw(implode(', ', $totals))->groupByRaw('ROLLUP (entry_device)')->get();
-        $counts = (array) $rows->firstWhere('entry_device', null);
+        // All three breakdowns reuse the same journey order and observation cutoff.
+        // Skip the null guide subtotal (other entry pages and pre-release journeys).
+        $rows = DB::query()->fromSub($journeys, 'observed')->select('entry_device', 'source', 'entry_guide')
+            ->selectRaw(implode(', ', $totals))
+            ->groupByRaw('GROUPING SETS ((), (entry_device), (source), (entry_guide))')
+            ->havingRaw('GROUPING(entry_guide) = 1 OR entry_guide IS NOT NULL')
+            ->orderByDesc('path_landing_visible')->orderBy('source')->orderBy('entry_guide')->get();
+        $counts = (array) $rows->first(fn ($row) => $row->entry_device === null && $row->source === null && $row->entry_guide === null);
+        $bySource = [];
+        $byGuide = [];
+        $guideTitles = array_column(HelpArticles::index(), 'title', 'slug');
+        foreach ($rows as $row) {
+            $path = ['journeys' => (int) $row->journeys];
+            foreach (self::PREVIEW_PATH as $stage) {
+                $path[$stage] = (int) $row->{'path_'.$stage};
+            }
+            if ($row->source !== null && isset(SignupFunnel::SOURCE_LABELS[$row->source])) {
+                $bySource[$row->source] = $path;
+            }
+            if ($row->entry_guide !== null && isset($guideTitles[$row->entry_guide])) {
+                $byGuide[$row->entry_guide] = ['title' => $guideTitles[$row->entry_guide], ...$path];
+            }
+        }
         $byDevice = [];
         foreach ($rows->whereNotNull('entry_device') as $row) {
             $byDevice[$row->entry_device] = [
@@ -210,6 +229,9 @@ class SignupFunnelReport
             'campaigns' => $campaigns,
             'journeys' => (int) $counts['journeys'],
             'by_device' => $byDevice,
+            'source_labels' => SignupFunnel::SOURCE_LABELS,
+            'by_source' => $bySource,
+            'by_guide' => $byGuide,
             'preview_path' => $previewPath,
             'direct_entry' => [
                 'journeys' => (int) $counts['direct_entries'],

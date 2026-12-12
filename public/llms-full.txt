@@ -1,6 +1,8 @@
 # Site to Spend
 
-> Google Ads management for small businesses.
+> Free Google Search ad generator and Google Ads management for small businesses.
+
+Enter a business website to [preview a Search ad](https://sitetospend.com/#build-my-ads) without a payment card or signup. A free account saves the draft. The preview does not launch ads or commit a budget.
 
 Site to Spend's monthly Google Ads plan costs US$99/month for one business workspace. Check current signup availability on the [pricing page](https://sitetospend.com/pricing). The management fee covers keyword research, ad preparation, monitoring and reporting. Advertising spend is additional. The business approves its ads and budget before launch.
 
@@ -15,6 +17,11 @@ Site to Spend's monthly Google Ads plan costs US$99/month for one business works
 
 ## Practical Google Ads guides
 
+- [Google Ads management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) compares cash costs and owner time for DIY, Site to Spend and an agency quote.
+- [AI management vs an agency](https://sitetospend.com/blog/ai-google-ads-manager-vs-agency) compares who handles the work.
+- [Seven-day Google Ads experiment](https://sitetospend.com/blog/google-ads-small-budget-test) reports Site to Spend’s own campaign costs, ad assets, keyword changes and limitations.
+- [Google Ads for local businesses](https://sitetospend.com/blog/google-ads-for-local-businesses) includes examples for [plumbers](https://sitetospend.com/blog/google-ads-for-plumbers), [electricians](https://sitetospend.com/blog/google-ads-for-electricians) and [dentists](https://sitetospend.com/blog/google-ads-for-dentists).
+
 - [Conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works) explains how to check that a successful enquiry is recorded.
 - [Budget pacing](https://sitetospend.com/blog/how-budget-pacing-works) explains daily budgets and how to review spend.
 - [Campaign structure](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes) covers matching searches to ads and landing pages.
@@ -24,91 +31,89 @@ Site to Spend's monthly Google Ads plan costs US$99/month for one business works
 
 ## 2. Expert Guides & Blog Articles
 
-### Article: Google Ads Conversion Tracking: Test Checklist
-**Category:** Google Ads | **Read Time:** 7 min read
-**Description:** Test Google Ads conversion tracking from a real form or purchase to the right conversion action. Includes a worked lead example and GTM checks.
+### [How to Test Google Ads Conversion Tracking](https://sitetospend.com/blog/how-conversion-tracking-works)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** Follow six checks in Tag Assistant and Google Ads. See what should happen when a form fails, succeeds or reloads, and how to spot duplicate conversions.
+
+#### Test a website conversion in six steps
+
+- Open your form or checkout in [Tag Assistant](https://support.google.com/google-ads/answer/10989978?hl=en). If you use [Google Tag Manager (GTM) Preview](https://support.google.com/tagmanager/answer/6107056?hl=en), check which container version you are testing. Preview can show an unpublished draft.
+
+- Match the Google Ads conversion ID and label in the tag to the account and conversion action you want to test.
+
+- Try an invalid submission, correct it and submit again. Refresh the confirmation page. Watch for a single conversion tag firing after the site accepts the submission.
+
+- Repeat the test for the consent choices available to your visitors. Check that the tags respect each choice.
+
+- In Google Ads, check that the campaign uses the intended goal and that the completed enquiry or sale is the primary action for that goal.
+
+- After publishing any fixes, retest the live site outside preview. Allow time for reporting, then check whether Google Ads records a genuine conversion from an eligible ad interaction.
+
+Tag Assistant shows which tags fired. A direct visit can confirm that your form works even when Google Ads has no ad interaction to credit.
 
 
-### Track the outcome you would pay for
+#### What should happen on a quote form?
 
-Conversion tracking connects an ad interaction with a useful business action: a purchase, completed enquiry or qualified phone call. A loaded page or a clicked button can help diagnose a journey, but neither proves that a customer finished it.
+Hypothetical example. A plumber tracks accepted quote requests. The website sends a quote_request_success event when the server saves a new enquiry. Here is what to look for in Tag Assistant when the visitor allows measurement.
+
+- Invalid submission. Leave a required field blank. The form shows an error and the conversion tag should stay inactive. If it fires, check whether the trigger listens for a button click.
+
+- Successful submission. Complete the field and submit. The site should save one enquiry and send one success event. The Google Ads conversion tag should fire once.
+
+- Page refresh. Reload the confirmation. The enquiry count stays at one and no new success event fires. If the tag fires again, check for a trigger tied to every page load.
+
+For a purchase, check the amount and currency against the order. Pass a [unique transaction ID](https://support.google.com/google-ads/answer/6386790?hl=en) for each order so Google Ads can recognise a repeat of the same purchase for the same conversion action. Keep personal details out of the ID.
 
 
-Start by writing the event in plain language: “a visitor successfully submits the quote form”, rather than “someone clicks Submit”. The event definition should survive a failed form, a page refresh and a visitor returning later.
+#### What did a real mobile retry look like?
+
+On 12 December 2026 we tested the [Site to Spend ad preview](https://sitetospend.com/#build-my-ads) on a phone. Our first-party report showed one session with these events in Sydney time.
+
+- 11:43:26 — The server rejected the website address.
+
+- 11:43:35 — We submitted a corrected address.
+
+- 11:43:57 — The phone displayed the draft. The report counted one displayed preview.
+
+The website recorded the events automatically. We checked the sequence against the draft on the phone. This was an internal test with no manually sent events or customer data. It confirmed recovery from a validation error and did not establish a Google Ads conversion.
 
 
-
-### An installed GTM container is only the starting point
+#### An installed GTM container is only the starting point
 
 Google Tag Manager loads the tags published in a container. Its snippet does not prove a Google Ads conversion tag exists, uses the right account or fires at the right time. Check the container ID on the website, the published version and the trigger attached to the conversion tag.
-
 
 Site to Spend can prepare conversion actions and publish tracking where the required permissions and integration are available. A website owner may still need to install the container or expose a reliable success event. Access to an existing container is required to change it.
 
 
+#### Choose primary and secondary conversions deliberately
 
-### Choose primary and secondary conversions deliberately
-
-For a standard goal, a primary action is eligible for bidding when the campaign uses that goal. Secondary actions normally appear in “All conversions” for observation; a custom goal can also use secondary actions for bidding. Google explains the distinction in its primary and secondary conversion guide.
-
+For a standard goal, a primary action is eligible for bidding when the campaign uses that goal. Secondary actions normally appear in “All conversions” for observation; a custom goal can also use secondary actions for bidding. Google explains the distinction in its [primary and secondary conversion guide](https://support.google.com/google-ads/answer/11461796?hl=en).
 
 A useful starting point is a completed enquiry as the primary outcome, with pricing views and contact-button clicks recorded separately. Do not promote easy page visits into the main bidding goal simply to make the conversion count larger.
 
 
-
-### Worked example: one enquiry, one conversion
-
-Hypothetical implementation example, not a customer result. A business has a quote form. After the server accepts it, the site shows a confirmation and emits a dedicated quote_request_success event.
-
-
-- A visitor clicks an ad and lands on the service page.
-- The form fails validation. No success event should fire.
-- The visitor fixes the form and submits it. The accepted submission fires the success event once.
-- The confirmation is refreshed. The same lead should not be counted again.
-
-Use a submission or transaction identifier where your integration supports deduplication. Keep the identifier free of personal details. For a purchase, use the actual order value and currency; a lead value should be a defensible estimate, not a pretend sale.
-
-
-
-### Test the complete path before changing bids
-
-- Open the site in GTM Preview and Tag Assistant and confirm you are testing the live container.
-- Complete the real success action and verify that the intended tag fires once, after success.
-- Check the Google Ads conversion ID and label against the intended customer account and action.
-- Confirm the campaign uses that conversion goal, with the appropriate primary action.
-- Test the consent states relevant to your visitors. Do not bypass consent controls to make a test look successful.
-- Check a later real ad-attributed conversion in Google Ads after reporting has processed it.
-
-Tag Assistant confirms implementation behaviour. A direct test visit without an attributable ad interaction does not prove a paid-ad conversion will appear in reports. “No recent conversions” can also reflect low volume; distinguish it from a tag failing to fire.
-
-
-
-### Keep website analytics and Google Ads reporting separate
+#### Keep website analytics and Google Ads reporting separate
 
 Your website can count a successful enquiry even when Google Ads has no eligible ad interaction to attribute it to. Different attribution windows and reporting delays can also produce different totals. Reconcile a small sample of actual leads rather than demanding that every dashboard agree instantly.
 
-
-Once the signal is trustworthy, use it to assess budget pacing and campaign delivery problems. See how we manage and monitor a Google Ads campaign after launch.
-
-
+Once the signal is trustworthy, use it to assess [budget pacing](https://sitetospend.com/blog/how-budget-pacing-works) and [campaign delivery problems](https://sitetospend.com/blog/why-your-google-ads-stop-working). See how we [manage and monitor a Google Ads campaign](https://sitetospend.com/google-ads-management) after launch.
 
 ---
 
-### Article: How AI Agents Monitor and Adjust Your Ads
-**Category:** Platform | **Read Time:** 5 min read
+### [How AI Agents Monitor and Adjust Your Ads](https://sitetospend.com/blog/how-ai-agents-work)
+**Category:** Platform | **Updated:** 2026-12-12
 **Description:** Follow an AI campaign decision from business context to a verified platform outcome. Learn what agents monitor and what still needs your input.
 
+#### Can AI manage my Google Ads?
 
-### An agent needs a goal, evidence and a supported action
+Yes, within the scope you approve. At Site to Spend you choose the offer, review the campaign and set the budget before launch. An agent can monitor delivery, check search terms and make supported adjustments. You still need to tell it when your prices change, your calendar fills up or an enquiry turns into paid work.
 
-Generating a campaign and managing it are different jobs. Generation prepares a proposal from your business sources. Ongoing management reads platform status and performance, decides whether a change is justified and checks the outcome. More automated changes do not necessarily mean better advertising.
-
+To see which responsibilities you would keep, [compare managing ads yourself with AI management and an agency](https://sitetospend.com/blog/ai-google-ads-manager-vs-agency).
 
 Site to Spend's agents work with your confirmed business profile, campaign goal, available reporting and the permissions of the customer advertising account. Their roles include competitor research, delivery and policy monitoring, budget review, creative testing and audience work. This work continues after launch on the managed Google Ads plan.
 
 
-
-### What each part contributes
+#### What each part contributes
 
 - Business context: the service, offer, audience, locations and claims the campaign may use.
 - Platform evidence: account restrictions, campaign and ad eligibility, spend, search terms and conversion signals.
@@ -118,11 +123,9 @@ Site to Spend's agents work with your confirmed business profile, campaign goal,
 These are separate checkpoints. A successful API response means Google accepted a request; it does not prove that an ad is approved, has served or produced a useful lead.
 
 
-
-### Worked example: a disapproved destination
+#### Worked example: a disapproved destination
 
 Hypothetical diagnostic example, not a customer result. An ad stops serving because its destination returns an error. The campaign is still enabled, and its daily budget has not changed.
-
 
 - Read the ad's policy status and identify the affected destination.
 - Check that the page loads and offers what the ad promises.
@@ -132,115 +135,99 @@ Hypothetical diagnostic example, not a customer result. An ad stops serving beca
 If the business website is down, an ad rewrite alone cannot repair it. The account owner or website administrator must act. An agent should make that dependency visible rather than repeatedly claiming that the campaign was fixed.
 
 
+#### How do I track changes suggested by AI?
 
-### Inspect an action record
+In the campaign activity history, separate a suggestion from an applied change. If you have access to the Google Ads account, compare the time and campaign with [Google Ads Change history](https://support.google.com/google-ads/answer/2454137?hl=en). Then check delivery and lead quality after the change. Our [small-budget Search test](https://sitetospend.com/blog/google-ads-small-budget-test) shows how we reviewed our own advertising.
 
 Look for the affected campaign, the observation that prompted a decision, what changed, when it changed and the verification result. If a report says “improved performance”, ask which metric, which period and how much relevant data support the conclusion.
 
-
-A few clicks can produce large percentage swings. A lead that becomes a sale several days later also changes the interpretation of recent results. Reliable conversion tracking and a sensible review period are prerequisites for performance decisions.
-
+A few clicks can produce large percentage swings. A lead that becomes a sale several days later also changes the interpretation of recent results. Reliable [conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works) and a sensible review period are prerequisites for performance decisions.
 
 
-### What still needs you
+#### What still needs you
 
-You must confirm accurate business facts, choose a budget and complete required billing, identity or website steps. Google controls advertising review and auctions. Its Search delivery guidance is useful when diagnosing restrictions.
+You must confirm accurate business facts, choose a budget and complete required billing, identity or website steps. Google controls advertising review and auctions. Its [Search delivery guidance](https://support.google.com/google-ads/answer/9208915?hl=en) is useful when diagnosing restrictions.
 
-
-Use our repair checklist to judge whether an outcome was verified. Read how campaign management works to see which changes the system can make.
-
-
+Use [our repair checklist](https://sitetospend.com/blog/why-your-google-ads-stop-working) to judge whether an outcome was verified. Read [how campaign management works](https://sitetospend.com/ai-ads-management) to see which changes the system can make.
 
 ---
 
-### Article: Smart Bidding and Reliable Conversion Data
-**Category:** Google Ads | **Read Time:** 5 min read
-**Description:** Choose a Google bidding goal using genuine enquiries or sales. Includes a target CPA example and checks before judging a learning campaign.
+### [What Data Does Google Ads Smart Bidding Need?](https://sitetospend.com/blog/what-is-smart-bidding)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** Compare four Smart Bidding strategies for Search. Check which need conversion values or past results and see how to set a realistic target CPA.
+
+#### Conversion data requirements for Google Search campaigns
+
+[Smart Bidding](https://support.google.com/google-ads/answer/7065882?hl=en) sets a bid in each auction to get more conversions or more value from them. All four strategies need working conversion tracking. The amount of history you need depends on the strategy and campaign type.
+
+- Maximize conversions aims for as many actions as the budget allows. Track completed enquiries or sales. Check that a failed form adds nothing to the count.
+
+- Target CPA aims for an average cost per action. You can [start without past conversions](https://support.google.com/google-ads/answer/6268632?hl=en). If you have results, compare your target with recent spend divided by completed actions.
+
+- Maximize conversion value uses the [value of each conversion](https://support.google.com/google-ads/answer/7684216?hl=en) to aim for the highest total within budget. Check that two orders with different totals send the correct amounts and currency.
+
+- Target ROAS aims for a chosen average return on ad spend. For Search, Google requires conversion values and [at least 15 conversions in the past 30 days](https://support.google.com/google-ads/answer/6268637?hl=en) at the conversion tracking level. Compare recent conversion value divided by ad spend with your proposed target.
 
 
-### Smart Bidding optimises the signal you supply
+#### Can you trust the data?
 
-Google's Smart Bidding sets auction-time bids towards conversions or conversion value. Strategies include Maximize conversions, Target CPA, Maximize conversion value and Target ROAS. The right choice depends on what you measure and the business outcome you want. Google's Smart Bidding guide describes these strategies and their data considerations.
+Use the [conversion tracking checklist](https://sitetospend.com/blog/how-conversion-tracking-works) to confirm that one enquiry triggers the tag once. Check which goal the campaign uses. If the campaign treats a contact-button click as a lead, it can bid for people who leave before sending the form.
 
-
-If your main conversion is a pricing-page view, an automated strategy can pursue visits to that page rather than paid customers. Correct measurement matters before a clever target or a larger budget.
-
+Compare a sample of leads with your sales records. If you assign a value to each enquiry, use the share that become customers and the average sale amount to estimate expected revenue. Keep those estimates separate from confirmed sales when reviewing profit.
 
 
-### Distinguish the goal from a limit or guarantee
+#### Is a low-volume campaign ready?
 
-A target CPA is a desired average cost per action, not a guaranteed price for every enquiry. A target ROAS is a desired relationship between measured value and advertising cost, not guaranteed profit. Very restrictive targets can limit delivery; removing every constraint can also expose you to spend you did not intend.
+- Can you reproduce a real conversion? If a failed form counts or a successful one goes missing, fix the trigger before letting it guide bids.
 
+- Are you reaching potential customers? In [our seven-day test](https://sitetospend.com/blog/google-ads-small-budget-test), one click and zero conversions left us with no observed cost per conversion. With so little traffic, first check eligibility, search demand and bid limits.
 
-Check the strategy's current requirements for your campaign type. Avoid treating a fixed conversion count quoted in an old guide as a universal requirement for every strategy and account.
+- Would one extra lead change your decision? At A$120 in spend, two enquiries cost A$60 each. Three bring the average to A$40. If that difference would change your target, allow for late enquiries and review a longer period before drawing conclusions.
 
-
-
-### Worked example: a lead campaign with a target
-
-Hypothetical calculation, not a forecast. A campaign spent A$400 and recorded eight genuine enquiries, giving an observed A$50 cost per enquiry. The business now proposes an A$10 target CPA.
+If tracking works but reliable purchase values are missing, start by comparing strategies that count the actions you want. Revisit value-based bidding once you can verify the values and meet the strategy’s requirements.
 
 
-The target expresses an ambition five times lower than the observed cost; entering it does not create cheaper customers. First check lead quality, conversion accuracy and the period measured. Then consider whether the offer, query intent or landing page offers a realistic path to a lower cost. A tighter target alone may reduce the auctions the campaign can enter.
+#### Is a proposed target CPA realistic?
+
+Suppose a campaign spent A$400 and recorded eight genuine enquiries. Dividing A$400 by eight gives an average cost of A$50 per enquiry. A proposed A$10 target would require an 80% drop in average cost.
+
+Check which enquiries led to sales and whether the ad or landing page could attract more suitable customers. A very low target can reduce how often the campaign competes for traffic. The cost of any individual enquiry can still exceed your target.
 
 
+#### When to judge a change
 
-### Before you change the bidding strategy
+Record spend, conversions and accepted enquiries before you change a bid strategy. Allow time for customers to act. If most bookings arrive a week after the ad click, the last few days of results will understate how many bookings those clicks produced.
 
-- Test the successful form or purchase event and its deduplication.
-- Confirm the campaign uses the intended conversion goal.
-- For value-based bidding, check value and currency against actual transactions or a documented lead-value estimate.
-- Review complete periods that allow for conversion delay.
-- Record current spend, volume, qualified outcomes and the proposed change.
-
-Do not count a contact-button click as a completed lead merely to create more data. Keep exploratory events separate from the outcome the business values. Our conversion checklist explains the practical checks.
+For Target CPA, [Google recommends evaluating performance](https://support.google.com/google-ads/answer/6268632?hl=en) over 30 days with at least 30 conversions. You can start bidding before you have that sample.
 
 
+#### How management fits around bidding
 
-### Evaluate a change without creating constant churn
-
-Allow a relevant observation period and enough outcomes to interpret the result. Google recommends assessing Smart Bidding over longer periods with meaningful conversion volume; that is evaluation guidance, not a promise that every new campaign must wait for one identical threshold.
-
-
-A low-volume campaign can produce a noisy average. Consider the business's conversion cycle and recent setting changes before declaring a winner or repeatedly resetting the plan.
-
-
-
-### How management fits around bidding
-
-Site to Spend does not replace Google's auction system. Its managed flow works on campaign preparation, supported settings and monitoring around the chosen goal. Use budget pacing, ROAS and margin and management scope together when deciding whether a bidding change is warranted.
-
-
+Site to Spend does not replace Google's auction system. Its managed flow works on campaign preparation, supported settings and monitoring around the chosen goal. Use [budget pacing](https://sitetospend.com/blog/how-budget-pacing-works), [ROAS and margin](https://sitetospend.com/blog/understanding-roas) and [management scope](https://sitetospend.com/google-ads-management) together when deciding whether a bidding change is warranted.
 
 ---
 
-### Article: Competitor Research for Google Ads
-**Category:** Platform | **Read Time:** 5 min read
+### [Competitor Research for Google Ads](https://sitetospend.com/blog/how-competitor-analysis-works)
+**Category:** Platform | **Updated:** 2026-10-09
 **Description:** Turn competitor offers into campaign hypotheses without copying claims or guessing spend. Includes a comparison example and Auction Insights checks.
 
-
-### A competitor report should inform a decision
+#### A competitor report should inform a decision
 
 A list of nearby businesses is not a campaign adjustment. Useful competitor research identifies a relevant alternative your buyer might consider, verifies what it offers and proposes a change your own business can honestly support.
-
 
 Site to Spend reads your business sources and competitor websites for offers, messaging and positioning. Those observations can inform strategy and supported campaign changes. A business appearing in search results is not proof that it bids against you on every keyword.
 
 
-
-### Separate observed facts from hypotheses
+#### Separate observed facts from hypotheses
 
 Record the source URL and observation date. A price published on a page is a fact about that page at that time, subject to its conditions. “Customers care most about price” is a hypothesis. “This advertiser spends A$10,000 each month” is not established by seeing its ad.
 
-
-Google's Auction Insights reports advertisers participating in overlapping auctions when activity thresholds are met. It provides relative metrics such as overlap and impression share; it does not expose a competitor's complete budget, conversions or profitability.
-
+Google's [Auction Insights](https://support.google.com/google-ads/answer/2579754?hl=en) reports advertisers participating in overlapping auctions when activity thresholds are met. It provides relative metrics such as overlap and impression share; it does not expose a competitor's complete budget, conversions or profitability.
 
 
-### Worked example: convenience versus price
+#### Worked example: convenience versus price
 
 Hypothetical comparison, not competitor evidence. A local service business sees one rival lead with a discount and another with online booking. Its own verified offer is weekend appointments at the published standard rate.
-
 
 - Confirm that weekend appointments are genuinely available in the targeted area.
 - Use the booking page as the destination, with availability visible.
@@ -250,8 +237,7 @@ Hypothetical comparison, not competitor evidence. A local service business sees 
 Copying the rival's discount would advertise a price the business does not offer. Claiming “cheapest” would need supporting evidence. The useful idea is a truthful difference that answers the buyer's need.
 
 
-
-### Build a compact comparison record
+#### Build a compact comparison record
 
 - Competitor and source URL.
 - Service and area that actually overlap.
@@ -260,42 +246,36 @@ Copying the rival's discount would advertise a price the business does not offer
 - Proposed ad, keyword or page hypothesis.
 - Outcome and review period that will test it.
 
-For keyword suggestions, apply the offer test from our campaign structure guide. A competitor with a broad service catalogue may attract searches that are unsuitable for your narrower business.
+For keyword suggestions, apply the offer test from our [campaign structure guide](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes). A competitor with a broad service catalogue may attract searches that are unsuitable for your narrower business.
 
 
-
-### Do not change everything from one report
+#### Do not change everything from one report
 
 Choose a change that can be evaluated. If copy, landing page, targeting and budget all change together, a later improvement is hard to explain. Also check current delivery before making a creative decision: an account hold is not a messaging problem.
-
 
 Keep the original settings, proposed rationale and follow-up observations. A competitor report can be stale, and a platform recommendation can be inappropriate for your budget or goal.
 
 
+#### Make the report useful after launch
 
-### Make the report useful after launch
-
-Review whether the relevant offer changed, whether your differentiator is still true and whether the campaign outcomes support the experiment. Connect research with copy review, measurement and the activity history described in our agent guide. Research is context for a decision, not a guarantee of winning auctions.
-
-
+Review whether the relevant offer changed, whether your differentiator is still true and whether the campaign outcomes support the experiment. Connect research with [copy review](https://sitetospend.com/blog/how-ai-writes-your-ad-copy), [measurement](https://sitetospend.com/blog/how-conversion-tracking-works) and the activity history described in [our agent guide](https://sitetospend.com/blog/how-ai-agents-work). Research is context for a decision, not a guarantee of winning auctions.
 
 ---
 
-### Article: Getting Started: Profile to Reviewed Ads
-**Category:** Getting Started | **Read Time:** 5 min read
-**Description:** Prepare your website, confirm business facts and choose a goal before deploying. Review the Google Ads management fee, advertising budget and launch steps.
+### [Preview a Google Ad From Your Website](https://sitetospend.com/blog/getting-started)
+**Category:** Getting Started | **Updated:** 2026-12-12
+**Description:** Generate a free Google Search ad from your website. See when to sign up, what to check in the draft and how to approve your campaign and budget.
+
+#### Try the free ad preview first
+
+- Open the [free Google ad preview](https://sitetospend.com/#build-my-ads). Enter your public business website and request a draft. You can read it without an account or card.
+
+- Check the service, location and promises in the draft. If the address is rejected, correct it in the same field and try again. Use a page a customer can read without signing in.
+
+- Choose the save option if you want to keep your draft. Create a free account to save it. This step leaves the campaign unpublished.
 
 
-### Prepare the facts before the campaign
-
-Site to Spend starts from your business website and supplied sources. The campaign can only be as useful as the offer, audience and destination it has to work with. A page that says “we help businesses grow” gives less direction than one describing a specific service, service area and next action.
-
-
-Before signing up, have a readable website, an email you can verify and someone able to handle account and website tasks. Creating the platform account is separate from completing Google advertiser verification or installing website tracking.
-
-
-
-### Your onboarding checklist
+#### What to check before paying for management
 
 - Verify your email: use an address you can access, with the correct spelling.
 - Enter the website: include useful source pages for the offer you want to advertise.
@@ -307,75 +287,58 @@ Before signing up, have a readable website, an email you can verify and someone 
 A generated draft does not authorise spending. The campaign budget must be confirmed, and deployment remains subject to payment, account readiness and platform eligibility.
 
 
-
-### Worked example: a narrow first offer
+#### Worked example: a narrow first offer
 
 Hypothetical onboarding example. An accountant serves small retail businesses and wants enquiries about bookkeeping. Its website also mentions tax returns and payroll.
 
-
 For the first campaign, confirm bookkeeping as the offer, choose the actual service area and point ads to a bookkeeping page. Check that keyword suggestions concern buying that service rather than accounting jobs or software tutorials. Define a successful enquiry before choosing a bidding goal.
-
 
 This gives the draft a concrete brief. You can add another campaign later when a different service needs its own message or budget.
 
 
-
-### What happens after launch
+#### What happens after launch
 
 We monitor Google Ads delivery and record campaign changes. Your subscription covers management. Your separate ad-spend credit pays for advertising and is reconciled against actual spend.
-
 
 In your dashboard, review delivery status, spend and tracked conversions alongside the activity history. Check measured enquiries against your own records before increasing your budget.
 
 
-
-### Complete the website measurement step
+#### Complete the website measurement step
 
 An installed tag-manager snippet is not a finished conversion setup. The intended success event needs to fire once and use the right account and action. Website access or container permissions may be required.
 
-
-Test the real enquiry or checkout path using our conversion checklist. Google's conversion measurement guide explains the available measurement approaches.
-
+Test the real enquiry or checkout path using our [conversion checklist](https://sitetospend.com/blog/how-conversion-tracking-works). Google's [conversion measurement guide](https://support.google.com/google-ads/answer/1722022?hl=en) explains the available measurement approaches.
 
 
-### Check readiness and the outcome after deployment
+#### Check readiness and the outcome after deployment
 
 Review account billing, access, dates, location settings and ad status. “Created” and “enabled” do not establish that ads are serving. Look for actual impressions and later qualified outcomes in reporting.
 
-
-Compare current prices and inclusions, use the budget example and keep the delivery checklist available for the first review.
-
-
+Compare [current prices and inclusions](https://sitetospend.com/pricing), use the [budget example](https://sitetospend.com/blog/how-budget-pacing-works) and keep the [delivery checklist](https://sitetospend.com/blog/why-your-google-ads-stop-working) available for the first review.
 
 ---
 
-### Article: Google Ads Negative Keywords: Matching
-**Category:** Google Ads | **Read Time:** 5 min read
+### [Google Ads Negative Keywords: Matching](https://sitetospend.com/blog/negative-keywords-explained)
+**Category:** Google Ads | **Updated:** 2026-10-09
 **Description:** Exclude unsuitable search intent without blocking useful customers. Work through negative match types, a local-service example and conflict checks.
 
-
-### Exclude what the business cannot serve
+#### Exclude what the business cannot serve
 
 A negative keyword helps prevent a Search ad from matching an unsuitable search. The point is not to create the longest exclusion list; it is to stop paying for intent that does not fit the offer.
-
 
 Begin with your actual service, location and customer. A business selling plumbing repairs may exclude employment or training intent. A college advertising plumbing courses would make the opposite decision. A generic negative list copied from another account can remove relevant customers.
 
 
+#### Negative matching differs from positive keyword matching
 
-### Negative matching differs from positive keyword matching
-
-For Search, a negative broad match generally blocks searches containing all its terms, even in a different order. Negative phrase match requires the phrase in that order; negative exact match blocks the complete matching search without additional words. Negative keywords do not automatically cover close variants. Google's negative keyword guidance explains the rules and how other networks differ.
-
+For Search, a negative broad match generally blocks searches containing all its terms, even in a different order. Negative phrase match requires the phrase in that order; negative exact match blocks the complete matching search without additional words. Negative keywords do not automatically cover close variants. Google's [negative keyword guidance](https://support.google.com/google-ads/answer/2453972?hl=en) explains the rules and how other networks differ.
 
 Review spelling, singular/plural forms and the actual query. Do not assume that excluding one form also excludes every related meaning. Avoid treating these Search rules as universal placement controls for Display or Video.
 
 
-
-### Worked example: one query, three possible exclusions
+#### Worked example: one query, three possible exclusions
 
 Hypothetical Search example. A repair-only plumber receives the query “plumbing apprenticeship Brisbane”. It does not employ apprentices or sell courses.
-
 
 - A negative exact for that complete query excludes a narrow observed search.
 - A negative phrase for “plumbing apprenticeship” addresses that phrase across additional words.
@@ -384,8 +347,7 @@ Hypothetical Search example. A repair-only plumber receives the query “plumbin
 The broader choice may fit this business, but first confirm that the term cannot describe a paid service it offers. Record the reason. After applying it, check that the intended repair searches remain eligible.
 
 
-
-### Review actual search terms with business context
+#### Review actual search terms with business context
 
 - Read the query, not just the selected positive keyword.
 - Classify whether the searcher wants the service you sell.
@@ -396,51 +358,40 @@ The broader choice may fit this business, but first confirm that the term cannot
 A term with no conversion from two clicks is not enough evidence to label it permanently wasteful. Conversely, a clearly unrelated request does not need weeks of spending to establish that you do not sell the requested product.
 
 
-
-### Avoid blocking a useful brand or service
+#### Avoid blocking a useful brand or service
 
 Suppose a repair business services Brand X equipment. A search about buying spare parts may be unsuitable, while “Brand X repair near me” is useful. Excluding “Brand X” entirely removes both. Separate product-purchase intent from the brand rather than treating every mention as irrelevant.
-
 
 Conflicts can also occur between a campaign's positives and a shared negative list. Keep a small audit trail: term, match type, scope, reason and date. Recheck it when the business adds a new service.
 
 
+#### Use negatives with structure and measurement
 
-### Use negatives with structure and measurement
-
-Negative keywords do not fix inaccurate location targeting, a broken destination or a weak conversion definition. Use the keyword-to-page map, audience controls and tracking checks together. Managed campaign review should preserve the intended customer journey while excluding unsuitable traffic.
-
-
+Negative keywords do not fix inaccurate location targeting, a broken destination or a weak conversion definition. Use the [keyword-to-page map](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes), [audience controls](https://sitetospend.com/blog/google-ads-audience-targeting) and [tracking checks](https://sitetospend.com/blog/how-conversion-tracking-works) together. [Managed campaign review](https://sitetospend.com/google-ads-management) should preserve the intended customer journey while excluding unsuitable traffic.
 
 ---
 
-### Article: Ad Rank, Quality Score and Search Ad Delivery
-**Category:** Google Ads | **Read Time:** 5 min read
+### [Ad Rank, Quality Score and Search Ad Delivery](https://sitetospend.com/blog/what-is-ad-rank)
+**Category:** Google Ads | **Updated:** 2026-10-09
 **Description:** Understand auction eligibility without confusing Quality Score or Ad Strength with a ranking formula. Includes a low-delivery diagnostic example.
 
+#### Ad Rank affects whether and where an ad can appear
 
-### Ad Rank affects whether and where an ad can appear
-
-Google evaluates an ad's eligibility and position in each auction. Ad Rank considers bids, auction-time ad and landing-page quality, thresholds, competition, search context and the expected contribution of assets. It is not a public calculation you can reproduce by multiplying your bid by the displayed Quality Score. See Google's Ad Rank explanation.
-
+Google evaluates an ad's eligibility and position in each auction. Ad Rank considers bids, auction-time ad and landing-page quality, thresholds, competition, search context and the expected contribution of assets. It is not a public calculation you can reproduce by multiplying your bid by the displayed Quality Score. See Google's [Ad Rank explanation](https://support.google.com/google-ads/answer/1722122?hl=en).
 
 Being enabled is only one condition for delivery. An ad can be enabled but fail a policy review, account requirement or auction threshold.
 
 
+#### Quality Score is a diagnostic, not the auction formula
 
-### Quality Score is a diagnostic, not the auction formula
-
-The keyword-level 1–10 Quality Score summarises expected click-through rate, ad relevance and landing-page experience. Google says it is not an input in the auction and should not be treated as a performance KPI. Use its components to investigate the experience, rather than promising a fixed CPC reduction for every point gained. Read the Quality Score guidance.
-
+The keyword-level 1–10 Quality Score summarises expected click-through rate, ad relevance and landing-page experience. Google says it is not an input in the auction and should not be treated as a performance KPI. Use its components to investigate the experience, rather than promising a fixed CPC reduction for every point gained. Read the [Quality Score guidance](https://support.google.com/google-ads/answer/6167118?hl=en).
 
 Ad Strength is a separate diagnostic about responsive-search-ad assets. It does not guarantee serving or a particular position. A high rating cannot repair billing, advertiser verification or a destination outage.
 
 
-
-### Worked example: a low-volume repair campaign
+#### Worked example: a low-volume repair campaign
 
 Hypothetical diagnostic example. A business sees limited impressions for repair keywords and an “Below average” landing-page component. The destination is a generic homepage with no repair details.
-
 
 - Confirm there is no account or ad-policy restriction.
 - Check the query intent and whether the business actually offers the repair.
@@ -451,17 +402,14 @@ Hypothetical diagnostic example. A business sees limited impressions for repair 
 The page improvement addresses a concrete mismatch. It does not establish that CPC will fall by a particular percentage or that the ad will become the first result.
 
 
-
-### Inspect the appropriate delivery metrics
+#### Inspect the appropriate delivery metrics
 
 Top and absolute-top metrics describe where ads appeared or the share of eligible opportunities reached. They are different from organic search position and from the old idea of one universal ad rank number.
-
 
 Where available, lost impression share due to rank and budget can help distinguish auction constraints from insufficient budget. Check the metric's campaign scope, freshness and volume. An unavailable value is not a measured zero.
 
 
-
-### Improve the experience before buying more exposure
+#### Improve the experience before buying more exposure
 
 - Match the searcher's actual need with a truthful headline.
 - Make the destination useful on mobile and easy to navigate.
@@ -472,42 +420,33 @@ Where available, lost impression share due to rank and budget can help distingui
 A higher bid can change auction competitiveness, but it can also increase costs. Evaluate the business economics rather than chasing position alone.
 
 
+#### Use a sequence of checks
 
-### Use a sequence of checks
-
-Read the delivery checklist first, then inspect keyword-to-page structure and responsive ad assets. Site to Spend's managed service monitors supported campaign signals; Google's review and auction decisions remain outside our control.
-
-
+Read the [delivery checklist](https://sitetospend.com/blog/why-your-google-ads-stop-working) first, then inspect [keyword-to-page structure](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes) and [responsive ad assets](https://sitetospend.com/blog/how-responsive-search-ads-work). Site to Spend's [managed service](https://sitetospend.com/google-ads-management) monitors supported campaign signals; Google's review and auction decisions remain outside our control.
 
 ---
 
-### Article: Responsive Search Ads: Assets and Useful Tests
-**Category:** Google Ads | **Read Time:** 5 min read
+### [Responsive Search Ads: Assets and Useful Tests](https://sitetospend.com/blog/how-responsive-search-ads-work)
+**Category:** Google Ads | **Updated:** 2026-10-09
 **Description:** Write search-ad assets that work in combinations, use pinning carefully and evaluate real outcomes. Includes a clearly labelled headline example.
 
-
-### Write assets that make sense in different combinations
+#### Write assets that make sense in different combinations
 
 A responsive search ad combines supplied headlines and descriptions into eligible presentations. Google can select different combinations, so every asset should be truthful, complete and compatible with the others. You cannot assume that a sentence split across two headlines will always appear together.
 
-
-Google's responsive search ad guide documents the format, character limits and pinning behaviour. Check the current requirements when preparing assets rather than relying on a screenshot of one rendered ad.
-
+Google's [responsive search ad guide](https://support.google.com/google-ads/answer/7684791?hl=en) documents the format, character limits and pinning behaviour. Check the current requirements when preparing assets rather than relying on a screenshot of one rendered ad.
 
 
-### Use distinct messages rather than repeated synonyms
+#### Use distinct messages rather than repeated synonyms
 
 A useful asset set covers the service, a verified difference, offer conditions and next action. Five versions of “Best Service” do not give the searcher five useful reasons to act. Avoid unsupported superlatives, invented reviews and a price the destination cannot honour.
-
 
 If a required qualification changes the meaning of the offer, make sure eligible combinations still communicate it clearly. Pinning can be appropriate for necessary wording, but it reduces flexibility; check which positions can consistently carry the required text.
 
 
-
-### Worked example: a bookkeeping enquiry
+#### Worked example: a bookkeeping enquiry
 
 Hypothetical copy example, not a performance result. An accountant offers bookkeeping for small retailers and accepts quote requests online. After verifying those facts, possible headlines are:
-
 
 - Bookkeeping for Retailers
 - Monthly Books, Clear Reports
@@ -515,21 +454,17 @@ Hypothetical copy example, not a performance result. An accountant offers bookke
 
 The service, practical value and action are different messages. “Guaranteed Tax Savings” would add a claim the example does not support. “Free” should only appear if the stated service or offer is genuinely free with clear conditions.
 
-
 Send the ad to a bookkeeping page that confirms the audience and quote process. The headline set cannot compensate for a destination about an unrelated service.
 
 
+#### Ad Strength is guidance, not proof of success
 
-### Ad Strength is guidance, not proof of success
-
-Ad Strength highlights opportunities to improve asset variety and relevance. Google states that its rating does not directly determine serving eligibility. A higher rating is not a guarantee of lower CPA or higher position. Consult the Ad Strength explanation, then assess actual delivery and outcomes.
-
+Ad Strength highlights opportunities to improve asset variety and relevance. Google states that its rating does not directly determine serving eligibility. A higher rating is not a guarantee of lower CPA or higher position. Consult [the Ad Strength explanation](https://support.google.com/google-ads/answer/9921843?hl=en), then assess actual delivery and outcomes.
 
 Keep the diagnostic separate from policy status. An ad with polished assets can still fail a destination or account check.
 
 
-
-### Make a creative test interpretable
+#### Make a creative test interpretable
 
 - Write the question: for example, whether a retailer-specific message improves qualified enquiries.
 - Keep the offer, location and destination consistent where practical.
@@ -540,30 +475,24 @@ Keep the diagnostic separate from policy status. An ad with polished assets can 
 Responsive assets do not receive identical exposure, and a few clicks are weak evidence. Avoid declaring each individual headline a causal winner from a small descriptive report.
 
 
+#### Review the whole search journey
 
-### Review the whole search journey
-
-Use the AI copy checklist, conversion verification and landing-page review together. AI management can prepare and review supported assets; it cannot promise which combination Google will show or whether a customer will enquire.
-
-
+Use [the AI copy checklist](https://sitetospend.com/blog/how-ai-writes-your-ad-copy), [conversion verification](https://sitetospend.com/blog/how-conversion-tracking-works) and [landing-page review](https://sitetospend.com/blog/landing-page-conversion-rate-optimisation) together. [AI management](https://sitetospend.com/ai-ads-management) can prepare and review supported assets; it cannot promise which combination Google will show or whether a customer will enquire.
 
 ---
 
-### Article: AI Google Ad Copy: Brief and Review Checklist
-**Category:** Platform | **Read Time:** 5 min read
+### [AI Google Ad Copy: Brief and Review Checklist](https://sitetospend.com/blog/how-ai-writes-your-ad-copy)
+**Category:** Platform | **Updated:** 2026-10-09
 **Description:** Give AI a specific offer, verified claims and a destination, then review the generated copy. Includes an example brief and a practical accuracy checklist.
 
-
-### The brief matters more than a request for “better copy”
+#### The brief matters more than a request for “better copy”
 
 AI can draft useful ad variations when the input describes an actual service, buyer and next action. A generic instruction to “write a high-converting ad” encourages generic claims. Begin with facts the business can fulfil, then ask for distinct angles within those facts.
-
 
 Site to Spend uses your business sources and reviewed profile when preparing the campaign. The website is a source, not an assurance that every extracted detail is current. Correct old prices, outdated service areas and missing conditions before they reach the copy.
 
 
-
-### A usable copy brief
+#### A usable copy brief
 
 - Service or product being advertised.
 - Customer and location the offer serves.
@@ -572,23 +501,19 @@ Site to Spend uses your business sources and reviewed profile when preparing the
 - Destination and the useful action on that page.
 - Brand tone and wording to avoid.
 
-Technical format limits and platform policy are additional constraints. Google's responsive search ad guidance explains how assets can combine; each message should work independently.
+Technical format limits and platform policy are additional constraints. Google's [responsive search ad guidance](https://support.google.com/google-ads/answer/7684791?hl=en) explains how assets can combine; each message should work independently.
 
 
-
-### Worked example: specific beats invented
+#### Worked example: specific beats invented
 
 Hypothetical brief and copy, not a customer result. A business provides bookkeeping for independent retailers in Brisbane. It accepts online quote requests and sends monthly reports. It has not measured any claim about faster growth or tax savings.
 
-
 A useful brief asks for service, reporting and quote-request angles. “Bookkeeping for Retailers” and “Request a Bookkeeping Quote” reflect the supplied facts. “Double Your Profit in 30 Days” does not. The latter remains false even if an AI generated it confidently.
-
 
 Ask for several concepts, then check that each says something different. Changing “Easy Bookkeeping” to “Simple Bookkeeping” alone is not a meaningful strategic variation.
 
 
-
-### Review claims before polish
+#### Review claims before polish
 
 - Can the business fulfil every service, location and timing claim?
 - Is a price or discount current and qualified where needed?
@@ -600,60 +525,47 @@ Ask for several concepts, then check that each says something different. Changin
 Do not repair a rejected ad by merely disguising the claim that caused the problem. Correct the underlying offer, destination or policy issue and verify the review outcome.
 
 
-
-### Separate search assets from designed image creative
+#### Separate search assets from designed image creative
 
 Search text, a platform image asset and a designed promotional graphic serve different placements. A creative brief should identify the intended placement, aspect ratio, message and brand assets. An image asset suitable for one format does not necessarily need or allow the same text treatment as a social ad.
-
 
 Review the creative for truthful imagery, readable hierarchy and a clear connection to the offer. Do not infer performance from how polished an AI-generated picture looks.
 
 
+#### Test the idea against a business outcome
 
-### Test the idea against a business outcome
-
-Define the test question and review the outcome after enough relevant traffic and conversion delay. Use the responsive asset checklist and measurement checks. Competitor research can suggest a difference, while AI management helps keep the generation and monitoring work connected.
-
-
+Define the test question and review the outcome after enough relevant traffic and conversion delay. Use [the responsive asset checklist](https://sitetospend.com/blog/how-responsive-search-ads-work) and [measurement checks](https://sitetospend.com/blog/how-conversion-tracking-works). [Competitor research](https://sitetospend.com/blog/how-competitor-analysis-works) can suggest a difference, while [AI management](https://sitetospend.com/ai-ads-management) helps keep the generation and monitoring work connected.
 
 ---
 
-### Article: Google Ads Audiences: Target or Observe
-**Category:** Google Ads | **Read Time:** 5 min read
+### [Google Ads Audiences: Target or Observe](https://sitetospend.com/blog/google-ads-audience-targeting)
+**Category:** Google Ads | **Updated:** 2026-10-09
 **Description:** Understand audience restrictions, observation and first-party lists. Includes an example of accidental reach restriction and a review checklist.
 
-
-### Audience settings can change who is eligible
+#### Audience settings can change who is eligible
 
 In a Search campaign, relevant keywords describe the search intent. Audience settings add another control or reporting dimension. Selecting a list without understanding its setting can unintentionally narrow a campaign that was meant to reach new customers.
 
-
-Google distinguishes “Observation”, which generally does not restrict reach, from “Targeting”, which restricts eligibility to selected audiences. Its Search audience setup guide explains the distinction and notes that Search keywords remain required except for the relevant dynamic format.
-
+Google distinguishes “Observation”, which generally does not restrict reach, from “Targeting”, which restricts eligibility to selected audiences. Its [Search audience setup guide](https://support.google.com/google-ads/answer/7068417?hl=en) explains the distinction and notes that Search keywords remain required except for the relevant dynamic format.
 
 
-### Worked example: a list that is too small to be the whole market
+#### Worked example: a list that is too small to be the whole market
 
 Hypothetical configuration example. A new service business has a small website-visitor list. It adds that list to a Search campaign expecting better reporting, but selects Targeting.
 
-
 The campaign is now limited by the selected audience rather than reaching all otherwise eligible people searching its service keywords. If the list has little eligible activity, delivery can be small. Check the audience mode, list eligibility and intended acquisition goal before increasing the budget.
-
 
 Observation may suit a reporting question about returning visitors; Targeting may suit a deliberate restricted campaign. Neither is universally right without knowing the objective.
 
 
+#### First-party data is not a licence to upload any list
 
-### First-party data is not a licence to upload any list
-
-Customer Match use depends on account eligibility, feature availability and the applicable data policies. Use information collected in the permitted first-party context, with the required notices and consent. Purchased or scraped email addresses are not a substitute. Read Google's Customer Match policy and check the account's available capabilities.
-
+Customer Match use depends on account eligibility, feature availability and the applicable data policies. Use information collected in the permitted first-party context, with the required notices and consent. Purchased or scraped email addresses are not a substitute. Read Google's [Customer Match policy](https://support.google.com/google-ads/answer/6299717?hl=en) and check the account's available capabilities.
 
 Audience size, platform matching and policy restrictions can limit what a list supports. An uploaded row count is not the same as an eligible advertising audience. Some sensitive categories and campaign types have additional restrictions.
 
 
-
-### Review all reach controls together
+#### Review all reach controls together
 
 - Service area and the location option selected.
 - Language and campaign schedule.
@@ -665,45 +577,35 @@ Audience size, platform matching and policy restrictions can limit what a list s
 An audience cannot make an unrelated keyword relevant. A visitor list also does not prove a person is ready to buy. Inspect actual queries and qualified outcomes alongside audience reports.
 
 
-
-### Evaluate segments without assuming causation
+#### Evaluate segments without assuming causation
 
 A returning-visitor segment can convert differently because its members already know the business. That does not prove that adding the segment caused the improvement. Use comparable periods, check the sample size and consider the conversion delay.
-
 
 If Smart Bidding is in use, check which manual adjustments the selected strategy supports before applying a percentage modifier. Settings, exclusions and reporting dimensions have different effects.
 
 
-
-### Where Site to Spend fits
+#### Where Site to Spend fits
 
 Audience work uses the available customer data, supported platform actions and campaign goal. It cannot guarantee list matching, override platform restrictions or replace your obligation to provide lawful data.
 
-
-Use our structure guide and negative keyword checks to review intent, then verify conversion measurement. See AI management scope for the ongoing monitoring work.
-
-
+Use our [structure guide](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes) and [negative keyword checks](https://sitetospend.com/blog/negative-keywords-explained) to review intent, then verify [conversion measurement](https://sitetospend.com/blog/how-conversion-tracking-works). See [AI management scope](https://sitetospend.com/ai-ads-management) for the ongoing monitoring work.
 
 ---
 
-### Article: Google Ads Budget Pacing: A Worked Example
-**Category:** Google Ads | **Read Time:** 6 min read
+### [Google Ads Budget Pacing: A Worked Example](https://sitetospend.com/blog/how-budget-pacing-works)
+**Category:** Google Ads | **Updated:** 2026-11-25
 **Description:** Understand average daily budgets, monthly spending limits and campaign pacing. Includes a worked budget calculation and checks before changing bids.
 
+#### Your daily budget is an average, not a fixed daily invoice
 
-### Your daily budget is an average, not a fixed daily invoice
-
-For most Google Ads campaigns, actual daily spend can reach twice the average daily budget. With an unchanged average daily budget through a full month, the usual monthly charging limit is 30.4 times that budget. Different budget types and changes during the month need separate treatment. See Google's spending limits guidance.
-
+For most Google Ads campaigns, actual daily spend can reach twice the average daily budget. With an unchanged average daily budget through a full month, the usual monthly charging limit is 30.4 times that budget. Different budget types and changes during the month need separate treatment. See Google's [spending limits guidance](https://support.google.com/google-ads/answer/1704424?hl=en).
 
 That distinction matters when judging a busy day. A campaign spending more than its average today is not, by itself, proof that an agent lost control. Nor does a quiet day prove the budget is too low.
 
 
-
-### Worked example: an A$912 monthly media allowance
+#### Worked example: an A$912 monthly media allowance
 
 Hypothetical planning example, not a spending forecast. Suppose you choose an A$30 average daily budget, leave it unchanged for the month and use a campaign covered by the usual daily and monthly limits.
-
 
 - Average daily budget: A$30.
 - Usual daily spending limit: A$60 (30 × 2).
@@ -712,17 +614,14 @@ Hypothetical planning example, not a spending forecast. Suppose you choose an A$
 If the campaign spent A$270 during the first ten days, a simple straight-line reference at A$30 per day would be A$300. That is A$30 below the reference, but it does not mean the remaining budget should be forced into unsuitable auctions. Demand, eligibility and conversion quality decide whether additional spend is useful.
 
 
-
-### Read pacing alongside results
+#### Read pacing alongside results
 
 Compare actual spend with the budget and the outcome the campaign exists to produce. A campaign that spends its entire allowance on irrelevant clicks is paced but unsuccessful. A campaign that spends less and brings profitable customers may not need a higher budget.
-
 
 For a lead campaign, review qualified leads as well as the recorded conversion count. At A$300 spend and six completed enquiries, recorded cost per enquiry is A$50. If only two enquiries fit the service, qualified cost per lead is A$150. These are illustrative calculations; use your own lead outcomes.
 
 
-
-### Diagnose underspend before raising the budget
+#### Diagnose underspend before raising the budget
 
 - Check that the campaign, ad groups, ads and keywords are eligible to serve.
 - Confirm billing, dates, advertiser verification and location settings.
@@ -730,57 +629,45 @@ For a lead campaign, review qualified leads as well as the recorded conversion c
 - Check whether bid limits or conversion targets are restricting auctions.
 - Check reporting freshness and the account time zone.
 
-Increasing a budget cannot repair a disapproved ad or a billing hold. Google's Search campaign delivery troubleshooting provides the platform checks.
+Increasing a budget cannot repair a disapproved ad or a billing hold. Google's [Search campaign delivery troubleshooting](https://support.google.com/google-ads/answer/9208915?hl=en) provides the platform checks.
 
 
-
-### Scheduling should follow the business and bidding strategy
+#### Scheduling should follow the business and bidding strategy
 
 If someone must answer a phone call immediately, operating hours are a practical constraint. A business that accepts enquiries online may still value evening traffic. Use the lead-handling process and a meaningful amount of outcome data rather than assuming overnight clicks are wasted.
 
-
-Smart Bidding already uses auction signals. Manual bid adjustments are not universally supported across automated strategies. Before adding a time, device or location modifier, check the bid adjustment rules for the selected strategy. An ad schedule can restrict eligibility even where a bid modifier is ignored.
-
+Smart Bidding already uses auction signals. Manual bid adjustments are not universally supported across automated strategies. Before adding a time, device or location modifier, check the [bid adjustment rules for the selected strategy](https://support.google.com/google-ads/answer/2732132?hl=en). An ad schedule can restrict eligibility even where a bid modifier is ignored.
 
 
-### Management fees and media spend are different budgets
+#### Management fees and media spend are different budgets
 
 Your Site to Spend subscription covers management. Managed campaign delivery uses ad-spend credits reconciled against actual advertising spend. Do not add the subscription fee to Google Ads' conversion value.
 
-
-Review your current plan and keep the management fee, media budget and business margin visible when assessing total acquisition cost. Before using conversion data to adjust budgets, follow the tracking checklist.
-
-
+Review your [current plan](https://sitetospend.com/pricing) and keep the management fee, media budget and business margin visible when assessing total acquisition cost. Before using conversion data to adjust budgets, follow the [tracking checklist](https://sitetospend.com/blog/how-conversion-tracking-works).
 
 ---
 
-### Article: Multi-Platform Ads: Budget and Measurement
-**Category:** Getting Started | **Read Time:** 5 min read
+### [Multi-Platform Ads: Budget and Measurement](https://sitetospend.com/blog/multi-platform-advertising)
+**Category:** Getting Started | **Updated:** 2026-12-12
 **Description:** Decide when another ad channel is useful without splitting a small budget blindly. Includes a test plan and checks for duplicate attribution.
 
-
-### Add a channel to answer a business question
+#### Add a channel to answer a business question
 
 More platforms create more possible reach and more measurement work. A small business should choose a channel because its customers and offer fit the placement, not because a dashboard supports four networks.
-
 
 Search can reach people expressing a relevant need. Social creative can introduce an offer while people browse. Professional-context placements can be useful for some business audiences. These are starting hypotheses, not guarantees that one network is cheapest or best for every advertiser.
 
 
-
-### Worked example: one channel before two
+#### Worked example: one channel before two
 
 Hypothetical test plan. A business has A$600 for an initial media experiment. It can split that into four A$150 experiments, but each would have limited opportunity to produce interpretable results.
 
-
 Instead it selects one measurable offer and one channel for the first phase. It records accepted enquiries, not merely clicks. A second-channel test is added when the first journey works and there is enough budget to compare a useful outcome.
-
 
 This is a planning choice rather than a forecast. If the first channel has no relevant demand, reassess the channel and offer instead of spending the full allowance simply to finish the experiment.
 
 
-
-### Give every channel an appropriate brief
+#### Give every channel an appropriate brief
 
 - The buyer and buying situation.
 - The offer and destination.
@@ -788,75 +675,59 @@ This is a planning choice rather than a forecast. If the first channel has no re
 - The conversion action and expected delay.
 - A separate media allowance and review period.
 
-A Search headline set is not a complete social creative brief. A designed social graphic is not automatically a suitable Search image asset. Keep brand facts consistent while adapting the message to the placement.
+A gardener running Search ads can respond directly to a query for lawn care. On Facebook, a photo of a recent job can introduce the service to someone browsing their feed. The [Facebook Ads test plan for small businesses](https://sitetospend.com/blog/facebook-ads-for-small-business) shows how to brief that ad and count the enquiries the gardener can actually serve.
 
 
+#### Install and test the measurement for each platform
 
-### Install and test the measurement for each platform
-
-Google Ads measurement, Microsoft's UET and LinkedIn's Insight Tag have different integrations and settings. A tag-manager container can host tags, but installing the container does not prove any individual conversion works. See Microsoft's UET guide and LinkedIn's conversion guide for their technical setup.
-
+Google Ads measurement, Microsoft's UET and LinkedIn's Insight Tag have different integrations and settings. A tag-manager container can host tags, but installing the container does not prove any individual conversion works. See [Microsoft's UET guide](https://learn.microsoft.com/en-us/advertising/guides/universal-event-tracking?view=bingads-13) and [LinkedIn's conversion guide](https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/conversion-tracking) for their technical setup.
 
 Test the successful action once, verify the intended platform account and follow relevant consent requirements. Keep a real enquiry or transaction record for reconciliation.
 
 
-
-### Do not add platform-attributed conversions blindly
+#### Do not add platform-attributed conversions blindly
 
 Two platforms may both attribute influence to the same purchase under their own windows and rules. Summing those counts can overstate the number of customers acquired. Compare platform reports with unique orders or qualified leads in your business system.
-
 
 Keep spend by channel, platform-attributed results and deduplicated business outcomes as separate views. They answer different questions. A universal “ROAS” score can conceal a mix of estimated leads and actual revenue.
 
 
-
-### Choose the service and budget deliberately
+#### Choose the service and budget deliberately
 
 Site to Spend offers Google Ads management for one business workspace. Use the channel comparisons above when evaluating the rest of your marketing budget.
 
-
-Compare plan coverage, use the conversion checklist and read ROAS versus profit. Add channels when they improve a measurable customer journey, rather than assuming that wider distribution alone improves results.
-
-
+Compare [plan coverage](https://sitetospend.com/pricing), use the [conversion checklist](https://sitetospend.com/blog/how-conversion-tracking-works) and read [ROAS versus profit](https://sitetospend.com/blog/understanding-roas). Add channels when they improve a measurable customer journey, rather than assuming that wider distribution alone improves results.
 
 ---
 
-### Article: ROAS Explained: Revenue, Margin and Ad Spend
-**Category:** Google Ads | **Read Time:** 5 min read
+### [ROAS Explained: Revenue, Margin and Ad Spend](https://sitetospend.com/blog/understanding-roas)
+**Category:** Google Ads | **Updated:** 2026-10-09
 **Description:** Calculate return on ad spend without mistaking attributed revenue for profit. Includes a worked margin example and conversion-value checks.
 
-
-### ROAS answers a specific question
+#### ROAS answers a specific question
 
 Return on ad spend is measured conversion value divided by advertising cost. If the value is actual revenue, it tells you how much attributed revenue you recorded for each unit of media spend. It does not subtract product costs, service delivery, management fees or refunds automatically.
 
-
-If the conversion value is an estimated lead value instead of a sale, say so. A dashboard labelled “4x ROAS” can describe different economics depending on what the numerator contains. Google's conversion-value guide explains value measurement and its use in bidding.
-
+If the conversion value is an estimated lead value instead of a sale, say so. A dashboard labelled “4x ROAS” can describe different economics depending on what the numerator contains. Google's [conversion-value guide](https://support.google.com/google-ads/answer/13064207?hl=en) explains value measurement and its use in bidding.
 
 
-### Worked example: 4x revenue ROAS, modest contribution
+#### Worked example: 4x revenue ROAS, modest contribution
 
 Hypothetical calculation, not a customer result. A shop attributes A$2,000 of revenue to A$500 of media spend. Revenue ROAS is 2,000 ÷ 500 = 4x, or 400%.
 
-
 Suppose the orders have a 30% contribution margin before advertising. That gives A$600 of contribution. Subtract A$500 media spend and A$100 remains before the management fee and other costs. The campaign's 4x revenue figure has not established a large profit.
-
 
 With that simplified margin and no other acquisition costs, media break-even revenue ROAS would be 1 ÷ 0.30, or about 3.33x. Returns, fixed fees and repeat purchases can change the business decision. Use your own accounting assumptions rather than adopting the example's margin.
 
 
-
-### Lead values need an explicit method
+#### Lead values need an explicit method
 
 For a service business, an enquiry is not completed revenue. If a documented estimate is useful, show the close rate, expected contribution and period used. For example, a hypothetical 20% close rate and A$300 contribution per customer imply A$60 expected contribution per comparable lead, before lead acquisition and handling costs.
-
 
 That estimate is only as good as the data and definition behind it. Ten spam submissions are not ten equivalent leads. Update the estimate when qualification or sales outcomes change; do not claim booked revenue from a button click.
 
 
-
-### Check the value before optimising towards it
+#### Check the value before optimising towards it
 
 - Actual sale or estimated lead value?
 - Correct amount and currency?
@@ -865,45 +736,36 @@ That estimate is only as good as the data and definition behind it. Ten spam sub
 - Conversion action and attribution window used?
 - Comparable reporting period, with conversion delay allowed?
 
-Use the tracking checklist to test the event. A value multiplied by the wrong currency or duplicated checkout event can make an unprofitable campaign look strong.
+Use the [tracking checklist](https://sitetospend.com/blog/how-conversion-tracking-works) to test the event. A value multiplied by the wrong currency or duplicated checkout event can make an unprofitable campaign look strong.
 
 
-
-### A target is not a guarantee
+#### A target is not a guarantee
 
 Value-based bidding uses the configured measurement to pursue an outcome. It cannot guarantee revenue or know your margin unless the signal and business model express what matters. Setting a very high target can restrict delivery rather than manufacture a better offer.
 
-
-Read the bidding guide before changing targets. Keep platform efficiency and full business acquisition cost as separate views.
-
+Read [the bidding guide](https://sitetospend.com/blog/what-is-smart-bidding) before changing targets. Keep platform efficiency and full business acquisition cost as separate views.
 
 
-### Make the decision with complete costs
+#### Make the decision with complete costs
 
-Include media spend, management, creative or landing-page costs where appropriate, and the team's lead-handling time. The management-cost example explains that comparison.
+Include media spend, management, creative or landing-page costs where appropriate, and the team's lead-handling time. The [management-cost example](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) explains that comparison.
 
-
-For multiple channels, reconcile unique business outcomes instead of adding every platform's attributed sales. Use our measurement plan and compare current fees before deciding whether the campaign economics support more spend.
-
-
+For multiple channels, reconcile unique business outcomes instead of adding every platform's attributed sales. Use our [measurement plan](https://sitetospend.com/blog/multi-platform-advertising) and compare [current fees](https://sitetospend.com/pricing) before deciding whether the campaign economics support more spend.
 
 ---
 
-### Article: Why Google Ads Needs a Clear Review Process
-**Category:** Getting Started | **Read Time:** 5 min read
+### [Why Google Ads Needs a Clear Review Process](https://sitetospend.com/blog/why-google-ads-is-so-hard-to-manage)
+**Category:** Getting Started | **Updated:** 2026-10-09
 **Description:** Separate delivery, search intent and measurement problems instead of changing settings blindly. Includes a five-level review and incident example.
 
-
-### One dashboard contains several different systems
+#### One dashboard contains several different systems
 
 A Google Ads campaign combines account access, billing, advertising review, targeting, auctions, website experience and conversion measurement. A problem in any layer can affect results, but the remedy is not the same in every layer.
-
 
 The difficult part is often deciding which evidence to trust and what to change first. An enabled label, an attractive headline or a high diagnostic score cannot establish a profitable customer journey.
 
 
-
-### Review five levels in order
+#### Review five levels in order
 
 - Account readiness: access, billing, verification and any restrictions.
 - Delivery: campaign dates, schedule, enabled resources and policy status.
@@ -911,32 +773,26 @@ The difficult part is often deciding which evidence to trust and what to change 
 - Destination: the promise in the ad and the action on the page.
 - Outcome: reliable conversion data and qualified customer results.
 
-Google's Search delivery troubleshooting supports the early checks. Our diagnostic checklist connects them with the website and business outcome.
+Google's [Search delivery troubleshooting](https://support.google.com/google-ads/answer/9208915?hl=en) supports the early checks. Our [diagnostic checklist](https://sitetospend.com/blog/why-your-google-ads-stop-working) connects them with the website and business outcome.
 
 
-
-### Worked example: when more settings create less clarity
+#### Worked example: when more settings create less clarity
 
 Hypothetical incident. A lead campaign shows fewer reported enquiries after a website update. In response, someone raises the budget, changes the bid strategy and rewrites all the ads on the same day.
 
-
 The form update had removed the success event. None of those advertising changes repairs the missing signal. They also make the later trend harder to interpret because several variables changed together.
-
 
 A clearer process first tests the form and tracking, records when measurement stopped, repairs the event and annotates the affected reporting period. Then it reviews whether the campaign itself needs a separate change.
 
 
-
-### Use diagnostics for questions they can answer
+#### Use diagnostics for questions they can answer
 
 Quality Score highlights components of the ad experience; it is not the auction formula or a business outcome. Ad Strength highlights asset opportunities; it does not certify serving. A keyword estimate is not actual customer demand at a guaranteed click price.
 
-
-Read Ad Rank and Quality Score and responsive ad guidance before turning a diagnostic into the sole optimisation target.
-
+Read [Ad Rank and Quality Score](https://sitetospend.com/blog/what-is-ad-rank) and [responsive ad guidance](https://sitetospend.com/blog/how-responsive-search-ads-work) before turning a diagnostic into the sole optimisation target.
 
 
-### Write down the decision, not just the new setting
+#### Write down the decision, not just the new setting
 
 - What changed in the observed problem, and when?
 - Which source and complete period support the observation?
@@ -948,33 +804,26 @@ Read Ad Rank and Quality Score and responsive ad guidance before turning a diagn
 This record is useful for human and automated management. A successful update request is not the final checkpoint; platform review and delivery must be verified where they matter.
 
 
-
-### Choose who owns the ongoing review
+#### Choose who owns the ongoing review
 
 DIY management means owning the incident process as well as the initial setup. A one-time build gives you a prepared account and paused handover, after which the ongoing work is yours. A managed plan includes monitoring and supported changes, while platform decisions and business facts still require care.
 
-
-Use the agent decision example to inspect automation, the cost comparison to value your time and management scope to choose an arrangement that fits.
-
-
+Use [the agent decision example](https://sitetospend.com/blog/how-ai-agents-work) to inspect automation, [the cost comparison](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) to value your time and [management scope](https://sitetospend.com/google-ads-management) to choose an arrangement that fits.
 
 ---
 
-### Article: Google Ads Not Running? A Diagnostic Checklist
-**Category:** Google Ads | **Read Time:** 7 min read
+### [Google Ads Not Running? A Diagnostic Checklist](https://sitetospend.com/blog/why-your-google-ads-stop-working)
+**Category:** Google Ads | **Updated:** 2026-10-08
 **Description:** Separate a campaign that cannot serve from one that gets clicks but no leads. Check billing, eligibility, keywords, bids and tracking in the right order.
 
-
-### First establish what stopped
+#### First establish what stopped
 
 “The ads stopped working” can mean no impressions, no clicks, no recorded conversions or no useful customers. Each needs a different investigation. Start with a dated observation from the platform, rather than a dashboard label alone.
-
 
 Check the account time zone and reporting delay. Compare complete days, using a period that suits your conversion cycle. An enabled campaign means it is configured to run; it does not prove that an ad entered or won an auction.
 
 
-
-### No impressions: check eligibility before rewriting creative
+#### No impressions: check eligibility before rewriting creative
 
 - Account: billing holds, suspension, advertiser verification and security review.
 - Campaign: enabled status, start and end dates, schedule, locations and budget.
@@ -982,108 +831,87 @@ Check the account time zone and reporting delay. Compare complete days, using a 
 - Keywords: approval, search demand and exclusions that could block the intended searches.
 - Bidding: limits or targets that could make the campaign too restrictive.
 
-Record the exact status and reason at each level. Google's Search delivery troubleshooting is a useful checklist, and its Ad Preview and Diagnosis tool helps check a specific search without repeatedly searching for your own ad.
+Record the exact status and reason at each level. Google's [Search delivery troubleshooting](https://support.google.com/google-ads/answer/9208915?hl=en) is a useful checklist, and its [Ad Preview and Diagnosis tool](https://support.google.com/google-ads/answer/148778) helps check a specific search without repeatedly searching for your own ad.
 
 
-
-### Worked example: enabled is not serving
+#### Worked example: enabled is not serving
 
 Hypothetical diagnostic example. A campaign has an A$30 average daily budget, is enabled and reports zero impressions across several complete days. Its only responsive search ad is disapproved.
-
 
 The confirmed obstacle is the ad's eligibility. Raising the budget or adding more keywords cannot solve that obstacle. Fix the underlying policy or destination issue, resubmit where appropriate, then check Google's resulting review and actual delivery. Do not describe a successful API update as a successful repair until the platform outcome is verified.
 
 
-
-### Impressions but few clicks: inspect the offer and intent
+#### Impressions but few clicks: inspect the offer and intent
 
 Read the actual search terms alongside the ad and destination. Are people seeking your service, or jobs, training and information you do not sell? Does the ad clearly describe the offer? Does the page confirm that promise?
-
 
 Compare trends with enough relevant observations. A low-volume campaign can produce large percentage swings from a few clicks. Do not replace all copy solely because one day's click-through rate changed. Also check whether network or device mix changed before judging the headline.
 
 
-
-### Clicks but no recorded conversions: test measurement
+#### Clicks but no recorded conversions: test measurement
 
 Complete the intended action on the website. Check that the form or checkout works and that the correct success event fires once. Verify the action and campaign goal in Google Ads. A working container snippet does not establish working conversion tracking.
 
-
-Then allow for the time customers take to act. Use the conversion tracking checklist to separate implementation failure from genuinely low conversion volume. A test visit without an eligible ad interaction is not proof of a paid-ad conversion.
-
+Then allow for the time customers take to act. Use the [conversion tracking checklist](https://sitetospend.com/blog/how-conversion-tracking-works) to separate implementation failure from genuinely low conversion volume. A test visit without an eligible ad interaction is not proof of a paid-ad conversion.
 
 
-### Conversions but poor customers: assess the definition
+#### Conversions but poor customers: assess the definition
 
 A campaign can look productive while optimising for a weak signal, such as any contact-button click. Compare recorded leads with accepted enquiries, sales and margin. If the objective is wrong, improve measurement before increasing spend.
 
-
-Location settings, an ambiguous offer or overly broad keyword intent can also attract unsuitable leads. Review campaign structure and search terms together rather than assuming every conversion has the same value.
-
+Location settings, an ambiguous offer or overly broad keyword intent can also attract unsuitable leads. Review [campaign structure](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes) and search terms together rather than assuming every conversion has the same value.
 
 
-### Keep a repair record
+#### Keep a repair record
 
 For every intervention, keep the before state, reason, API or platform response and the follow-up check. If a problem needs billing details, identity verification or website access, it requires the account owner's input; automation should surface that clearly.
 
-
-Site to Spend's managed plans provide monitoring and supported campaign adjustments. Platform approval and auction demand remain outside our control. See how AI campaign management works and how to interpret spend before treating a budget increase as the universal repair.
-
-
+Site to Spend's managed plans provide monitoring and supported campaign adjustments. Platform approval and auction demand remain outside our control. See [how AI campaign management works](https://sitetospend.com/ai-ads-management) and [how to interpret spend](https://sitetospend.com/blog/how-budget-pacing-works) before treating a budget increase as the universal repair.
 
 ---
 
-### Article: Google Ads Management Cost: Fees and Time
-**Category:** Getting Started | **Read Time:** 6 min read
-**Description:** Compare Google Ads management costs without confusing fees with media spend. Work through DIY time, flat fees and one-time setup using your own numbers.
+### [Google Ads Management Cost Calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself)
+**Category:** Getting Started | **Updated:** 2026-12-12
+**Description:** Compare DIY, Site to Spend at US$99 per month and an agency quote. Include ad spend, management fees and your own hours in the cost calculator.
 
+#### Compare the total cost, using the same scope
 
-### Compare the total cost, using the same scope
-
-Google Ads management cost has three parts: the fee for the service, the money paid for advertising and the time your team contributes. Tracking, landing-page work or creative production may be extra. Ask what is included before comparing two prices.
-
+As of 12 December 2026, Site to Spend charges US$99 a month for Google Ads management for one business. Advertising spend is separate. Compare the monthly fee, advertising budget and time each option takes. Include any extra work on tracking, landing pages or creative in your quote.
 
 An inexpensive quote can still exclude work you need. A higher fee is not evidence of better results. Compare the proposed responsibilities, who owns access, what gets measured and how you will judge the campaign after launch.
 
 
-
-### Four management models
+#### Four management models
 
 - Do it yourself: no external management fee, but you own setup, monitoring, reporting and changes.
-- Flat fee: a stated recurring charge for an agreed scope. See the Site to Spend management fee.
+- Flat fee: a stated recurring charge for an agreed scope. See the [Site to Spend management fee](https://sitetospend.com/pricing).
 - Percentage of spend: the fee changes as media spend changes; confirm any minimum charge and extra services.
 - One-time setup: pay for a build and handover, then take responsibility for ongoing work.
 
 No model guarantees profitable traffic. The useful question is whether the scope and total cost fit your business, rather than which headline fee looks smallest.
 
 
+#### When would saving time cover the fee?
 
-### Worked example: valuing DIY time
+Illustrative monthly comparison in US dollars. Suppose you plan to spend US$1,000 on ads. You value each hour of your time at US$40. You expect to spend four hours managing ads yourself or one hour reviewing ads and leads with help.
 
-Hypothetical comparison in USD, not an agency-price benchmark. A business plans US$1,000 of media spend per month and expects to spend four hours managing the account. It values that time at US$40 per hour.
+- DIY. US$1,000 in ad spend plus four hours worth US$160 comes to US$1,160 including time.
 
+- Site to Spend. US$1,000 in ad spend plus US$99 for management costs US$1,099 in cash. Add one hour worth US$40 for a total of US$1,139 including time.
 
-- DIY media spend: US$1,000.
-- Illustrative value of management time: 4 × US$40 = US$160.
-- Combined economic cost: US$1,160, before any tracking or page work.
+- Agency. Enter your quote and the time you expect to spend working with the agency. Include minimum charges when converting a percentage to a monthly fee.
 
-For a hypothetical flat management fee of US$200, with one hour still required internally, the comparable total would be US$1,240 (1,000 + 200 + 40). These assumptions are deliberately explicit. Delegating could be worth the difference if it frees useful time; it has not automatically saved money or improved conversion performance.
-
-
-Replace the sample fee with a real quote or current published plan. Use your team's actual hours. If an agency charges 15% in a quote you receive, calculate that against your planned media spend, then include the minimum fee and any tax instead of assuming 15% is the whole bill.
+Here the three hours saved are worth US$120. After the US$99 fee, the difference is US$21. If you saved only two hours at US$40 each, the fee would exceed the value of that time by US$19. Compare [who does what under each option](https://sitetospend.com/blog/ai-google-ads-manager-vs-agency) before estimating the hours.
 
 
+#### How much would a new customer cost?
 
-### Calculate acquisition cost from qualified outcomes
-
-Suppose total media and management cost is US$1,240 and the campaign produces eight qualified leads. The combined cost per qualified lead is US$155. If two become customers, acquisition cost is US$620. Whether that works depends on contribution margin, retention and your cash flow.
-
+Suppose the US$1,099 in ad spend and management fees produces eight qualified leads. That works out to US$137.38 per qualified lead, rounded to cents. If two become paying customers, each costs US$549.50 to acquire before owner time. Compare that with the margin you expect from a customer.
 
 Google Ads' platform CPA commonly uses advertising cost and measured conversions. Your business decision also needs the management fee and real lead quality. Keep both views so the platform's optimisation metric does not obscure your economics.
 
 
-
-### Questions to ask before paying
+#### Questions to ask before paying
 
 - Is this setup only or ongoing management?
 - Who holds administrator access to the advertising account?
@@ -1092,48 +920,42 @@ Google Ads' platform CPA commonly uses advertising cost and measured conversions
 - How are account restrictions and ads that stop delivering surfaced?
 - What evidence will support keyword, creative or budget changes?
 
-Use conversion testing and the delivery checklist to make those questions concrete.
+Use [conversion testing](https://sitetospend.com/blog/how-conversion-tracking-works) and the [delivery checklist](https://sitetospend.com/blog/why-your-google-ads-stop-working) to make those questions concrete.
 
 
+#### Know what Site to Spend offers
 
-### Know what Site to Spend offers
+Site to Spend manages Google Ads for one business workspace. The [pricing page](https://sitetospend.com/pricing) explains the monthly fee, how ad-spend credit works and which account terms apply.
 
-Site to Spend manages Google Ads for one business workspace. The pricing page explains the monthly fee, how ad-spend credit works and which account terms apply.
-
-
-Google's guide to managing spend explains platform budget limits. Our small business management overview explains the practical work around those limits.
-
-
+Google's [guide to managing spend](https://support.google.com/google-ads/answer/1704424?hl=en) explains platform budget limits. Our [small business management overview](https://sitetospend.com/google-ads-management) explains the practical work around those limits.
 
 ---
 
-### Article: Small Business Google Ads: A First Review
-**Category:** Getting Started | **Read Time:** 5 min read
-**Description:** Review offer, location, lead quality and budget before scaling a small-business campaign. Includes a worked example using transparent assumptions.
+### [Google Ads Budgets for Small Businesses](https://sitetospend.com/blog/why-small-businesses-lose-on-google-ads)
+**Category:** Getting Started | **Updated:** 2026-12-12
+**Description:** Work backwards from the customers you can serve and the price you can pay per sale. Estimate a Google Ads budget and check your first leads.
+
+#### How much should a small business spend on Google Ads?
+
+Start with the number of new customers you can serve this month. Multiply it by what you can afford to pay to acquire one customer, then subtract management fees and other acquisition costs. Treat the smaller of that figure and the cash you can risk on a test as your advertising limit. You could spend it without making a sale.
+
+Example using assumed numbers. If you can accept four more jobs and can afford US$100 to win each one, your monthly allowance is US$400. After a US$99 management fee, that leaves US$301 for advertising before other costs. If you close one in four qualified enquiries, you need 16 enquiries for four jobs at that rate. US$301 divided by 16 gives a target of about US$18.81 in ad spend per qualified enquiry.
+
+Check those assumptions against a real job. A [plumber](https://sitetospend.com/blog/google-ads-for-plumbers) may lose calls outside dispatch hours. An [electrician](https://sitetospend.com/blog/google-ads-for-electricians) may spend time quoting work that never proceeds. A [dental practice](https://sitetospend.com/blog/google-ads-for-dentists) may run out of available appointments. Each changes the number of customers you can win from the same spend.
+
+See what happened when [we tested Google Search on a small budget](https://sitetospend.com/blog/google-ads-small-budget-test). Google explains how [campaign spending limits](https://support.google.com/google-ads/answer/1704424?hl=en) work. An average daily budget can vary from actual daily spend.
 
 
-### A small budget needs a specific offer
+#### What if the cheapest clicks bring fewer leads?
 
-A small business can lose money when its campaign describes a broad industry instead of the service it actually sells. High search volume, low estimated CPC or an impressive-looking ad are not enough. Ask whether the searcher is a plausible customer and whether the destination can turn that interest into a useful action.
+Illustrative example. Campaign A spends US$200 for 100 clicks and two accepted enquiries. Campaign B spends US$200 for 40 clicks and four accepted enquiries.
 
-
-Start with one offer, the area you serve and a measured enquiry or sale. This makes the first review understandable. It also avoids treating every click as equally valuable.
-
-
-
-### Worked example: the cheapest clicks are not the best customers
-
-Hypothetical comparison, not a benchmark. Campaign A spends A$200 for 100 clicks and two accepted enquiries. Campaign B spends A$200 for 40 clicks and four accepted enquiries.
-
-
-A has A$2 CPC and A$100 cost per accepted enquiry. B has A$5 CPC and A$50 cost per accepted enquiry. Judging by click price alone favours A; judging by the defined business action favours B.
-
+Campaign A pays US$2 per click and US$100 per accepted enquiry. Campaign B pays US$5 per click and US$50 per accepted enquiry. Campaign B gets twice as many useful leads for the same money.
 
 This example assumes comparable enquiries and correct measurement. It does not show that any real keyword, industry or platform will produce those rates. Actual customer value and close rate still decide whether either option is affordable.
 
 
-
-### Check the six common gaps
+#### Check the six common gaps
 
 - Offer: ads mention a service or price the business cannot fulfil.
 - Intent: queries concern jobs, training, research or another product.
@@ -1142,57 +964,45 @@ This example assumes comparable enquiries and correct measurement. It does not s
 - Measurement: a page view or failed form is counted as a lead.
 - Follow-up: suitable enquiries arrive but nobody responds promptly.
 
-The structure guide, negative keyword checks and page review help make these checks practical.
+The [structure guide](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes), [negative keyword checks](https://sitetospend.com/blog/negative-keywords-explained) and [page review](https://sitetospend.com/blog/landing-page-conversion-rate-optimisation) help make these checks practical.
 
 
-
-### Do not fragment the first experiment unnecessarily
+#### Do not fragment the first experiment unnecessarily
 
 Many tiny campaigns, channels and creative variants can leave little evidence for any decision. Separate campaigns when the budget, service area or goal needs independent control. Use relevant ad groups for related searches and messages.
-
 
 There is no universal minimum budget that makes every business viable. Use the expected click costs, your risk allowance and the outcome you can afford. Avoid spending beyond that allowance just to hit an arbitrary conversion count.
 
 
+#### Account for the full economics
 
-### Account for the full economics
+Media spend is not the only cost. Management, setup, website work and lead-handling time can affect acquisition cost. Use [the management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) and [margin-aware ROAS](https://sitetospend.com/blog/understanding-roas) rather than assuming revenue attributed to ads is profit.
 
-Media spend is not the only cost. Management, setup, website work and lead-handling time can affect acquisition cost. Use the cost worksheet example and margin-aware ROAS rather than assuming revenue attributed to ads is profit.
-
-
-Google's ROI guide describes considering revenue and costs. Use your business's actual margins and sale outcomes, with a clear reporting period.
+Google's [ROI guide](https://support.google.com/google-ads/answer/1722066?hl=en) describes considering revenue and costs. Use your business's actual margins and sale outcomes, with a clear reporting period.
 
 
-
-### Scale after the journey is verified
+#### Scale after the journey is verified
 
 Before increasing the budget, confirm ad eligibility, relevant traffic, a working success event and acceptable customer economics. Review complete periods and conversion delay; a quiet afternoon or a handful of clicks is not enough to establish a lasting trend.
 
-
-Site to Spend's small business management prepares and monitors supported campaign resources. You still supply accurate facts, a fulfilable offer and the account or website actions that cannot be automated.
-
-
+Site to Spend's [small business management](https://sitetospend.com/google-ads-management) prepares and monitors supported campaign resources. You still supply accurate facts, a fulfilable offer and the account or website actions that cannot be automated.
 
 ---
 
-### Article: Small Budget Google Ads Campaign Structure
-**Category:** Google Ads | **Read Time:** 6 min read
+### [Small Budget Google Ads Campaign Structure](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes)
+**Category:** Google Ads | **Updated:** 2026-12-12
 **Description:** Build a Google Ads structure around intent, service and landing page without fragmenting a small budget. Includes a worked local-service example.
 
-
-### Structure should support a decision
+#### Structure should support a decision
 
 A Google Ads account is organised into campaigns, ad groups, keywords, ads and assets. Campaigns hold controls such as budget and targeting. Ad groups bring a related set of searches and messages together. Separate things when you need a different decision; keep them together when the goal and message are genuinely shared.
-
 
 There is no universal correct number of campaigns or keywords. A tiny budget split across many campaigns can make each harder to assess. A catch-all ad group can make it difficult to write a useful, specific ad. Aim for understandable intent and enough data to learn.
 
 
-
-### Worked example: two services in one city
+#### Worked example: two services in one city
 
 Hypothetical structure, not a result. A Brisbane business repairs residential leaks and installs hot-water systems. Both services use the same enquiry goal, but they have different landing pages and messages.
-
 
 - Campaign: Brisbane residential plumbing, with a single initial budget.
 - Ad group 1: leak-repair searches, ads about leak repair, destination on the leak-repair page.
@@ -1201,69 +1011,267 @@ Hypothetical structure, not a result. A Brisbane business repairs residential le
 If the business later needs a protected installation budget or different service area, that is a reason to split campaigns. It is not necessary to create a separate campaign for every spelling variation or suburb on day one.
 
 
-
-### Keep a keyword-to-page map
+#### Keep a keyword-to-page map
 
 For each theme, record the service sold, the searcher's likely intent, destination and success action. For example: “hot-water installation” → installation service → installation page → successful quote request.
-
 
 A keyword such as “plumbing apprenticeship” fails the offer test for this business. High volume or a low estimated click price does not make it useful. Review the real search terms after launch because the selected keyword and actual search are not always the same.
 
 
+#### Use match types as controls, not guarantees
 
-### Use match types as controls, not guarantees
-
-Exact match can include searches with the same meaning or intent; it is not restricted to a literal string. Phrase and broad match expand the matching scope differently. Read Google's keyword matching guidance before assuming an exact keyword prevents all irrelevant traffic.
-
+Exact match can include searches with the same meaning or intent; it is not restricted to a literal string. Phrase and broad match expand the matching scope differently. Read Google's [keyword matching guidance](https://support.google.com/google-ads/answer/7478529?hl=en) before assuming an exact keyword prevents all irrelevant traffic.
 
 Choose match types alongside your conversion signal, budget and ability to review queries. For a narrow service with limited data, start with a small, relevant set you can inspect. Broad match requires particular care with goals and ongoing review; it is not a substitute for knowing what the business sells.
 
 
-
-### Negatives should exclude unsuitable intent
+#### Negatives should exclude unsuitable intent
 
 Negative keywords are useful for searches you cannot serve, such as training or employment if you only sell repairs. Check their matching behaviour before applying a broad shared list. A negative that is too general can block a legitimate service enquiry.
 
-
-Document why you exclude a term. For a business that repairs a particular brand, excluding that brand just because some searches concern spare parts can remove useful customers as well. See our negative keyword guide for the matching details.
-
+Document why you exclude a term. For a business that repairs a particular brand, excluding that brand just because some searches concern spare parts can remove useful customers as well. See our [negative keyword guide](https://sitetospend.com/blog/negative-keywords-explained) for the matching details.
 
 
-### Separate reporting when intent changes
+#### Separate reporting when intent changes
 
 Someone searching your business name already knows you. Someone comparing providers may not. If you run brand activity, review it separately so it does not hide the cost of acquiring a new customer. Similarly, report different networks and services clearly before drawing conclusions from a blended total.
-
 
 Do not force a structure change just to make a chart cleaner. Check whether the separation improves budget control, targeting, the message or interpretation of results.
 
 
+#### Measure the action, then improve the structure
 
-### Measure the action, then improve the structure
+After you verify [conversion tracking](https://sitetospend.com/blog/how-conversion-tracking-works), compare the cost per accepted enquiry for each ad group. If leak repairs get cheaper clicks but most callers are outside Brisbane, check the locations and search terms before shifting budget away from installations. Our [first Google Ads review for small businesses](https://sitetospend.com/blog/why-small-businesses-lose-on-google-ads) shows how to compare two groups with different click costs and lead quality.
 
-Before assessing an ad group, verify its conversion tracking. A strong click-through rate with no qualified enquiries is not enough. Review the ad, query and page as a sequence, then make a change with a clear reason and follow-up period.
-
-
-Google's account organisation guide explains the hierarchy. For practical budget checks, use our pacing example. Site to Spend's Google Ads management prepares a campaign around your confirmed business information and lets you inspect it before deployment.
-
-
+Google's [account organisation guide](https://support.google.com/google-ads/answer/2375470?hl=en) explains the hierarchy. For practical budget checks, use [our pacing example](https://sitetospend.com/blog/how-budget-pacing-works). Site to Spend's [Google Ads management](https://sitetospend.com/google-ads-management) prepares a campaign around your confirmed business information and lets you inspect it before deployment.
 
 ---
 
-### Article: Landing Page CRO: A Practical Conversion Check
-**Category:** Platform | **Read Time:** 5 min read
+### [Our A$154 Google Ads test spent A$3.95](https://sitetospend.com/blog/google-ads-small-budget-test)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** A seven-day Google Search test earned 16 impressions and one click. See our ad copy, keyword changes and how we checked delivery before judging the offer.
+
+#### Did the campaign reach enough people to judge the offer?
+
+No. We used Site to Spend to advertise our own free Google ad preview for seven days. Google reported 16 impressions, one click at A$3.95 and no conversions. That single click tells us very little about what a small business would pay for ongoing management.
+
+We ran Google Search from 29 November to 5 December 2026, Sydney time. We set a total media budget of A$154, equivalent to A$22 a day over seven days. The subscription in the ad was priced in US dollars. All campaign costs below are in Australian dollars.
+
+
+#### What did we advertise?
+
+Our website lets a visitor [preview a Search ad from their own website](https://sitetospend.com/#build-my-ads) before deciding whether to save it. We used that sequence to write these assets for the responsive search ad that received the click.
+
+
+- Headline “See Your Ad Before You Sign Up”
+
+- Description “See a free Google ad draft written for your website. Sign up to save your ad.”
+
+- Alternative description “Get a preview free. Google Ads management is US$99/month. Advertising spend is separate.”
+
+
+Google combines [responsive search ad assets](https://sitetospend.com/blog/how-responsive-search-ads-work). The asset list alone cannot tell us which combination the visitor saw.
+
+
+#### What changed on 29 November?
+
+With owner approval, our campaign agent added three phrase-match keywords at an A$4.40 maximum cost per click. We wanted to test whether searches for an ad generator could reach people interested in a free draft. The total budget stayed at A$154.
+
+Google Ads keyword results for the seven days
+
+Keyword | Impressions | Clicks |
+
+
+ad copy generator | 0 | 0 |
+
+ai ad generator | 0 | 0 |
+
+google ads for ecommerce | 0 | 0 |
+
+google advertising company | 16 | 1 |
+
+
+The existing keyword “google advertising company” accounted for every impression. The only click came on 3 December. A keyword is the targeting rule in our account. It does not tell us exactly what someone typed.
+
+
+#### What would we check before spending more?
+
+
+- Delivery. We used about 2.6% of the cap. Raising that cap alone would leave the keyword bids and targeting unchanged. Check the [Google Search delivery diagnostics](https://support.google.com/google-ads/answer/9208915?hl=en) for eligibility, search volume and auction constraints. These results alone cannot isolate the cause.
+
+- Intent. A person looking for an advertising company might want ongoing management. Someone looking for an ad generator may just want copy. Keep those groups separate and compare the number of actual previews and saved drafts for each.
+
+- Measurement. Our website recorded five visible sessions carrying the campaign tag during those dates. None submitted a website. A tagged link can be opened repeatedly or shared. We cannot turn those five sessions into five paid clicks or identify which visit belonged to the click.
+
+
+For your own test, first [check the conversion action](https://sitetospend.com/blog/how-conversion-tracking-works), then choose a [campaign structure that separates buyer needs](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes). Decide what would justify another test before increasing the budget.
+
+Sources and scope. Site to Spend’s own Google Ads campaign, keyword and ad reports, our dated change record and first-party session totals, reviewed 12 December 2026. This is one internal experiment. Results include no customer accounts and provide no forecast for another business.
+
+---
+
+### [AI Google Ads Manager vs Agency vs DIY](https://sitetospend.com/blog/ai-google-ads-manager-vs-agency)
+**Category:** Platform | **Updated:** 2026-12-12
+**Description:** Compare Google Ads management fees, owner time, approvals and account control. Use three questions to decide which tasks you want to delegate.
+
+#### Who should manage your Google Ads?
+
+Manage Google Ads yourself if you have time to review search terms, tracking and budgets. Consider AI management for repeatable campaign work when someone in your business can check the offer and follow up leads. Ask an agency for a proposal if you need a dedicated specialist to coordinate work across your website, sales team and ad accounts.
+
+Agencies can also use AI. The practical difference is which decisions and deliverables your agreement covers. We sell Site to Spend, the AI management option in this comparison.
+
+
+#### Give each option the same brief
+
+Suppose your business can take five more local installation jobs next month. You want quote requests from two suburbs and you already have a page describing the service.
+
+- DIY. You research keywords, write the ad, test the quote form and review lead quality. Include time to investigate quiet campaigns and failed tracking.
+
+- Site to Spend. US$99 a month covers Google Ads management for one business workspace. You confirm the services, locations and budget. The platform prepares ads and keywords, monitors delivery and records [supported campaign changes](https://sitetospend.com/blog/how-ai-agents-work). You may need to install a website tag.
+
+- Agency. Ask for an itemised quote. Check whether it includes a landing page, booking integration, lead review and a named contact. Ask how often someone will discuss the quality of enquiries with you.
+
+
+#### Compare time and cash separately
+
+Assume the same US$1,000 monthly ad spend under each option. DIY would cost US$1,000 before time and other expenses. With Site to Spend the equivalent is US$1,099. At US$40 an hour, the management fee is worth about two hours and 29 minutes. Enter an agency quote and your own time estimates in the [management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself).
+
+
+#### Ask three questions before you commit
+
+- Who approves the initial campaign, and which later changes can happen automatically?
+
+- Where can I check a change? Compare a sample record with [Google Ads Change history](https://support.google.com/google-ads/answer/2454137?hl=en) when you have account access.
+
+- Who controls the ad account if I leave, and what cancellation costs could apply? Review [Site to Spend’s early exit terms for customer-controlled accounts](https://sitetospend.com/terms-of-service#early-exit).
+
+[Generate a free ad preview](https://sitetospend.com/#build-my-ads) and compare it with a draft you would approve yourself. Saving a draft requires an account. You choose the advertising budget and approve launch separately.
+
+---
+
+### [Google Ads for Plumbers Who Want Booked Jobs](https://sitetospend.com/blog/google-ads-for-plumbers)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** Plan a leak repair campaign around dispatch hours and travel time. Check sample ads, exclude training searches and work out ad spend per booked job.
+
+#### Which plumbing jobs can you take this week?
+
+Start your Google Search campaign with a job your crew can actually book. For a plumber with two weekday appointments left, scheduled leak repairs may be a better offer than an emergency callout. Check your dispatch calendar, travel time and the hours someone answers the phone before you buy a click.
+
+
+#### Draft a leak repair ad group
+
+Example for a residential plumber. Try searches such as “leaking pipe repair near me” and “plumber for leaking tap”. Send both to the repair page if that page covers both jobs. Keep drain clearing separate if it needs a different crew or booking process.
+
+- Headlines · Residential Leak Repairs · Book a Weekday Visit · Check Your Suburb
+
+- Description · Tell us where the leak is and your suburb. Request a weekday visit from our team.
+
+- Landing page · Show suburbs, appointment hours and any callout fee before the request form.
+
+[Preview a Google ad from your plumbing website](https://sitetospend.com/#build-my-ads). Check that every availability claim matches what the dispatcher can offer. Remove any unsupported arrival time before approving the ad and budget.
+
+
+#### Protect the travel budget
+
+A suburb across a bridge can cost more to reach than one further along your usual route. Mark the places you can reliably serve and compare them with Google’s [location options](https://support.google.com/google-ads/answer/1722043?hl=en). Location signals can be imprecise. Confirm the service postcode on the form or during the call. [Compare what a booking is worth in two suburbs](https://sitetospend.com/blog/google-ads-for-local-businesses) before extending your route.
+
+Review training searches for possible exclusions such as “plumbing courses” and “plumbing apprenticeship”. Avoid excluding “cost” if customers often ask for an estimate. Check [negative keyword matching](https://sitetospend.com/blog/negative-keywords-explained) before applying a list to every campaign.
+
+
+#### What did each booking cost?
+
+Suppose US$240 of ad spend generates eight enquiries. Five are in the service area and three book a visit. The cost rises from US$30 per enquiry to US$48 per local enquiry and US$80 per booked visit, before management fees. Record missed calls, out-of-area jobs and unavailable slots separately. A full calendar and a poor search match need different fixes.
+
+---
+
+### [Google Ads for Electricians to Win Local Jobs](https://sitetospend.com/blog/google-ads-for-electricians)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** Build a Google Search campaign for electrical installation quotes. Separate supply searches from installation work and compare quotes with won jobs.
+
+#### What counts as a useful quote request?
+
+An electrician who installs ceiling fans can attract people shopping for fans, looking for work or ready to hire an installer. Start with one installation ad group. Decide whether you install customer-supplied fans, supply your own or offer both. That choice affects the searches you want and the questions you ask.
+
+
+#### Match the search to the work
+
+- “Electrician to fit a ceiling fan” is a good candidate for an installation ad. Send it to the fan installation page.
+
+- “Ceiling fan installation cost” may come from a buyer comparing quotes. Explain what affects the price and how to request an estimate.
+
+- “Buy ceiling fan online” suggests a retail purchase. If you only install fans, consider excluding this specific query after reviewing actual searches.
+
+Check for apprenticeships and training queries too. Excluding “supply” everywhere could block “supply and install ceiling fan”. Review Google’s [negative keyword rules](https://support.google.com/google-ads/answer/2453972?hl=en) first.
+
+
+#### Give the estimator a useful brief
+
+Example headlines · Ceiling Fan Installation · Request a Fitting Quote
+
+Example description · Tell us your suburb, how many fans you need fitted and whether you have them already.
+
+Ask for those details on the form. Distinguish a new installation from a replacement. Use the [service area and callback checklist](https://sitetospend.com/blog/google-ads-for-local-businesses) to route requests to the right crew. Make it clear whether the customer is requesting a quote or booking a confirmed visit. [Try your electrical services page in the free preview](https://sitetospend.com/#build-my-ads) and check any licence, price and availability claims before approval.
+
+
+#### Follow a quote through to acceptance
+
+For example, US$360 in ad spend might produce 12 requests, six quotes and two accepted jobs. That is US$30 per request, US$60 per quote and US$180 per win before fees. Compare the last figure with the margin left after materials, labour and travel.
+
+If customers take two weeks to decide, review requests from the same fortnight after they have had time to respond. Keep urgent callouts in a [separate campaign](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes) if they need different hours or an independent budget.
+
+---
+
+### [Google Ads for Dentists With Open Appointments](https://sitetospend.com/blog/google-ads-for-dentists)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** Match dental practice ads to available appointments. Review sample headlines, check third-party booking flows and count attended new visits.
+
+#### Start with the appointment book
+
+For a dental practice accepting new patients, check the next available appointment before choosing Google Ads keywords. A practice with weekday openings next month can promote routine bookings. A search for a same-day appointment needs a different offer and an up-to-date answer from reception.
+
+
+#### Plan one new patient ad group
+
+Use service and location searches such as “dentist accepting new patients” or “dental practice near me”. Review “dental assistant jobs” and “dental school admissions” as possible exclusions. Check whether the practice actually accepts school-age patients before excluding a general word like “school”.
+
+- Headlines · New Patient Appointments · View Practice Hours
+
+- Description · Find directions and practice hours. Contact reception to request a visit.
+
+- Destination · Use a public practice page with contact details, location and a clear booking route.
+
+[Preview an ad using your public practice website](https://sitetospend.com/#build-my-ads). Keep private booking links and patient records out of the preview. Ask the practice manager to check availability, fees and wording before launch.
+
+
+#### Test the handover to the booking system
+
+- On a phone, follow the appointment link from the public page. Check that the correct practice location opens.
+
+- Use the booking provider’s test flow. Check whether a person can return without completing a booking. Label a click to the booking provider separately from a confirmed appointment.
+
+- If you cannot verify a booking completion, report outbound clicks separately and review aggregate appointment counts with reception. See the [conversion testing checklist](https://sitetospend.com/blog/how-conversion-tracking-works).
+
+Keep patient details and reasons for visits out of analytics events and URLs. Review Google’s [personalised advertising restrictions](https://support.google.com/adspolicy/answer/143465?hl=en) before choosing audiences. Avoid building audiences around a person’s health information.
+
+
+#### Compare confirmed and attended visits
+
+For an illustrative US$300 in ad spend with six attributable bookings and five attended first visits, each booking costs US$50 and each attended visit costs US$60 before fees. Count a rescheduled appointment once and allow time for the new date to pass before assessing attendance.
+
+---
+
+### [Landing Page CRO: A Practical Conversion Check](https://sitetospend.com/blog/landing-page-conversion-rate-optimisation)
+**Category:** Platform | **Updated:** 2026-10-09
 **Description:** Check the promise, mobile journey, form and measurement before rewriting every ad. Includes a worked mobile example and an interpretable test plan.
 
-
-### The landing page must finish the promise in the ad
+#### The landing page must finish the promise in the ad
 
 A click brings a visitor to the destination; it is not yet an enquiry or sale. The page should confirm the service, audience, area and conditions that persuaded the visitor to click, then provide a working next action.
-
 
 Conversion rate depends on the offer, intent and action being measured. Avoid treating an industry average or a page-speed statistic as a guaranteed target for your business. Begin by inspecting the real journey on the devices your visitors use.
 
 
-
-### A first review on your phone
+#### A first review on your phone
 
 - Does the headline confirm the specific service advertised?
 - Are area, price conditions and availability understandable?
@@ -1275,11 +1283,9 @@ Conversion rate depends on the offer, intent and action being measured. Avoid tr
 Trust information should be real: contact details, verifiable reviews and evidence for claims. An invented testimonial is not a CRO improvement. A visitor should be able to understand who fulfils the offer.
 
 
-
-### Worked example: a mobile form that cannot finish
+#### Worked example: a mobile form that cannot finish
 
 Hypothetical diagnostic example. A repair ad promises an online quote, but the mobile page has a fixed banner covering the Submit button. A button-click event records some attempts as conversions even though the form never succeeds.
-
 
 - Repair the layout so the form can be completed.
 - Test required fields, error states and accepted submission.
@@ -1289,63 +1295,49 @@ Hypothetical diagnostic example. A repair ad promises an online quote, but the m
 Changing a headline or increasing a bid does not fix this incident. Correcting measurement may reduce the reported conversion count while making the business outcome more trustworthy.
 
 
-
-### Separate message, usability and measurement
+#### Separate message, usability and measurement
 
 A message mismatch sends the right person to an unclear offer. A usability problem prevents action even when the offer is understood. A measurement problem records the journey incorrectly. Test each before assuming that all low-conversion traffic comes from weak copy.
 
-
-Google's landing-page explanation describes relevance and usability. Our conversion checklist covers the difference between a click and success.
-
+Google's [landing-page explanation](https://support.google.com/google-ads/answer/14086?hl=en) describes relevance and usability. Our [conversion checklist](https://sitetospend.com/blog/how-conversion-tracking-works) covers the difference between a click and success.
 
 
-### Make a page experiment interpretable
+#### Make a page experiment interpretable
 
 Write one question: for example, whether clarifying the service area increases accepted quote requests. Preserve the conversion definition and comparable traffic where practical. Record the change date and allow enough observations before deciding.
-
 
 A hypothetical page with three enquiries from 50 visitors has a 6% observed conversion rate; one more enquiry would make it 8%. That sensitivity illustrates why a small sample should not support a sweeping promise of improvement.
 
 
-
-### Inspect loading and destination behaviour
+#### Inspect loading and destination behaviour
 
 Check the actual expanded destination, redirects, error status and mobile rendering. Test under representative connection conditions and remove unnecessary blocking work where you can. Page speed matters to usability, but there is no universal fixed percentage of sales recovered by removing one second.
 
-
-Use Google's landing-page report guidance alongside ad-quality diagnostics. Review the keyword-to-page map and campaign management scope so page improvements serve the same business goal as the ads.
-
-
+Use Google's [landing-page report guidance](https://support.google.com/google-ads/answer/7543502?hl=en) alongside [ad-quality diagnostics](https://sitetospend.com/blog/what-is-ad-rank). Review the [keyword-to-page map](https://sitetospend.com/blog/google-ads-campaign-structure-mistakes) and [campaign management scope](https://sitetospend.com/google-ads-management) so page improvements serve the same business goal as the ads.
 
 ---
 
-### Article: Facebook Ads for Small Business: A Test Plan
-**Category:** Getting Started | **Read Time:** 5 min read
+### [Facebook Ads for Small Business: A Test Plan](https://sitetospend.com/blog/facebook-ads-for-small-business)
+**Category:** Getting Started | **Updated:** 2026-11-25
 **Description:** Plan a Meta ad around a useful outcome, suitable creative and working measurement. Includes a service-business example and lead-quality review.
 
-
-### Give a browsing audience a clear reason to act
+#### Give a browsing audience a clear reason to act
 
 A Meta ad can introduce an offer while someone browses Facebook or Instagram. It needs to explain what is offered, who it suits and what happens next. A visually polished image with no clear offer can attract attention without producing a useful customer.
-
 
 Start with a business outcome and a destination or enquiry process. Choose the objective and available optimisation settings that fit that outcome. Paying for traffic alone is not proof that the campaign is being optimised for qualified enquiries.
 
 
-
-### Worked example: a useful service enquiry
+#### Worked example: a useful service enquiry
 
 Hypothetical creative brief, not a performance claim. A business offers garden maintenance in a defined local area and accepts quote requests. Its ad can show the actual type of work, describe the area and invite a quote request.
 
-
 The destination should confirm the service and ask enough information to decide whether the enquiry can be served. “Guaranteed Same-Day Service” is unsuitable unless the business can genuinely fulfil and qualify that promise.
-
 
 Use real business photography where available, or accurately reviewed generated imagery. Do not imply an AI-generated project is a completed customer job. Avoid invented before-and-after results and unsupported customer quotes.
 
 
-
-### Prepare the placement and the next action together
+#### Prepare the placement and the next action together
 
 - Offer and service area.
 - Audience hypothesis permitted by platform rules.
@@ -1354,36 +1346,69 @@ Use real business photography where available, or accurately reviewed generated 
 - Working website form, booking path or supported lead form.
 - A person responsible for responding to the enquiry.
 
-Meta's lead-generation guide discusses supported enquiry approaches. Check current account capabilities and rules rather than assuming one configuration works for every business or category.
+Meta's [lead-generation guide](https://about.fb.com/ltam/wp-content/uploads/sites/14/2023/11/LeadGenerationGuide.pdf) discusses supported enquiry approaches. Check current account capabilities and rules rather than assuming one configuration works for every business or category.
 
 
-
-### Measure accepted leads as well as submissions
+#### Measure accepted leads as well as submissions
 
 Test the actual success event and the intended account or dataset. If more than one integration sends the same logical action, check for duplicate reporting. Respect consent and data-handling requirements; a server integration does not remove those obligations.
-
 
 Keep a record of whether a submitted lead fits the service and can be contacted. A cheap form submission that cannot be served is different from an accepted enquiry. Review the full journey before crediting creative for a low reported cost.
 
 
-
-### Worked calculation: volume can conceal quality
+#### Worked calculation: volume can conceal quality
 
 Hypothetical calculation. At A$180 spend and 18 submissions, cost per submission is A$10. If six submissions are accepted enquiries, cost per accepted enquiry is A$30. If two become customers, media acquisition cost is A$90 per customer, before other costs.
-
 
 Use your real records and conversion delay. This is a way to compare definitions, not an expected result for garden maintenance or Meta advertising.
 
 
-
-### Review a test before expanding it
+#### Review a test before expanding it
 
 Check whether the audience, offer and response process fit. Change a specific element with a documented reason, then observe qualified outcomes. A few days of low-volume results do not justify replacing every asset or assuming all audiences are exhausted.
 
+Read [the creative brief checklist](https://sitetospend.com/blog/how-ai-writes-your-ad-copy), [destination checks](https://sitetospend.com/blog/landing-page-conversion-rate-optimisation) and [cross-channel measurement](https://sitetospend.com/blog/multi-platform-advertising). See the [Google Ads management plan](https://sitetospend.com/pricing) for the services Site to Spend offers new customers.
 
-Read the creative brief checklist, destination checks and cross-channel measurement. See the Google Ads management plan for the services Site to Spend offers new customers.
+---
+
+### [Google Ads for Local Businesses](https://sitetospend.com/blog/google-ads-for-local-businesses)
+**Category:** Google Ads | **Updated:** 2026-12-12
+**Description:** Choose suburbs by travel time and job margin. Compare two service areas, route calls and forms to the right person and measure booked work.
+
+#### Which suburbs should you advertise in?
+
+Start with one service, the areas where you can deliver it profitably and the hours someone can respond. Before launching Google Search ads, check the travel time from your usual route at the time of day you expect to do the work. Two customers the same distance away can have very different costs.
 
 
+#### Compare two jobs on the same map
+
+Illustrative example for a Sydney trades business. A repair leaves A$120 after parts and on-site labour. The owner wants A$50 left after travel and advertising. That leaves A$70 per job to cover both. Assume travel costs A$60 an hour including the vehicle and paid driving time.
+
+- Suburb A. A 20-minute round trip costs A$20. The business can spend up to A$50 in ads per booked repair.
+
+- Suburb B. A 60-minute round trip costs A$60. Only A$10 remains for ads per booked repair.
+
+If one in four enquiries becomes a paid repair, the ad spend limits are A$12.50 per enquiry in A and A$2.50 in B. At A$8 per enquiry, test A first. Consider B on a day when two jobs can share the trip. Recalculate with actual bookings and allow for management fees and overheads before treating any balance as profit.
+
+Review [Google’s location options](https://support.google.com/google-ads/answer/1722043?hl=en). A local shop may want to reach people nearby. A landlord arranging work from another city may still be a good customer for a local trade. Google uses approximate location signals, so confirm where the job is needed.
+
+
+#### Where should calls and forms go?
+
+- During business hours. Route calls to the person who can confirm a suburb and an available slot. If they miss a call, assign the callback to one person. Check the hours on your [Google Ads call assets](https://support.google.com/google-ads/answer/2453991?hl=en).
+
+- After hours. Offer a quote form with the service, job postcode and preferred contact time. Give a realistic reply window. Send requests to a monitored inbox and check that the next shift sees them.
+
+- Before spending. Test the phone link and submit one form on a mobile. Match the test to the callback list. If a customer calls after submitting, count one booking. Keep phone numbers and addresses out of analytics events.
+
+
+#### Choose a test for your business
+
+Use the [plumbing dispatch example](https://sitetospend.com/blog/google-ads-for-plumbers) for callouts, the [electrical quote checklist](https://sitetospend.com/blog/google-ads-for-electricians) for scheduled work or the [dental booking guide](https://sitetospend.com/blog/google-ads-for-dentists) for a practice where customers travel to you.
+
+Set a [small business advertising budget](https://sitetospend.com/blog/why-small-businesses-lose-on-google-ads) and use the [management cost calculator](https://sitetospend.com/blog/true-cost-of-managing-google-ads-yourself) with amounts in US dollars. Check whether ads actually reach buyers before judging the offer. Our [seven-day Google Ads test](https://sitetospend.com/blog/google-ads-small-budget-test) shows how little of a budget can be spent.
+
+[Preview a Google ad from your website](https://sitetospend.com/#build-my-ads). Check the service area and reply times against the schedule your team can cover.
 
 ---
 

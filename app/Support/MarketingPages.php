@@ -217,7 +217,7 @@ HTML;
             'intro' => 'Site to Spend manages Google Ads for one small business website. We research keywords, write your ads and monitor campaign spend and tracked enquiries. You approve the campaign and set a separate advertising budget before launch.',
             'content' => self::firstMonthComparison($monthlyPriceCents).<<<'HTML'
 <h2>Who is this service for?</h2>
-<p>It fits a small business with a website, a product or service people search for, and a way to track an enquiry, booking or sale. A local plumber, for example, can target the suburbs they serve and count completed quote requests. You need someone who can follow up on those enquiries.</p>
+<p>It fits a small business with a website, a product or service people search for, and a way to track an enquiry, booking or sale. A local plumber, for example, can target the suburbs they serve and count completed quote requests. You need someone who can follow up on those enquiries. See <a href="/blog/google-ads-for-local-businesses">how to choose locations, hours and jobs for a local campaign</a>.</p>
 <h2>What does the monthly management fee cover?</h2>
 <ul>
 <li><strong>Before launch</strong> we use your website and confirmed business details to research keywords, write ad copy and prepare a Google Ads campaign. You check the service, locations, ads, destination and budget before approving launch.</li>
@@ -228,6 +228,10 @@ HTML;
 <p>You choose a daily ad budget in addition to the monthly management fee. On an account we manage with prepaid ad credit, the first credit covers seven days of estimated spend. A US$20 daily budget would require US$140 in initial ad credit. Actual spend draws down that balance and low balances trigger top-ups. See <a href="/pricing">pricing and ad-credit details</a>.</p>
 <h2>What does a campaign report show?</h2>
 <p>In this <a href="/#sample-report">fictional leak-repair campaign report</a>, US$280 in Google ad spend produced seven tracked enquiry forms. That works out to US$40 in ad spend per enquiry, before the management fee. The plumber can check which enquiries became booked jobs before deciding whether to raise the budget.</p>
+<h2>What did we learn from running our own ads?</h2>
+<p>From 29 November to 5 December 2026, we spent A$3.95 of an A$154 campaign budget. All 16 impressions and the only click came from one existing keyword. Three new keywords earned no impressions. Read <a href="/blog/google-ads-small-budget-test">what we checked before considering a bigger budget</a>, including the ad copy and keyword bids.</p>
+<h2>Should I manage ads myself or use an agency?</h2>
+<p>DIY makes sense if you have time to test tracking, review searches and investigate changes in spend. If you need someone to handle changes across multiple channels and landing pages, ask for an agency scope. <a href="/blog/ai-google-ads-manager-vs-agency">Compare DIY, AI management and an agency</a> using the same ad budget.</p>
 <h2>Can I bring an existing Google Ads account?</h2>
 <p>We can manage campaigns in your existing Google Ads account after you grant manager access. Review the <a href="/terms-of-service#early-exit">terms for campaigns built in an account you own</a>.</p>
 HTML,

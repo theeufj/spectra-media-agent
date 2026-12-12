@@ -12,6 +12,9 @@ return [
     'content_dates' => [
         '/' => '2026-12-12',
         '/features' => '2026-12-12',
+        '/how-it-works' => '2026-12-12',
+        '/about' => '2026-12-12',
+        '/privacy-policy' => '2026-12-12',
         '/google-ads-management' => '2026-12-12',
     ],
 

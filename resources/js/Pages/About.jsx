@@ -4,7 +4,7 @@ import React from 'react';
 import PageTitle from '@/Components/PageTitle';
 import Header from '@/Components/Header';
 import Footer from '@/Components/Footer';
-import Hero, { brandTint } from '@/Components/Marketing/Hero';
+import Hero, { AD_PREVIEW_CTA, brandTint } from '@/Components/Marketing/Hero';
 import FeatureGrid from '@/Components/Marketing/FeatureGrid';
 import CtaBand from '@/Components/Marketing/CtaBand';
 import { BoltIcon, EyeIcon, LockClosedIcon } from '@heroicons/react/24/outline';
@@ -72,7 +72,7 @@ export default function About({ auth, publicContent, tenant }) {
         <>
             <PageTitle />
             <div className="min-h-screen bg-white">
-                <Header auth={auth} />
+                <Header auth={auth} guestCta={propertySite ? undefined : AD_PREVIEW_CTA} />
 
                 <main>
                     <Hero
@@ -162,15 +162,14 @@ export default function About({ auth, publicContent, tenant }) {
                         </>
                     ) : (
                         <section className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
-                            <h2 className="text-2xl font-bold text-gray-900">What Site to Spend manages</h2>
-                            <p className="mt-4 leading-relaxed text-gray-700">We help small businesses prepare and manage Google Ads. You review the campaign and choose the budget. After launch, your workspace shows spend, tracked conversions and the reasons for supported changes.</p>
-                            <p className="mt-4 leading-relaxed text-gray-700">If you want to check whether your website, account or budget is a fit, <a className="font-semibold text-brand-darker underline" href="mailto:support@sitetospend.com">contact support@sitetospend.com</a>.</p>
+                            <h2 className="text-2xl font-bold text-gray-900">Questions and corrections</h2>
+                            <p className="mt-4 leading-relaxed text-gray-700">For help with the service or a guide correction, email <a className="font-semibold text-brand-darker underline" href="mailto:support@sitetospend.com">support@sitetospend.com</a>.</p>
                         </section>
                     )}
                     <PublicMarketingResources content={publicContent} />
                 </main>
 
-                <Footer />
+                <Footer guestCta={propertySite ? undefined : AD_PREVIEW_CTA} />
             </div>
         </>
     );
