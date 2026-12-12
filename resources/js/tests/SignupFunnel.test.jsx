@@ -12,6 +12,7 @@ import About from '@/Pages/About';
 import Guides from '@/Pages/Blog/Index';
 import Guide from '@/Pages/Blog/Article';
 import { initConversions } from '@/utils/conversions';
+import { previewContactFor } from '@/utils/previewContact';
 
 const { submit, oauth } = vi.hoisted(() => ({ submit: vi.fn(), oauth: vi.fn() }));
 vi.mock('@inertiajs/react', () => ({
@@ -65,7 +66,7 @@ afterEach(() => {
 
 function fillPreview() {
     fireEvent.change(screen.getByLabelText('Your website URL'), { target: { value: website } });
-    return screen.getByRole('form', { name: 'Preview my Google ad' });
+    return screen.getByRole('form', { name: 'Preview my ads' });
 }
 
 describe('owned first-party signup funnel', () => {
@@ -127,14 +128,66 @@ describe('owned first-party signup funnel', () => {
         expect(gtag).not.toHaveBeenCalled();
     });
 
+    it('requests follow-up only after opt-in and prefills registration for the saved website without recounting the preview', async () => {
+        const url = 'https://contact.example/quote';
+        preview.mockResolvedValueOnce(globalThis.Response.json({ ...completed, url }));
+        const page = render(<WebsiteAdPreview measureFunnel />);
+        expect(screen.queryByRole('button', { name: 'Request a follow-up' })).toBeNull();
+        fireEvent.change(screen.getByLabelText('Your website URL'), { target: { value: url } });
+        fireEvent.submit(screen.getByRole('form', { name: 'Preview my ads' }));
+        const request = await screen.findByRole('button', { name: 'Request a follow-up' });
+        expect(preview).toHaveBeenCalledExactlyOnceWith({ url });
+        expect(screen.queryByLabelText('Your email address')).toBeNull();
+        fireEvent.click(request);
+        const form = screen.getByRole('form', { name: 'Request a follow-up' });
+        fireEvent.change(screen.getByLabelText('First name'), { target: { value: ' Jordan ' } });
+        const email = screen.getByLabelText('Your email address');
+        fireEvent.change(email, { target: { value: 'Jordan@example.test' } });
+        expect(fetch.mock.calls.some(([path]) => path === '/api/demo/follow-up')).toBe(false);
+
+        fetch.mockResolvedValueOnce(globalThis.Response.json({ errors: { email: ['Check your email address.'] } }, { status: 422 }));
+        fireEvent.submit(form);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Check your email address.');
+        expect(email).toHaveValue('Jordan@example.test');
+        expect(previewContactFor(url)).toEqual({});
+        fetch.mockResolvedValueOnce(globalThis.Response.json({ success: true }));
+        fireEvent.submit(form);
+        fireEvent.submit(form);
+        expect(form).toHaveAttribute('aria-busy', 'true');
+        expect(await screen.findByRole('status')).toHaveTextContent('Our team will follow up by email.');
+
+        const requests = fetch.mock.calls.filter(([path]) => path === '/api/demo/follow-up');
+        expect(requests).toHaveLength(2);
+        for (const [, options] of requests) {
+            expect(options.method).toBe('POST');
+            expect(JSON.parse(options.body)).toEqual({ preview_token: 'private-token', first_name: 'Jordan', email: 'jordan@example.test' });
+        }
+        const conversions = fetch.mock.calls.filter(([path]) => path === '/spectra/conversion');
+        expect(conversions.map(([, options]) => JSON.parse(options.body))).toEqual([{ event: 'try_now' }]);
+        expect(events).toEqual(['landing_visible', 'preview_started', 'preview_submitted', 'preview_succeeded'].map(stage => ({ stage })));
+        expect(screen.getByRole('link', { name: 'Save this ad draft' })).toHaveAttribute('href', '/register?preview_token=private-token');
+
+        page.rerender(<Register tenant={tenant} previewUrl={url} previewReference="draft-reference" />);
+        expect(screen.getByLabelText('Name')).toHaveValue('Jordan');
+        expect(screen.getByLabelText('Email')).toHaveValue('jordan@example.test');
+        expect(screen.getByRole('checkbox', { name: /hashed version/i })).not.toBeChecked();
+        page.rerender(<Register key="unverified" tenant={tenant} previewUrl={url} />);
+        expect(screen.getByLabelText('Email')).toHaveValue('');
+        page.rerender(<Register key="unrelated" tenant={tenant} previewUrl={website} previewReference="other-reference" />);
+        expect(screen.getByLabelText('Name')).toHaveValue('');
+        expect(screen.getByLabelText('Email')).toHaveValue('');
+    });
+
     it('excludes incomplete results and displays without a server-issued draft token', async () => {
         preview.mockResolvedValueOnce(new globalThis.Response(JSON.stringify({ ...completed, ad_copy: { headlines: ['One headline'] } })))
             .mockResolvedValueOnce(new globalThis.Response(JSON.stringify({ ...completed, preview_token: null })));
         render(<WebsiteAdPreview measureFunnel />);
         fireEvent.submit(fillPreview());
         await screen.findByRole('alert');
+        expect(screen.queryByRole('button', { name: 'Request a follow-up' })).toBeNull();
         fireEvent.submit(fillPreview());
         const account = await screen.findByRole('link', { name: 'Create a free account' });
+        expect(screen.queryByRole('button', { name: 'Request a follow-up' })).toBeNull();
         expect(events).not.toContainEqual({ stage: 'preview_succeeded' });
         fireEvent.click(account);
         expect(events).toContainEqual({ stage: 'signup_cta_clicked' });
@@ -145,7 +198,7 @@ describe('owned first-party signup funnel', () => {
         preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const button = screen.getByRole('button', { name: 'Preview my Google ad' });
+        const button = screen.getByRole('button', { name: 'Preview my ads' });
 
         fireEvent.click(button);
         expect(screen.getByRole('alert')).toHaveTextContent('Enter your website address');
@@ -184,7 +237,7 @@ describe('owned first-party signup funnel', () => {
         preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const form = screen.getByRole('form', { name: 'Preview my Google ad' });
+        const form = screen.getByRole('form', { name: 'Preview my ads' });
 
         fireEvent.change(input, { target: { value: 'not a website' } });
         fireEvent.submit(form);
@@ -203,7 +256,7 @@ describe('owned first-party signup funnel', () => {
         preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const form = screen.getByRole('form', { name: 'Preview my Google ad' });
+        const form = screen.getByRole('form', { name: 'Preview my ads' });
 
         fireEvent.submit(form);
         expect(input).toHaveFocus();
@@ -219,7 +272,7 @@ describe('owned first-party signup funnel', () => {
         const input = screen.getByLabelText('Your website URL');
         const pasted = website + '?ref=' + 'a'.repeat(255);
         fireEvent.change(input, { target: { value: pasted } });
-        fireEvent.submit(screen.getByRole('form', { name: 'Preview my Google ad' }));
+        fireEvent.submit(screen.getByRole('form', { name: 'Preview my ads' }));
 
         expect(screen.getByRole('alert')).toHaveTextContent('Try entering just your domain');
         expect(input).toHaveValue(pasted);
@@ -236,7 +289,7 @@ describe('owned first-party signup funnel', () => {
         )).mockResolvedValueOnce(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const button = screen.getByRole('button', { name: 'Preview my Google ad' });
+        const button = screen.getByRole('button', { name: 'Preview my ads' });
 
         fireEvent.change(input, { target: { value: 'typo.example' } });
         fireEvent.click(button);

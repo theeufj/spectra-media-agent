@@ -198,12 +198,63 @@ class SaveWebsiteAdPreviewTest extends TestCase
         return [$preview->json('preview_token'), $journey];
     }
 
+    public function test_follow_up_uses_the_original_website_without_rebuilding_or_consuming_the_draft(): void
+    {
+        [$token] = $this->startTrackedPreview();
+        $email = 'preview-follow-up@example.test';
+        $this->assertDatabaseMissing('landing_leads', ['url' => self::WEBSITE]);
+        Mail::shouldReceive('html')->once()->withArgs(fn (string $html) => str_contains($html, $email)
+            && str_contains($html, self::WEBSITE) && str_contains($html, 'asked for an email'));
+
+        $this->postJson(self::FLAGSHIP.'/api/demo/follow-up', [
+            'preview_token' => $token, 'first_name' => 'Pat', 'email' => strtoupper($email),
+            'url' => 'https://other.example.test/',
+        ])->assertOk()->assertExactJson(['success' => true]);
+
+        $this->assertDatabaseHas('landing_leads', ['email' => $email, 'first_name' => 'Pat', 'url' => self::WEBSITE]);
+        Http::assertSentCount(1);
+        $this->get(self::FLAGSHIP.'/register?preview_token='.$token)->assertRedirect(route('register'));
+        $this->get(self::FLAGSHIP.'/register')->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('previewUrl', self::WEBSITE)->where('previewUnavailable', false));
+    }
+
+    public function test_follow_up_rejects_missing_tampered_and_expired_tokens(): void
+    {
+        [$token] = $this->startTrackedPreview();
+        $url = self::FLAGSHIP.'/api/demo/follow-up';
+        $contact = ['first_name' => 'Pat', 'email' => 'expired@example.test'];
+        $this->postJson($url, $contact)->assertForbidden();
+        $this->postJson($url, ['preview_token' => str_repeat('a', 64), ...$contact])->assertForbidden();
+        $this->travel(121)->minutes();
+        $this->postJson($url, ['preview_token' => $token, ...$contact])->assertForbidden();
+        $this->assertDatabaseMissing('landing_leads', ['email' => $contact['email']]);
+        Mail::assertNothingSent();
+    }
+
+    public function test_follow_up_checks_the_contact_and_has_its_own_rate_limit(): void
+    {
+        [$token] = $this->startTrackedPreview();
+        $url = self::FLAGSHIP.'/api/demo/follow-up';
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson($url, ['preview_token' => $token, 'first_name' => str_repeat('a', 101), 'email' => 'invalid'])
+                ->assertUnprocessable()->assertJsonValidationErrors(['first_name', 'email']);
+        }
+        $this->postJson($url, ['preview_token' => $token, 'first_name' => 'Pat', 'email' => 'limited@example.test'])
+            ->assertTooManyRequests();
+        $this->assertDatabaseMissing('landing_leads', ['url' => self::WEBSITE]);
+        Mail::assertNothingSent();
+    }
+
     public function test_a_copied_token_does_not_share_the_draft_with_another_browser(): void
     {
         $this->fakePreview();
         $token = $this->postJson('/api/demo/generate-full', ['url' => self::WEBSITE])
             ->assertOk()->json('preview_token');
 
+        $this->postJson('/api/demo/follow-up', [
+            'preview_token' => $token, 'first_name' => 'Pat', 'email' => 'copied@example.test',
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('landing_leads', ['email' => 'copied@example.test']);
         $this->get('/register?preview_token='.$token)->assertRedirect(route('register'));
         $this->get(route('register'))->assertInertia(fn (AssertableInertia $page) => $page
             ->where('previewUnavailable', true)->where('previewUrl', null));

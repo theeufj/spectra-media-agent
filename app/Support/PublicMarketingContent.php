@@ -12,9 +12,10 @@ class PublicMarketingContent
     {
         $pages = [
             'Landing' => [
-                'eyebrow' => $plan ? 'US$'.number_format($plan->price_cents / 100).'/month · Ad spend separate' : 'Google Ads for small businesses',
-                'headline' => 'See the Google ad we’d write for your business',
-                'intro' => 'Enter your website to get a free ad preview. Like the draft? Create an account to save it. You choose your budget and approve your campaign before launch.',
+                'eyebrow' => 'AI ads for small businesses',
+                'headline' => 'Your website. Your Google Ads.',
+                'managementPrice' => $plan ? 'US$'.number_format($plan->price_cents / 100, $plan->price_cents % 100 ? 2 : 0) : null,
+                'intro' => 'Enter your website for a free ad preview. You approve the ads and budget before launch. We monitor spend, adjust bids and track enquiries.',
             ],
             'Features' => [
                 'eyebrow' => 'Platform features',
@@ -58,7 +59,11 @@ class PublicMarketingContent
             return [
                 'type' => 'marketing',
                 ...$pages[$component],
-                'sections' => [
+                'sections' => $component === 'Landing' ? [
+                    ['title' => 'Keyword research and ad creation', 'body' => 'We match searches to the services and locations you confirm, then write ads for the pages you want customers to visit.'],
+                    ['title' => 'Ongoing optimisation', 'body' => 'We check spend against your budget, adjust bids and look for irrelevant searches that waste money.'],
+                    ['title' => 'Enquiry tracking and reporting', 'body' => 'Once tracking is set up, see what you spent per enquiry and which changes we made to your campaign.'],
+                ] : [
                     ['title' => 'Preview your Google ads', 'body' => 'Start with your website. Review the proposed keywords, copy and service area so the campaign describes the work you want to win.'],
                     ['title' => 'Set a budget before launch', 'body' => 'Choose the daily advertising budget you want to fund. Your monthly subscription covers campaign management. Google advertising spend is additional and funded through prepaid credit.'],
                     ['title' => 'Track enquiries and spend', 'body' => 'Choose what to measure, such as a completed booking or quote request. Once tracking is tested, your workspace shows spend, measured conversions and campaign changes.'],

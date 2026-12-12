@@ -51,19 +51,42 @@ class DemoController extends Controller
 
         Log::info("DemoController: Starting full extraction demo for {$url}");
 
-        // Keep the lead. Until now this endpoint emailed the team and threw the
-        // contact away, so everyone who asked us to look at their website and
-        // did not go on to register was lost the moment the page closed. They
-        // gave an address to get a result back, which makes them a contact who
-        // asked to hear from us rather than a scraped one.
-        $this->rememberLead($userEmail, $firstName, $url);
+        // A contact storage failure must not interrupt the full demo on other sites.
+        try {
+            $this->rememberLead($userEmail, $firstName, $url);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+        $this->notifyTeam($request, $url, $userEmail, $firstName);
 
-        // Notify the team every time someone hits Try Now — one email to all recipients
+        return $this->buildFullPreview($url);
+    }
+
+    public function followUp(Request $request, SavedAdPreview $previews): JsonResponse
+    {
+        // Only the browser that generated this preview can request contact.
+        // Reading the draft leaves it available for signup.
+        $draft = $previews->get($request, $request->input('preview_token'));
+        abort_if($draft === null, 403);
+
+        $contact = $request->validate([
+            'first_name' => 'required|string|max:100',
+            'email' => 'required|email:rfc,filter|max:255',
+        ]);
+        $email = strtolower($contact['email']);
+        $this->rememberLead($email, $contact['first_name'], $draft['url']);
+        $this->notifyTeam($request, $draft['url'], $email, $contact['first_name'], followUp: true);
+
+        return response()->json(['success' => true]);
+    }
+
+    private function notifyTeam(Request $request, string $url, string $userEmail, string $firstName, bool $followUp = false): void
+    {
         try {
             $ip = $request->ip();
-            $userAgent = $request->userAgent() ?? 'unknown';
             $time = now()->format('d M Y, H:i').' UTC';
-            $subject = $firstName ? "Try Now: {$firstName} — {$url}" : "Try Now: {$url}";
+            $subject = $followUp ? 'Ad preview follow-up requested' : ($firstName ? "Try Now: {$firstName} — {$url}" : "Try Now: {$url}");
+            $message = $followUp ? 'This visitor asked for an email about their ad preview.' : 'Someone just ran the Try Now demo.';
 
             $displayName = e($firstName ?: '—');
             $displayEmail = $userEmail
@@ -100,7 +123,7 @@ class DemoController extends Controller
         <!-- Body -->
         <tr><td style="background:#fff;padding:32px;border-left:1px solid #e8ddd8;border-right:1px solid #e8ddd8;">
           <p style="margin:0 0 6px;font-size:20px;font-weight:700;color:#1c0800;">New lead on the landing page</p>
-          <p style="margin:0 0 28px;font-size:14px;color:#6b5040;">Someone just ran the Try Now demo.</p>
+          <p style="margin:0 0 28px;font-size:14px;color:#6b5040;">{$message}</p>
 
           <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e8ddd8;border-radius:8px;overflow:hidden;">
             <tr style="background:#faf7f5;">
@@ -147,7 +170,10 @@ HTML;
             report($e);
             Log::warning('DemoController: Failed to send Try Now notification: '.$e->getMessage());
         }
+    }
 
+    private function buildFullPreview(string $url): JsonResponse
+    {
         // 1. Scrape text using basic HTTP
         $textContent = '';
         $cssColors = [];
@@ -618,12 +644,6 @@ HTML;
             ->get($url);
     }
 
-    /**
-     * Record the person behind a Try Now, without ever failing the request.
-     *
-     * They are waiting on a demo. A duplicate address, a database hiccup or a
-     * malformed email must not cost them the thing they actually came for.
-     */
     private function rememberLead(string $email, string $firstName, string $url): void
     {
         $email = trim(strtolower($email));
@@ -632,20 +652,15 @@ HTML;
             return;
         }
 
-        try {
-            LandingLead::updateOrCreate(
-                ['email' => $email],
-                [
-                    // Keep the earliest name and the latest URL: people try
-                    // more than one site, but the name they gave first is the
-                    // one they introduced themselves with.
-                    'first_name' => LandingLead::where('email', $email)->value('first_name') ?: ($firstName ?: null),
-                    'url' => $url,
-                ],
-            );
-        } catch (\Throwable $e) {
-            report($e);
-            Log::error('Failed to record landing lead', ['email' => $email, 'error' => $e->getMessage()]);
-        }
+        LandingLead::updateOrCreate(
+            ['email' => $email],
+            [
+                // Keep the earliest name and the latest URL: people try
+                // more than one site, but the name they gave first is the
+                // one they introduced themselves with.
+                'first_name' => LandingLead::where('email', $email)->value('first_name') ?: ($firstName ?: null),
+                'url' => $url,
+            ],
+        );
     }
 }

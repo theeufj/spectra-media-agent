@@ -82,7 +82,9 @@ class MarketingStructuredDataTest extends TestCase
         ]);
         $this->makePlan('Test Growth', 18_300);
 
-        $graph = $this->schemaBlocks($this->get('/')->assertOk()->getContent())[0]['@graph'];
+        $home = $this->get('/')->assertOk()->assertSeeText('Managed for US$99 a month.');
+        $this->assertSame('US$99', $home->viewData('page')['props']['publicContent']['managementPrice']);
+        $graph = $this->schemaBlocks($home->getContent())[0]['@graph'];
         $offer = collect($graph)->firstWhere('@type', 'SoftwareApplication')['offers'];
         $this->assertSame('Offer', $offer['@type']);
         $this->assertSame('99.00', $offer['price']);
@@ -107,7 +109,9 @@ class MarketingStructuredDataTest extends TestCase
             ->assertSee('Paid signup is currently unavailable')
             ->assertSee('first 3 paid months')
             ->assertDontSee('After one paid month');
-        $graph = $this->schemaBlocks($this->get('/')->assertOk()->getContent())[0]['@graph'];
+        $home = $this->get('/')->assertOk()->assertSeeText('Preview my ads')->assertDontSeeText('Managed for US$');
+        $this->assertNull($home->viewData('page')['props']['publicContent']['managementPrice']);
+        $graph = $this->schemaBlocks($home->getContent())[0]['@graph'];
         $this->assertArrayNotHasKey('offers', collect($graph)->firstWhere('@type', 'SoftwareApplication'));
     }
 

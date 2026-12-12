@@ -191,9 +191,10 @@ class PublicContentHtmlTest extends TestCase
         $this->get('https://sitetospend.com/google-ads-setup?gclid=sample')->assertStatus(301)
             ->assertRedirect('https://sitetospend.com/google-ads-management?gclid=sample');
         $this->get('https://sitetospend.com/')->assertOk()
+            ->assertSeeText('Your website. Your Google Ads.')
             ->assertSee('id="build-my-ads"', false)
             ->assertSee('id="sample-report"', false)
-            ->assertSee('Illustrative report · Fictional campaign');
+            ->assertSee('Example report · Fictional campaign');
     }
 
     private function heroPlan(string $slug, int $priceCents, array $overrides = []): Plan

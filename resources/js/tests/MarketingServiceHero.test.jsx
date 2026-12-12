@@ -146,8 +146,12 @@ describe('Homepage ad preview', () => {
             const card = container.querySelector('#build-my-ads');
             expect(scroll.mock.contexts).toContain(card);
             expect(card).toHaveClass('scroll-mt-20');
-            expect(within(card).getByText(/Enter your website to see a Google Search ad/)).toBeVisible();
-            expect(within(card).getByRole('form', { name: 'Preview my Google ad' })).toBeVisible();
+            expect(within(card).getByText(homeContent.intro)).toBeVisible();
+            expect(within(card).getByRole('form', { name: 'Preview my ads' })).toBeVisible();
+            expect(within(card).getByRole('button', { name: 'Preview my ads' })).toBeEnabled();
+            expect(card).toHaveTextContent(/no email required/i);
+            expect(card).toHaveTextContent(/no credit card/i);
+            expect(hero()).not.toHaveTextContent('Managed for US$');
             expect(window.location.search).toBe('?utm_source=google');
             expect(within(card).getByRole('link', { name: 'Create a free account without a preview' })).toHaveAttribute('href', '/register');
         } finally {
@@ -167,12 +171,13 @@ describe('Homepage ad preview', () => {
             .mockResolvedValueOnce(new globalThis.Response(JSON.stringify({ ok: true })));
         vi.stubGlobal('fetch', fetch);
         render(<Landing publicContent={homeContent} />);
-        const form = screen.getByRole('form', { name: 'Preview my Google ad' });
+        const form = screen.getByRole('form', { name: 'Preview my ads' });
         const inputs = within(form);
         expect(inputs.getAllByRole('textbox')).toHaveLength(1);
         fireEvent.change(inputs.getByLabelText('Your website URL'), { target: { value: 'example.test/offer' } });
         fireEvent.submit(form);
         expect(await screen.findByRole('alert')).toHaveTextContent('Check your website address.');
+        expect(inputs.getByLabelText('Your website URL')).toHaveValue('example.test/offer');
         fireEvent.submit(form);
         const preview = await screen.findByRole('region', { name: 'Your ad preview' });
         expect(within(preview).getByText('Example offer', { exact: false })).toBeVisible();
@@ -184,7 +189,10 @@ describe('Homepage ad preview', () => {
         expect(fetch.mock.calls[1][0]).toBe('/api/demo/generate-full');
         expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ url: website });
         expect(within(preview).getByRole('link', { name: 'Save this ad draft' })).toHaveAttribute('href', '/register?preview_token=fixture-token');
-        expect(screen.queryByRole('form', { name: 'Preview my Google ad' })).toBeNull();
+        expect(screen.queryByRole('form', { name: 'Preview my ads' })).toBeNull();
+        fireEvent.click(within(preview).getByRole('button', { name: 'Preview another website' }));
+        expect(screen.getByLabelText('Your website URL')).toHaveValue('example.test/offer');
+        expect(screen.queryByText('Example offer')).toBeNull();
     });
 
     it.each([
@@ -198,7 +206,7 @@ describe('Homepage ad preview', () => {
         render(<Landing publicContent={homeContent} />);
         const website = screen.getByLabelText('Your website URL');
         fireEvent.change(website, { target: { value: 'example.test' } });
-        fireEvent.submit(screen.getByRole('form', { name: 'Preview my Google ad' }));
+        fireEvent.submit(screen.getByRole('form', { name: 'Preview my ads' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('We could not create a complete ad');
         expect(website).toHaveValue('example.test');
         expect(screen.getByRole('link', { name: 'Create a free account without a preview' })).toBeVisible();
@@ -211,7 +219,7 @@ describe('Homepage ad preview', () => {
         const fetch = vi.fn(() => new Promise((resolve, rejectRequest) => { reject = rejectRequest; }));
         vi.stubGlobal('fetch', fetch);
         render(<Landing publicContent={homeContent} />);
-        const form = screen.getByRole('form', { name: 'Preview my Google ad' });
+        const form = screen.getByRole('form', { name: 'Preview my ads' });
         fireEvent.change(screen.getByLabelText('Your website URL'), { target: { value: 'example.test' } });
         fireEvent.submit(form);
         fireEvent.submit(form);
@@ -223,7 +231,7 @@ describe('Homepage ad preview', () => {
         reject(new TypeError('Network failure'));
         expect(await screen.findByRole('alert')).toHaveTextContent('Please retry.');
         expect(screen.getByLabelText('Your website URL')).toHaveValue('example.test');
-        expect(screen.getByRole('button', { name: 'Preview my Google ad' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Preview my ads' })).toBeEnabled();
     });
 
 });
@@ -233,15 +241,41 @@ describe('Site to Spend public offer', () => {
         vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new globalThis.Response(JSON.stringify({ ok: true }))));
     });
 
+    it('lets visitors explore the example ad and excluded search before sharing their website', () => {
+        render(<Landing publicContent={homeContent} />);
+        const views = within(screen.getByRole('group', { name: 'Example campaign views' }));
+        const ad = views.getByRole('button', { name: 'Ad preview', pressed: true });
+        const terms = views.getByRole('button', { name: 'Search terms', pressed: false });
+        expect(screen.getByText('Sponsored')).toBeVisible();
+        fireEvent.click(terms);
+        expect(terms).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText('plumbing courses').parentElement).toHaveTextContent('Excluded');
+        fireEvent.click(ad);
+        expect(ad).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText('Sponsored')).toBeVisible();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+    });
+
     it('shows one Google plan and an ungated illustrative report', () => {
-        const { container } = render(<Landing publicContent={homeContent} plans={[
+        const content = {
+            ...homeContent,
+            managementPrice: 'US$99',
+            sections: [{ title: 'Ongoing optimisation', body: 'We check spend against your budget.' }],
+        };
+        const { container } = render(<Landing publicContent={content} plans={[
             plan({ price_cents: 9900 }), plan({ id: 2, name: 'Growth', slug: 'growth', price_cents: 24900 }),
         ]} />);
-        expect(screen.getByRole('heading', { name: 'Starter' })).toBeVisible();
-        expect(screen.getByText('US$99')).toBeVisible();
+        expect(hero()).toHaveTextContent('Managed for US$99 a month.');
+        expect(hero()).toHaveTextContent('Ad spend separate.');
+        const starter = screen.getByRole('heading', { name: 'Starter' });
+        expect(starter).toBeVisible();
+        expect(within(starter.closest('section')).getByText('US$99')).toBeVisible();
+        expect(starter.closest('section')).toHaveTextContent(content.sections[0].body);
+        expect(screen.getByRole('link', { name: 'See pricing and billing details' })).toHaveAttribute('href', '/pricing');
+        expect(screen.getByRole('link', { name: 'Preview my ads' })).toHaveAttribute('href', '#build-my-ads');
         expect(screen.queryByText('Growth')).toBeNull();
         const report = within(container.querySelector('#sample-report'));
-        expect(report.getByText(/fictional campaign/i)).toBeVisible();
+        expect(report.getByText('Example report · Fictional campaign')).toBeVisible();
         expect(report.getByText(/plumbing courses.*negative keyword/i)).toBeVisible();
         expect(report.getByText(/US\$280 in media spend ÷ 7 tracked forms = US\$40/)).toBeVisible();
         expect(screen.getByRole('link', { name: 'See an example report' })).toHaveAttribute('href', '#sample-report');
