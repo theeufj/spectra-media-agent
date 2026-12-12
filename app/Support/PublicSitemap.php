@@ -19,6 +19,8 @@ class PublicSitemap
         $host = PublicSeo::normalizedHost($request);
         $shared = $host === config('public_seo.shared_host');
         $tenantKey = config('tenants')[$host]['key'];
+        $articles = $shared ? HelpArticles::index() : [];
+        $planModified = Plan::offeredTo($tenantKey)->where('is_free', false)->max('updated_at');
         $pages = [];
         foreach (config('public_seo.pages') as $path => $sources) {
             if ($path === '/google-ads-setup' && Tenant::singlePlan($tenantKey)) {
@@ -30,26 +32,34 @@ class PublicSitemap
             }
 
             $lastmod = $this->modifiedAt->forSources($sources);
-            if (in_array($path, ['/', '/pricing'], true)) {
-                $planModified = Plan::offeredTo($tenantKey)->where('is_free', false)->max('updated_at');
-                if ($planModified && ($lastmod === null || strtotime($planModified) > strtotime($lastmod))) {
-                    $lastmod = date(DATE_ATOM, strtotime($planModified));
+            if ($shared && $lastmod === null) {
+                $lastmod = config('public_seo.content_dates')[$path] ?? null;
+                if ($path === '/blog' && $articles !== []) {
+                    $lastmod = max(array_map($this->articleDate(...), $articles));
                 }
+            }
+
+            if ($planModified && in_array($path, ['/', '/pricing', '/google-ads-management'], true)
+                && ($lastmod === null || strtotime($planModified) > strtotime($lastmod))) {
+                $lastmod = date(DATE_ATOM, strtotime($planModified));
             }
 
             $pages[] = ['loc' => 'https://'.$host.$path, 'lastmod' => $lastmod];
         }
 
-        if ($shared) {
-            foreach (HelpArticles::index() as $article) {
-                $pages[] = [
-                    'loc' => PublicSeo::sharedUrl('/blog/'.$article['slug']),
-                    'lastmod' => $article['modified'] ?? $article['updated'] ?? $article['published'] ?? null,
-                ];
-            }
+        foreach ($articles as $article) {
+            $pages[] = [
+                'loc' => PublicSeo::sharedUrl('/blog/'.$article['slug']),
+                'lastmod' => $this->articleDate($article),
+            ];
         }
 
         return $pages;
+    }
+
+    private function articleDate(array $article): string
+    {
+        return $article['modified'] ?? $article['updated'] ?? $article['published'];
     }
 
     public function xml(Request $request): string

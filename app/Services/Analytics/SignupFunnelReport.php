@@ -93,7 +93,8 @@ class SignupFunnelReport
             ->where('started_at', '<=', $asOf->toIso8601String())
             ->when($source, fn ($query) => $query->where('source', $source))
             ->when($campaign, fn ($query) => $query->where('campaign_key', $campaign))
-            ->select('id', 'entry_surface', 'started_at');
+            ->select('id', 'entry_surface', 'started_at')
+            ->selectRaw("COALESCE(entry_device, 'unknown') AS entry_device");
         if ($entrySurface !== null) {
             $cohort->where('entry_surface', $entrySurface === 'unspecified' ? null : $entrySurface);
         }
@@ -104,10 +105,10 @@ class SignupFunnelReport
         $orderedStages = DB::query()->fromSub($cohort, 'j')
             ->leftJoinSub(clone $stages, 's', fn ($join) => $join
                 ->on('s.journey_id', '=', 'j.id')->on('s.occurred_at', '>=', 'j.started_at'))
-            ->select('j.id', 'j.entry_surface', 's.stage')
+            ->select('j.id', 'j.entry_surface', 'j.entry_device', 's.stage')
             ->selectRaw('ROW_NUMBER() OVER (PARTITION BY j.id ORDER BY s.occurred_at, s.id) AS step_order');
         $journeys = DB::query()->fromSub($orderedStages, 's')
-            ->groupBy('s.id', 's.entry_surface')->select('s.id', 's.entry_surface');
+            ->groupBy('s.id', 's.entry_surface', 's.entry_device')->select('s.id', 's.entry_surface', 's.entry_device');
         $totals = ['COUNT(*) AS journeys'];
         foreach (self::TRANSITIONS as $stage => $baseline) {
             $journeys->selectRaw("MIN(s.step_order) FILTER (WHERE s.stage = ?) AS {$stage}", [$stage]);
@@ -130,7 +131,22 @@ class SignupFunnelReport
         $totals[] = "COUNT(*) FILTER (WHERE entry_surface = 'register') AS direct_entries";
         $totals[] = "COUNT(signup_completed) FILTER (WHERE entry_surface = 'register') AS direct_signups";
         $totals[] = "COUNT(*) FILTER (WHERE entry_surface = 'register' AND signup_completed <= paid_subscription) AS direct_paid";
-        $counts = (array) DB::query()->fromSub($journeys, 'observed')->selectRaw(implode(', ', $totals))->first();
+        // ROLLUP produces the existing cohort totals and each device in one pass.
+        // Legacy journeys are already 'unknown', so only the total row has a null device.
+        $rows = DB::query()->fromSub($journeys, 'observed')->select('entry_device')
+            ->selectRaw(implode(', ', $totals))->groupByRaw('ROLLUP (entry_device)')->get();
+        $counts = (array) $rows->firstWhere('entry_device', null);
+        $byDevice = [];
+        foreach ($rows->whereNotNull('entry_device') as $row) {
+            $byDevice[$row->entry_device] = [
+                'journeys' => (int) $row->journeys,
+                'preview_submitted' => (int) $row->preview_submitted,
+                'preview_succeeded' => (int) $row->preview_succeeded,
+                'paired_preview_succeeded' => (int) $row->paired_preview_succeeded,
+                'signup_saved_draft' => (int) $row->signup_saved_draft,
+                'signup_completed' => (int) $row->signup_completed,
+            ];
+        }
 
         $previewPath = [];
         $previousCount = null;
@@ -193,6 +209,7 @@ class SignupFunnelReport
             'as_of' => $asOf->toIso8601String(),
             'campaigns' => $campaigns,
             'journeys' => (int) $counts['journeys'],
+            'by_device' => $byDevice,
             'preview_path' => $previewPath,
             'direct_entry' => [
                 'journeys' => (int) $counts['direct_entries'],

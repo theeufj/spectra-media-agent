@@ -38,6 +38,19 @@ class PublicIndexingTest extends TestCase
         $response->assertHeaderMissing('X-Robots-Tag');
     }
 
+    public function test_the_duplicate_roas_guide_moves_to_its_publisher_without_forwarding_private_parameters(): void
+    {
+        $path = '/blog/understanding-roas';
+        $canonical = 'https://sitetospend.com'.$path;
+        $this->get('https://realpropertyads.com'.$path.'?gclid=click&utm_source=partner&token=secret&random=1')
+            ->assertStatus(301)->assertRedirect($canonical.'?gclid=click&utm_source=partner');
+        $this->head('https://www.realpropertyads.com'.$path)->assertStatus(301)->assertRedirect($canonical);
+        $this->get('https://realpropertyads.com'.$path, ['X-Inertia' => 'true'])
+            ->assertStatus(409)->assertHeader('X-Inertia-Location', $canonical);
+        $this->get($canonical)->assertOk()->assertSee('rel="canonical" href="'.$canonical.'"', false);
+        $this->get('https://'.config('tenants.forge_domain').$path)->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+
     public function test_distinct_vertical_pages_keep_their_own_canonical_and_identity(): void
     {
         foreach (['/', '/pricing', '/how-it-works', '/google-ads-setup'] as $path) {

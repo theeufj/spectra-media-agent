@@ -13,6 +13,21 @@ class HelpController extends Controller
 {
     use RendersPageMeta;
 
+    /**
+     * @param  list<array<string, mixed>>  $articles
+     * @return list<array<string, mixed>>
+     */
+    private function guideCards(Request $request, array $articles): array
+    {
+        $redirects = PublicSeo::guideRedirects($request);
+
+        return array_map(function (array $article) use ($redirects) {
+            $path = '/blog/'.$article['slug'];
+
+            return [...$article, 'href' => $redirects[$path] ?? $path];
+        }, $articles);
+    }
+
     public function index(Request $request): Response
     {
         $allArticles = HelpArticles::index();
@@ -34,6 +49,10 @@ class HelpController extends Controller
         $lastPage = max(1, (int) ceil(count($filtered) / 9));
         $page = max(1, min($lastPage, $request->integer('page', 1)));
         $articles = array_slice($filtered, ($page - 1) * 9, 9);
+        // Keep a direct, crawlable link to each guide on the unfiltered first page.
+        $moreGuides = $page === 1 && $category === null
+            ? array_slice($allArticles, count($articles))
+            : [];
         $request->query->remove('page');
         $request->query->remove('category');
         if ($page > 1) {
@@ -56,7 +75,8 @@ class HelpController extends Controller
         ];
 
         return Inertia::render('Blog/Index', [
-            'articles' => $articles,
+            'articles' => $this->guideCards($request, $articles),
+            'moreGuides' => $this->guideCards($request, $moreGuides),
             'categories' => $categories,
             'articleCount' => count($allArticles),
             'activeCategory' => $category,
@@ -88,13 +108,16 @@ class HelpController extends Controller
         ]);
     }
 
-    public function show(string $slug): Response
+    public function show(Request $request, string $slug): Response
     {
         $article = HelpArticles::find($slug);
 
         abort_if(! $article, 404);
 
         $canonical = PublicSeo::sharedUrl('/blog/'.$slug);
+        foreach (PublicSeo::guideRedirects($request) as $path => $url) {
+            $article['content'] = str_replace('href="'.$path.'"', 'href="'.$url.'"', $article['content']);
+        }
 
         return Inertia::render('Blog/Article', [
             'article' => $article,
@@ -130,7 +153,7 @@ class HelpController extends Controller
                 ],
                 'article',
             ),
-            'relatedArticles' => HelpArticles::related($slug),
+            'relatedArticles' => $this->guideCards($request, HelpArticles::related($slug)),
         ]);
     }
 }

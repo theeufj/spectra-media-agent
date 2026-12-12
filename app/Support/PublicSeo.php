@@ -24,6 +24,18 @@ class PublicSeo
         return is_array($tenant) && isset($tenant['key']);
     }
 
+    /** @return array<string, string> Local guide paths that moved to the original publisher. */
+    public static function guideRedirects(Request $request): array
+    {
+        if (self::normalizedHost($request) !== 'realpropertyads.com') {
+            return [];
+        }
+
+        $path = '/blog/understanding-roas';
+
+        return [$path => self::sharedUrl($path)];
+    }
+
     public static function canonicalUrl(Request $request): string
     {
         $path = '/'.ltrim($request->getPathInfo(), '/');

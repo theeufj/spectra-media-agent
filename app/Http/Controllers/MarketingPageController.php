@@ -43,24 +43,22 @@ class MarketingPageController extends Controller
         $singlePlan = Tenant::singlePlan($tenantKey);
         $plans = Plan::offeredTo($tenantKey)->ordered()->where('is_free', false)->get();
         $startingPlan = null;
-        $price = null;
         if ($slug === 'google-ads-management') {
             $startingPlan = $plans->filter(fn (Plan $plan) => $plan->slug !== 'setup_only'
                 && $plan->billing_interval === 'month'
                 && $plan->price_cents > 0
                 && in_array('google', Plan::platformsFor($plan->slug), true))
                 ->sortBy('price_cents')->first();
-            $price = $startingPlan
-                ? 'US$'.number_format($startingPlan->price_cents / 100, $startingPlan->price_cents % 100 === 0 ? 0 : 2, '.', ',').'/month'
-                : null;
         }
-        $service = MarketingPages::find($slug, $setupFee, $singlePlan, $price);
+        $service = MarketingPages::find($slug, $setupFee, $singlePlan, $startingPlan?->price_cents);
         abort_if($service === null, 404);
 
         $hero = null;
         if ($slug === 'google-ads-management') {
             $hero = [
-                'headline' => ! $singlePlan && $price ? 'Google Ads management from '.$price : $service['headline'],
+                'headline' => ! $singlePlan && $startingPlan
+                    ? 'Google Ads management from '.MarketingPages::usd($startingPlan->price_cents).'/month'
+                    : $service['headline'],
                 'intro' => $singlePlan ? $service['intro'] : 'Site to Spend researches keywords, prepares Google Ads copy and monitors your campaign on a managed plan. Review your business information and ads before launch.',
                 'primaryCta' => ['href' => '/#build-my-ads', 'label' => 'Build my ads'],
                 'secondaryCta' => ['href' => '/pricing', 'label' => $singlePlan ? 'See pricing' : 'Compare plans'],

@@ -20,7 +20,9 @@ class PublicMarketingContent
             'Features' => [
                 'eyebrow' => 'Platform features',
                 'headline' => $singlePlan ? 'Google Ads tools for small businesses' : 'Everything you need to manage your paid ads',
-                'intro' => 'Keyword research, campaign preparation, budget monitoring, conversion tracking and creative reviews in one place.',
+                'intro' => $singlePlan
+                    ? 'Check which searches bring customers to your site, see what each enquiry costs and review the changes made to your Google Ads campaign.'
+                    : 'Keyword research, campaign preparation, budget monitoring, conversion tracking and creative reviews in one place.',
             ],
             'HowItWorks' => [
                 'eyebrow' => 'How it works',
@@ -59,16 +61,31 @@ class PublicMarketingContent
             return [
                 'type' => 'marketing',
                 ...$pages[$component],
-                'sections' => $component === 'Landing' ? [
-                    ['title' => 'Keyword research and ad creation', 'body' => 'We match searches to the services and locations you confirm, then write ads for the pages you want customers to visit.'],
-                    ['title' => 'Ongoing optimisation', 'body' => 'We check spend against your budget, adjust bids and look for irrelevant searches that waste money.'],
-                    ['title' => 'Enquiry tracking and reporting', 'body' => 'Once tracking is set up, see what you spent per enquiry and which changes we made to your campaign.'],
-                ] : [
-                    ['title' => 'Preview your Google ads', 'body' => 'Start with your website. Review the proposed keywords, copy and service area so the campaign describes the work you want to win.'],
-                    ['title' => 'Set a budget before launch', 'body' => 'Choose the daily advertising budget you want to fund. Your monthly subscription covers campaign management. Google advertising spend is additional and funded through prepaid credit.'],
-                    ['title' => 'Track enquiries and spend', 'body' => 'Choose what to measure, such as a completed booking or quote request. Once tracking is tested, your workspace shows spend, measured conversions and campaign changes.'],
-                ],
+                'sections' => match ($component) {
+                    'Features' => [
+                        ['title' => 'Filter out training searches', 'body' => 'A plumber sees clicks for “plumbing courses” in the search terms. Excluding training searches keeps the budget focused on repair enquiries.'],
+                        ['title' => 'Check a busy day against the month', 'body' => 'If spend rises on Monday, compare the total spent so far with the budget left for the month before changing the daily amount.'],
+                        ['title' => 'Trace a lead to a booking', 'body' => 'Seven tracked enquiries from US$280 in ad spend cost US$40 each. If two become booked jobs, the ad spend per booking is US$140. Compare that with the margin on each job.'],
+                    ],
+                    'Landing' => [
+                        ['title' => 'Keyword research and ad creation', 'body' => 'We match searches to the services and locations you confirm, then write ads for the pages you want customers to visit.'],
+                        ['title' => 'Ongoing optimisation', 'body' => 'We check spend against your budget, adjust bids and look for irrelevant searches that waste money.'],
+                        ['title' => 'Enquiry tracking and reporting', 'body' => 'Once tracking is set up, see what you spent per enquiry and which changes we made to your campaign.'],
+                    ],
+                    default => [
+                        ['title' => 'Preview your Google ads', 'body' => 'Start with your website. Review the proposed keywords, copy and service area so the campaign describes the work you want to win.'],
+                        ['title' => 'Set a budget before launch', 'body' => 'Choose the daily advertising budget you want to fund. Your monthly subscription covers campaign management. Google advertising spend is additional and funded through prepaid credit.'],
+                        ['title' => 'Track enquiries and spend', 'body' => 'Choose what to measure, such as a completed booking or quote request. Once tracking is tested, your workspace shows spend, measured conversions and campaign changes.'],
+                    ],
+                },
                 'links' => [
+                    ...($component === 'Features' ? [
+                        ['href' => '/blog/negative-keywords-explained', 'label' => 'Choose negative keywords'],
+                        ['href' => '/blog/how-budget-pacing-works', 'label' => 'Check your budget pacing'],
+                        ['href' => '/blog/understanding-roas', 'label' => 'Compare ad spend with sales'],
+                    ] : [
+                        ['href' => '/features', 'label' => 'Google Ads tools'],
+                    ]),
                     ['href' => '/google-ads-management', 'label' => 'Google Ads management'],
                     ['href' => '/pricing', 'label' => 'Pricing and ad spend'],
                     ['href' => '/terms-of-service', 'label' => 'Subscription and account terms'],

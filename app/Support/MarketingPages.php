@@ -6,10 +6,10 @@ namespace App\Support;
 class MarketingPages
 {
     /** @return array<string, mixed>|null */
-    public static function find(string $slug, string $setupFee, bool $singlePlan = false, ?string $monthlyPrice = null): ?array
+    public static function find(string $slug, string $setupFee, bool $singlePlan = false, ?int $monthlyPriceCents = null): ?array
     {
         if ($singlePlan && $slug === 'google-ads-management') {
-            return self::smallBusinessGoogleAds($monthlyPrice, $setupFee);
+            return self::smallBusinessGoogleAds($monthlyPriceCents, $setupFee);
         }
 
         $pages = [
@@ -144,9 +144,51 @@ HTML,
         return $page;
     }
 
-    /** @return array<string, mixed> */
-    private static function smallBusinessGoogleAds(?string $monthlyPrice, string $setupFee): array
+    public static function usd(int $cents): string
     {
+        return 'US$'.number_format($cents / 100, $cents % 100 === 0 ? 0 : 2, '.', ',');
+    }
+
+    private static function firstMonthComparison(?int $feeCents): string
+    {
+        $guide = '<a href="/blog/true-cost-of-managing-google-ads-yourself">Compare costs using your own numbers</a>';
+        if ($feeCents === null) {
+            return '<h2>What would your first month cost?</h2><p>Paid signup is currently unavailable. To compare management options, keep the ad budget the same and count the hours you would spend on each. '.$guide.'.</p>';
+        }
+
+        // Use the same illustrative spend and value of time as the management cost guide.
+        $spendCents = 100_000;
+        $hourCents = 4_000;
+        $spend = self::usd($spendCents);
+        $fee = self::usd($feeCents);
+        $managed = self::usd($spendCents + $feeCents);
+        $hour = self::usd($hourCents);
+        $diyTime = self::usd(4 * $hourCents);
+        $diyTotal = self::usd($spendCents + 4 * $hourCents);
+        $managedTotal = self::usd($spendCents + $feeCents + $hourCents);
+
+        return <<<HTML
+<h2 id="first-month-cost">What would your first month cost?</h2>
+<p>A plumber plans to spend {$spend} on Google Ads. Suppose they need four hours to manage the ads themselves, or one hour to approve the campaign and review enquiries with Starter.</p>
+<table aria-labelledby="first-month-cost">
+<thead><tr><th scope="col">First month</th><th scope="col">DIY</th><th scope="col">Starter</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ad spend</th><td>{$spend}</td><td>{$spend}</td></tr>
+<tr><th scope="row">Management fee</th><td>US$0</td><td>{$fee}</td></tr>
+<tr class="bg-gray-50 font-semibold text-gray-900"><th scope="row">Spend plus fees</th><td>{$spend}</td><td>{$managed}</td></tr>
+<tr><th scope="row">Owner time</th><td>4 hours</td><td>1 hour</td></tr>
+<tr><th scope="row">Time at {$hour}/hour</th><td>{$diyTime}</td><td>{$hour}</td></tr>
+<tr class="bg-gray-50 font-semibold text-gray-900"><th scope="row">Including time</th><td>{$diyTotal}</td><td>{$managedTotal}</td></tr>
+</tbody>
+</table>
+<p>In this example the owner pays {$fee} more and frees up three hours. What could you earn in those hours? {$guide}.</p>
+HTML;
+    }
+
+    /** @return array<string, mixed> */
+    private static function smallBusinessGoogleAds(?int $monthlyPriceCents, string $setupFee): array
+    {
+        $monthlyPrice = $monthlyPriceCents === null ? null : self::usd($monthlyPriceCents).'/month';
         $headline = $monthlyPrice ? 'Google Ads management for '.$monthlyPrice : 'Google Ads management for small businesses';
         $months = (int) config('billing.early_exit.minimum_months', 3);
         $faqs = [
@@ -173,13 +215,13 @@ HTML,
                 : 'Preview Google ads written for your business website. Review the keywords, campaign and budget before launch. Check pricing for signup availability.',
             'headline' => $headline,
             'intro' => 'Site to Spend manages Google Ads for one small business website. We research keywords, write your ads and monitor campaign spend and tracked enquiries. You approve the campaign and set a separate advertising budget before launch.',
-            'content' => <<<'HTML'
+            'content' => self::firstMonthComparison($monthlyPriceCents).<<<'HTML'
 <h2>Who is this service for?</h2>
 <p>It fits a small business with a website, a product or service people search for, and a way to track an enquiry, booking or sale. A local plumber, for example, can target the suburbs they serve and count completed quote requests. You need someone who can follow up on those enquiries.</p>
 <h2>What does the monthly management fee cover?</h2>
 <ul>
 <li><strong>Before launch</strong> we use your website and confirmed business details to research keywords, write ad copy and prepare a Google Ads campaign. You check the service, locations, ads, destination and budget before approving launch.</li>
-<li><strong>After launch</strong> we monitor delivery, policy status, search terms and spend. Your workspace records campaign changes and their reasons.</li>
+<li><strong>After launch</strong> we monitor delivery, policy status, search terms and spend. Explore the <a href="/features">Google Ads monitoring and reporting features</a> to see how you can review campaign changes and their reasons.</li>
 <li><strong>Reporting</strong> shows spend and recorded conversions. Tracking an enquiry may require a website tag and a test of the completed form. Our <a href="/blog/how-conversion-tracking-works">conversion tracking guide</a> shows what to check.</li>
 </ul>
 <h2>How much goes to Google?</h2>

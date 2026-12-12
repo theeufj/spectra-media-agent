@@ -16,11 +16,12 @@ class AdminSignupFunnelReportTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private function journey(string $source = 'google', ?string $campaign = 'spectra_9', string $entry = '2026-11-15 12:00:00', ?string $surface = null): string
+    private function journey(string $source = 'google', ?string $campaign = 'spectra_9', string $entry = '2026-11-15 12:00:00', ?string $surface = null, ?string $device = null): string
     {
         $id = (string) Str::uuid();
         DB::table('signup_funnel_journeys')->insert([
             'id' => $id, 'source' => $source, 'campaign_key' => $campaign, 'started_at' => CarbonImmutable::parse($entry, 'UTC')->toIso8601String(), 'entry_surface' => $surface,
+            'entry_device' => $device,
         ]);
 
         return $id;
@@ -33,6 +34,48 @@ class AdminSignupFunnelReportTest extends TestCase
                 'journey_id' => $id, 'stage' => $stage, 'reason' => $reason, 'occurred_at' => CarbonImmutable::parse($at, 'UTC')->toIso8601String(),
             ]);
         }
+    }
+
+    public function test_device_breakdown_uses_the_same_28_day_cohort_and_separates_save_clicks_from_retained_drafts(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-11T00:00:00Z'));
+        $first = '2026-12-13T00:00:00Z';
+        $last = '2027-01-09T23:59:59Z';
+        $campaign = 'spectra_820027';
+        $entry = fn (?string $device, string $at) => $this->journey(campaign: $campaign, entry: $at, surface: 'home_preview', device: $device);
+        $phone = $entry('phone', $first);
+        $this->stages($phone, ['preview_submitted', 'preview_succeeded', 'save_clicked'], $first);
+        $this->stages($entry('phone', $first), ['preview_submitted', 'preview_failed'], $last);
+        $desktop = $entry('desktop', $last);
+        $this->stages($desktop, ['preview_submitted', 'preview_succeeded', 'save_clicked'], $last);
+        $this->stages($desktop, ['signup_completed', 'signup_saved_draft'], '2027-01-10T00:01:00Z');
+        $this->stages($entry('tablet', $first), ['preview_succeeded', 'preview_submitted'], $last);
+        $this->stages($entry(null, $first), ['signup_completed'], $last);
+        $entry('unknown', $last);
+
+        $entry('phone', '2026-12-12T23:59:59Z');
+        $entry('desktop', '2027-01-10T00:00:00Z');
+        $this->journey(campaign: $campaign, entry: $first, surface: 'pricing', device: 'phone');
+        $this->journey(campaign: 'spectra_8', entry: $first, surface: 'home_preview', device: 'phone');
+        $report = app(SignupFunnelReport::class)->summary([
+            'funnel_from' => '2026-12-13', 'funnel_to' => '2027-01-09',
+            'funnel_entry_surface' => 'home_preview', 'funnel_campaign' => $campaign,
+        ]);
+        $devices = $report['by_device'];
+        $this->assertSame(6, $report['journeys']);
+        $this->assertSame($report['journeys'], array_sum(array_column($devices, 'journeys')));
+        foreach (['preview_submitted', 'preview_succeeded', 'signup_saved_draft', 'signup_completed'] as $stage) {
+            $this->assertSame($report['steps'][$stage]['reached'], array_sum(array_column($devices, $stage)));
+        }
+        $this->assertSame([
+            'journeys' => 2, 'preview_submitted' => 2, 'preview_succeeded' => 1,
+            'paired_preview_succeeded' => 1, 'signup_saved_draft' => 0, 'signup_completed' => 0,
+        ], $devices['phone']);
+        $this->assertSame(1, $devices['desktop']['signup_saved_draft']);
+        $this->assertSame(1, $devices['desktop']['signup_completed']);
+        $this->assertSame(0, $devices['tablet']['paired_preview_succeeded']);
+        $this->assertSame(2, $devices['unknown']['journeys']);
+        $this->assertSame(1, $devices['unknown']['signup_completed']);
     }
 
     public function test_mobile_validation_groups_first_errors_by_sydney_date_and_follows_ordered_recovery_across_midnight(): void

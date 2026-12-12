@@ -2,8 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\PublicSeo;
 use Closure;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
 class CanonicalRedirect
@@ -45,6 +47,12 @@ class CanonicalRedirect
         'blog/*',
     ];
 
+    private const TRACKING_PARAMS = [
+        'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclid', 'ttclid',
+        'gad_source', 'gad_campaignid',
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+    ];
+
     /**
      * Redirect non-canonical URLs to their canonical form:
      * - http → https
@@ -53,6 +61,16 @@ class CanonicalRedirect
      */
     public function handle(Request $request, Closure $next): Response
     {
+        // A shared article moved domains. Keep ad attribution, but never
+        // forward arbitrary query strings or account tokens to another host.
+        $guide = PublicSeo::guideRedirects($request)['/'.$request->path()] ?? null;
+        if ($guide && ($request->isMethod('GET') || $request->isMethod('HEAD'))) {
+            $params = array_filter(array_intersect_key($request->query(), array_flip(self::TRACKING_PARAMS)), 'is_string');
+            $url = $guide.($params ? '?'.http_build_query($params) : '');
+
+            return $request->header('X-Inertia') ? Inertia::location($url) : redirect()->away($url, 301);
+        }
+
         if (app()->environment('production')) {
             $host = $request->getHost();
             $scheme = $request->getScheme();
@@ -84,14 +102,9 @@ class CanonicalRedirect
                 // TikTok (ttclid) and UTMs. Stripping them here breaks conversion
                 // tracking — gtag never sets its _gcl_aw cookie and CaptureClickIds
                 // never stores the gclid for server-side upload.
-                $trackingParams = [
-                    'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclid', 'ttclid',
-                    'gad_source', 'gad_campaignid',
-                    'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
-                ];
                 $allowed = array_merge(
                     ['page', 'token', 'search', 'sort', 'filter', 'plan', 'status', 'priority', 'category'],
-                    $trackingParams,
+                    self::TRACKING_PARAMS,
                 );
                 $query = $request->query();
                 $filtered = array_intersect_key($query, array_flip($allowed));

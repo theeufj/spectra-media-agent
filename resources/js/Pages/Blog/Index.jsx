@@ -2,7 +2,7 @@ import { isFunnelGuest, useSignupFunnel } from '@/hooks/useSignupFunnel';
 import { Link } from '@inertiajs/react';
 import PageTitle from '@/Components/PageTitle';
 import Header from '@/Components/Header';
-import Hero from '@/Components/Marketing/Hero';
+import Hero, { CtaLink } from '@/Components/Marketing/Hero';
 import CtaBand from '@/Components/Marketing/CtaBand';
 import Footer from '@/Components/Footer';
 
@@ -18,7 +18,7 @@ const CATEGORY_COLORS = {
  * Blog/Article.jsx. The title written here was "Blog — sitetospend.com", 22
  * characters against the controller's 47, and it was the one Google saw.
  */
-export default function HelpIndex({ tenant, auth, articles = [], categories = [], articleCount = 0, activeCategory = null, pagination }) {
+export default function HelpIndex({ tenant, auth, articles = [], moreGuides = [], categories = [], articleCount = 0, activeCategory = null, pagination }) {
     useSignupFunnel(isFunnelGuest(tenant, auth), { landing: true });
     const filters = [{ name: 'All', count: articleCount }, ...categories];
     const categoryUrl = name => name === 'All' ? '/blog' : `/blog?category=${encodeURIComponent(name)}`;
@@ -62,9 +62,9 @@ export default function HelpIndex({ tenant, auth, articles = [], categories = []
                         {/* Article grid */}
                         <div className="grid gap-4 sm:gap-6 sm:grid-cols-2 lg:grid-cols-3">
                             {articles.map(article => (
-                                <Link
+                                <CtaLink
                                     key={article.slug}
-                                    href={`/blog/${article.slug}`}
+                                    href={article.href}
                                     className="group bg-white rounded-2xl border border-gray-100 p-5 sm:p-6 hover:border-brand-dark hover:shadow-md transition-all duration-200"
                                 >
                                     <div className="flex items-center justify-between mb-4">
@@ -85,7 +85,7 @@ export default function HelpIndex({ tenant, auth, articles = [], categories = []
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                                         </svg>
                                     </div>
-                                </Link>
+                                </CtaLink>
                             ))}
                         </div>
 
@@ -98,6 +98,20 @@ export default function HelpIndex({ tenant, auth, articles = [], categories = []
                                     </Link>
                                 ))}
                                 {pagination.next && <Link href={pagination.next} rel="next" className="min-h-[44px] px-4 py-3 rounded-lg border border-gray-200 text-sm font-medium text-gray-600 hover:border-brand-dark">Next →</Link>}
+                            </nav>
+                        )}
+                        {moreGuides.length > 0 && (
+                            <nav aria-labelledby="more-guides" className="mt-12 border-t border-gray-200 pt-8">
+                                <h2 id="more-guides" className="text-2xl font-bold text-gray-900">More advertising guides</h2>
+                                <ul className="mt-4 grid gap-x-10 sm:grid-cols-2">
+                                    {moreGuides.map(guide => (
+                                        <li key={guide.slug} className="border-b border-gray-200">
+                                            <CtaLink href={guide.href} className="block py-3 font-medium text-brand-darker underline-offset-4 hover:underline">
+                                                {guide.title}
+                                            </CtaLink>
+                                        </li>
+                                    ))}
+                                </ul>
                             </nav>
                         )}
                     </div>
