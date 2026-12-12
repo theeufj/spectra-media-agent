@@ -38,7 +38,7 @@
                 @foreach(data_get($publicProps, 'articles', []) as $article)
                     <article class="rounded-xl border border-gray-200 bg-white p-6">
                         <p class="mb-3 text-sm text-gray-600">{{ $article['category'] }} · {{ $article['read_time'] }}</p>
-                        <h2 class="text-xl font-bold"><a href="/blog/{{ $article['slug'] }}">{{ $article['title'] }}</a></h2>
+                        <h2 class="text-xl font-bold"><a href="{{ $article['href'] }}">{{ $article['title'] }}</a></h2>
                         <p class="mt-3 leading-relaxed text-gray-600">{{ $article['description'] }}</p>
                     </article>
                 @endforeach
@@ -56,6 +56,16 @@
                     @endif
                 </nav>
             @endif
+            @if(count(data_get($publicProps, 'moreGuides', [])))
+                <nav aria-labelledby="more-guides" class="mt-10 border-t pt-8">
+                    <h2 id="more-guides" class="text-2xl font-bold">More advertising guides</h2>
+                    <ul class="mt-4 grid gap-x-10 sm:grid-cols-2">
+                        @foreach($publicProps['moreGuides'] as $guide)
+                            <li class="border-b"><a class="block py-3 font-medium underline" href="{{ $guide['href'] }}">{{ $guide['title'] }}</a></li>
+                        @endforeach
+                    </ul>
+                </nav>
+            @endif
         @elseif($publicType === 'blog-article')
             @php($article = data_get($publicProps, 'article', []))
             <nav aria-label="Breadcrumb" class="mb-5 text-sm"><a href="/blog">Blog</a> / {{ $article['title'] }}</nav>
@@ -67,7 +77,7 @@
                 <h2 class="text-2xl font-bold">More articles</h2>
                 <ul class="mt-4 space-y-3">
                     @foreach(data_get($publicProps, 'relatedArticles', []) as $related)
-                        <li><a href="/blog/{{ $related['slug'] }}" class="font-semibold underline">{{ $related['title'] }}</a></li>
+                        <li><a href="{{ $related['href'] }}" class="font-semibold underline">{{ $related['title'] }}</a></li>
                     @endforeach
                 </ul>
             </aside>

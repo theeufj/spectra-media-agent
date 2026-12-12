@@ -7,6 +7,14 @@ return [
 
     'tenant_specific_paths' => ['/', '/pricing', '/how-it-works', '/google-ads-setup'],
 
+    // Dates of substantive edits to the shared site. The Railway image
+    // has no Git history. Update these only when the page itself changes.
+    'content_dates' => [
+        '/' => '2026-12-12',
+        '/features' => '2026-12-12',
+        '/google-ads-management' => '2026-12-12',
+    ],
+
     // Source paths supply the date of the last committed content change. Do
     // not use deployment time or filemtime: a release copies unchanged files.
     'pages' => [

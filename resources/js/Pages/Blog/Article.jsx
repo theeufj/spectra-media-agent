@@ -1,3 +1,4 @@
+import { CtaLink } from '@/Components/Marketing/Hero';
 import { isFunnelGuest, useSignupFunnel } from '@/hooks/useSignupFunnel';
 import { Link } from '@inertiajs/react';
 import PageTitle from '@/Components/PageTitle';
@@ -87,16 +88,16 @@ export default function HelpArticle({ tenant, auth, article, relatedArticles = [
                                         </h3>
                                         <div className="space-y-3">
                                             {relatedArticles.map(related => (
-                                                <Link
+                                                <CtaLink
                                                     key={related.slug}
-                                                    href={`/blog/${related.slug}`}
+                                                    href={related.href}
                                                     className="group block bg-white rounded-xl border border-gray-100 p-4 hover:border-brand-dark hover:shadow-sm transition-all"
                                                 >
                                                     <div className="text-xs text-gray-500 mb-1">{related.read_time}</div>
                                                     <div className="text-sm font-semibold text-gray-800 group-hover:text-brand-darker transition-colors leading-snug">
                                                         {related.title}
                                                     </div>
-                                                </Link>
+                                                </CtaLink>
                                             ))}
                                         </div>
                                     </div>

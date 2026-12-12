@@ -118,6 +118,48 @@ class PublicContentHtmlTest extends TestCase
         $this->assertStringContainsString('Paid signup is currently unavailable', $updated['service']['faqs'][0]['answer']);
     }
 
+    public function test_only_the_flagship_management_article_compares_the_same_first_month_budget_and_owner_time(): void
+    {
+        $this->heroPlan('starter', 9_900, ['stripe_price_id' => 'price_starter']);
+        $response = $this->get('https://sitetospend.com/google-ads-management')->assertOk();
+        $document = new \DOMDocument;
+        @$document->loadHTML($response->getContent());
+        $xpath = new \DOMXPath($document);
+        $article = '//*[@id="app"]//article';
+        $table = $article.'//table[@aria-labelledby="first-month-cost"]';
+        $this->assertSame(1, $xpath->query($article.'//a[@href="/blog/true-cost-of-managing-google-ads-yourself"]')->length);
+        $this->assertSame(1, $xpath->query($article.'//a[@href="/features"]')->length);
+        $this->assertSame(1, $xpath->query($table)->length);
+        $rows = [];
+        foreach ($xpath->query($table.'/tbody/tr') as $row) {
+            $rows[$xpath->evaluate('string(th)', $row)] = [
+                $xpath->evaluate('string(td[1])', $row),
+                $xpath->evaluate('string(td[2])', $row),
+            ];
+        }
+        $this->assertSame([
+            'Ad spend' => ['US$1,000', 'US$1,000'],
+            'Management fee' => ['US$0', 'US$99'],
+            'Spend plus fees' => ['US$1,000', 'US$1,099'],
+            'Owner time' => ['4 hours', '1 hour'],
+            'Time at US$40/hour' => ['US$160', 'US$40'],
+            'Including time' => ['US$1,160', 'US$1,139'],
+        ], $rows);
+        $this->assertStringContainsString($response->viewData('page')['props']['service']['content'], $response->getContent());
+
+        foreach (['https://realpropertyads.com/google-ads-management', 'https://sitetospend.com/ai-ads-management'] as $url) {
+            $this->get($url)->assertOk()->assertDontSee('first-month-cost');
+        }
+    }
+
+    public function test_first_month_totals_follow_the_supplied_price_down_to_the_cent(): void
+    {
+        $service = MarketingPages::find('google-ads-management', '999', true, 12_345);
+        $this->assertStringContainsString('US$123.45/month', $service['headline']);
+        $this->assertStringContainsString('US$1,123.45', $service['content']);
+        $this->assertStringContainsString('US$1,163.45', $service['content']);
+    }
+
     public function test_google_management_hero_does_not_invent_a_price_without_a_paid_monthly_plan(): void
     {
         Plan::query()->update(['is_active' => false]);
@@ -128,6 +170,9 @@ class PublicContentHtmlTest extends TestCase
 
         $this->assertSame($props['service']['headline'], $props['publicContent']['hero']['headline']);
         $this->assertStringNotContainsString('US$', $props['publicContent']['hero']['headline']);
+        $this->assertStringNotContainsString('first-month-cost', $props['service']['content']);
+        $this->assertStringContainsString('Paid signup is currently unavailable', $props['service']['content']);
+        $this->assertStringContainsString('/blog/true-cost-of-managing-google-ads-yourself', $props['service']['content']);
         $this->assertSame('/pricing', $props['publicContent']['hero']['secondaryCta']['href']);
         $this->get('https://sitetospend.com/pricing')->assertOk()
             ->assertSee('Paid signup is currently unavailable')

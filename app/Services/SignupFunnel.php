@@ -72,7 +72,11 @@ class SignupFunnel
                 $opaque = hash_hmac('sha256', 'sitetospend/signup-funnel:'.$request->session()->getId(), (string) config('app.key'));
                 $id = Uuid::uuid5(Uuid::NAMESPACE_URL, $opaque)->toString();
                 [$source, $campaign] = $this->acquisition($request);
-                DB::table('signup_funnel_journeys')->insertOrIgnore(['id' => $id, 'source' => $source, 'campaign_key' => $campaign, 'entry_surface' => $this->entrySurface($request), 'started_at' => now()->toIso8601String()]);
+                DB::table('signup_funnel_journeys')->insertOrIgnore([
+                    'id' => $id, 'source' => $source, 'campaign_key' => $campaign,
+                    'entry_surface' => $this->entrySurface($request), 'entry_device' => $this->entryDevice($request),
+                    'started_at' => now()->toIso8601String(),
+                ]);
                 $this->write($id, $stage);
                 $request->session()->put(self::SESSION_KEY, $id);
 
@@ -170,11 +174,29 @@ class SignupFunnel
         });
     }
 
+    private function isPhone(Request $request): bool
+    {
+        return $request->header('Sec-CH-UA-Mobile') === '?1'
+            || preg_match('/\b(iPhone|iPod|Windows Phone|IEMobile|Opera Mini)\b|\bAndroid\b.*\bMobile\b/i', (string) $request->userAgent());
+    }
+
+    // Store only a coarse estimate at entry. Tablets can report a non-mobile client hint.
+    private function entryDevice(Request $request): string
+    {
+        $agent = (string) $request->userAgent();
+
+        return match (true) {
+            (bool) preg_match('/\b(iPad|Tablet|Kindle|Silk)\b|\bMacintosh\b.*\bMobile\b/i', $agent) => 'tablet',
+            $this->isPhone($request) => 'phone',
+            (bool) preg_match('/\bAndroid\b/i', $agent) => 'tablet',
+            (bool) preg_match('/\b(Windows NT|Macintosh|X11|CrOS)\b/i', $agent) => 'desktop',
+            default => 'unknown',
+        };
+    }
+
     private function recordMobileWebsiteStage(Request $request, string $id, string $stage, ?string $reason): void
     {
-        $isPhone = $request->header('Sec-CH-UA-Mobile') === '?1'
-            || preg_match('/\b(iPhone|iPod|Windows Phone|IEMobile|Opera Mini)\b|\bAndroid\b.*\bMobile\b/i', (string) $request->userAgent());
-        if (! $isPhone) {
+        if (! $this->isPhone($request)) {
             return;
         }
 

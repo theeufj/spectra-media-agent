@@ -17,6 +17,7 @@ it('keeps an empty cohort distinct from historical zero visits and requests the 
         journeys: 0,
     }} />);
     expect(screen.getByRole('status').textContent).toMatch(/No observed journeys match/);
+    expect(screen.queryByRole('table', { name: 'Results by entry device' })).toBeNull();
     expect(screen.getByText(/Earlier visits cannot be reconstructed/)).toBeTruthy();
     expect(screen.getByText(/paid ad attribution are unverified for this cohort/)).toBeTruthy();
     fireEvent.click(screen.getByText(/Filter sessions/));
@@ -41,6 +42,10 @@ it('shows the ordered preview path, registrations outside it and a filtered dire
         as_of: '2026-11-25T03:00:00+00:00',
         first_observed_at: '2026-11-20T05:00:00+00:00',
         journeys: 4, failures: [], steps,
+        by_device: {
+            phone: { journeys: 3, preview_submitted: 2, preview_succeeded: 2, paired_preview_succeeded: 1, signup_saved_draft: 1, signup_completed: 1 },
+            unknown: { journeys: 1, preview_submitted: 0, preview_succeeded: 0, paired_preview_succeeded: 0, signup_saved_draft: 0, signup_completed: 1 },
+        },
         preview_path: {
             landing_visible: { reached: 4, previous: null, missing: null, dropoff_percent: null },
             preview_succeeded: { reached: 2, previous: 4, missing: 2, dropoff_percent: 50 },
@@ -55,6 +60,15 @@ it('shows the ordered preview path, registrations outside it and a filtered dire
     expect(screen.getByText(/had the largest drop by session count/)).toHaveTextContent('Ad preview displayed');
     expect(table.getByRole('row', { name: /Save ad draft clicked/ })).toHaveTextContent('1 (50%)');
     expect(table.getByRole('row', { name: /First paid subscription/ })).toHaveTextContent('1 (100%)');
+    const devices = within(screen.getByRole('table', { name: 'Results by entry device' }));
+    expect(devices.getByRole('columnheader', { name: 'Phone (3)' })).toBeVisible();
+    expect(devices.getByRole('columnheader', { name: 'Unknown (1)' })).toBeVisible();
+    const deviceCells = label => within(devices.getByRole('row', { name: label })).getAllByRole('cell').map(cell => cell.textContent);
+    expect(deviceCells(/Preview requested/)).toEqual(['2 (66.7%)', '0 (0%)']);
+    expect(deviceCells(/Preview shown/)).toEqual(['2 (66.7%)', '0 (0%)']);
+    expect(deviceCells(/Draft saved/)).toEqual(['1 (33.3%)', '0 (0%)']);
+    expect(deviceCells(/Signed up/)).toEqual(['1 (33.3%)', '1 (100%)']);
+    expect(deviceCells(/Requests completed/)).toEqual(['50%', '—']);
     expect(screen.getByText(/Outside the observed preview-and-save sequence/, { selector: 'p' })).toHaveTextContent('1 completed registration and 1 first payment');
     expect(screen.getByRole('link', { name: 'View direct-entry cohort' })).toHaveAttribute('href', expect.stringContaining('funnel_entry_surface=register'));
     fireEvent.click(screen.getByText(/Filter sessions/));

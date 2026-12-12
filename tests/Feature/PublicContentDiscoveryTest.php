@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Support\HelpArticles;
+use App\Support\PublicContentModifiedAt;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class PublicContentDiscoveryTest extends TestCase
@@ -33,6 +35,50 @@ class PublicContentDiscoveryTest extends TestCase
         $this->assertSame(9, $dom->query('//*[@id="app"]//main//article')->length);
         $this->assertGreaterThan(0, $dom->query('//*[@id="app"]//a[@href="/blog/why-your-google-ads-stop-working"]')->length);
         $this->assertSame('https://sitetospend.com/blog?page=2', $dom->evaluate('string(//link[@rel="canonical"]/@href)'));
+    }
+
+    public function test_every_guide_is_linked_directly_on_the_first_page_before_and_after_hydration(): void
+    {
+        $response = $this->get('https://sitetospend.com/blog')->assertOk();
+        $dom = $this->document($response->getContent());
+        $props = $response->viewData('page')['props'];
+        $links = array_column([...$props['articles'], ...$props['moreGuides']], 'href');
+        $this->assertCount(count(HelpArticles::index()), $links);
+        foreach (HelpArticles::index() as $guide) {
+            $path = '/blog/'.$guide['slug'];
+            $this->assertContains($path, $links);
+            $this->assertSame(1, $dom->query("//main//a[@href='{$path}']")->length, $path);
+        }
+        foreach (['page=2', 'category=Google+Ads'] as $query) {
+            $this->get('https://sitetospend.com/blog?'.$query)->assertOk()->assertDontSee('More advertising guides');
+        }
+    }
+
+    public function test_links_to_the_moved_guide_go_directly_to_its_publisher(): void
+    {
+        $url = 'https://sitetospend.com/blog/understanding-roas';
+        foreach (['', '?page=2', '/what-is-smart-bidding', '/how-conversion-tracking-works'] as $suffix) {
+            $response = $this->get('https://realpropertyads.com/blog'.$suffix)->assertOk();
+            $dom = $this->document($response->getContent());
+            $this->assertGreaterThan(0, $dom->query("//main//a[@href='{$url}']")->length, $suffix);
+            $this->assertSame(0, $dom->query('//main//a[@href="/blog/understanding-roas"]')->length, $suffix);
+        }
+    }
+
+    public function test_the_sitemap_uses_editorial_dates_when_the_release_has_no_history(): void
+    {
+        $this->mock(PublicContentModifiedAt::class, fn ($mock) => $mock->shouldReceive('forSources')->andReturnNull());
+        DB::table('plans')->where('slug', 'starter')->update(['updated_at' => '2026-11-20 00:00:00']);
+        $xml = simplexml_load_string($this->get('https://sitetospend.com/sitemap.xml')->assertOk()->getContent());
+        $dates = [];
+        foreach ($xml->url as $url) {
+            $dates[(string) $url->loc] = (string) $url->lastmod;
+        }
+        foreach (['/', '/features', '/google-ads-management', '/blog', '/blog/what-is-smart-bidding'] as $path) {
+            $this->assertNotEmpty($dates['https://sitetospend.com'.$path], $path);
+        }
+        $this->assertSame(HelpArticles::find('what-is-smart-bidding')['modified'], $dates['https://sitetospend.com/blog/what-is-smart-bidding']);
+        $this->assertSame('', $dates['https://sitetospend.com/privacy-policy']);
     }
 
     public function test_category_and_page_are_normalised_for_the_rendered_listing(): void

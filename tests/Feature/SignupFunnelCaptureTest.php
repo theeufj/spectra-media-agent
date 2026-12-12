@@ -46,6 +46,32 @@ class SignupFunnelCaptureTest extends TestCase
         return $this->withCredentials()->postJson(self::SITE.'/funnel/stages', ['stage' => $stage, ...$other]);
     }
 
+    public static function entryDevices(): array
+    {
+        return [
+            'mobile hint' => [['Sec-CH-UA-Mobile' => '?1'], 'phone'],
+            'iPhone Safari' => [['User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'], 'phone'],
+            'Android phone' => [['User-Agent' => 'Mozilla/5.0 (Linux; Android 14) Mobile Safari/537.36'], 'phone'],
+            'desktop' => [['User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'], 'desktop'],
+            'Android tablet' => [['Sec-CH-UA-Mobile' => '?0', 'User-Agent' => 'Mozilla/5.0 (Linux; Android 14) Safari/537.36'], 'tablet'],
+            'iPad' => [['User-Agent' => 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) Mobile/15E148'], 'tablet'],
+            'unrecognised' => [['User-Agent' => 'unrecognised'], 'unknown'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('entryDevices')]
+    public function test_only_the_initial_device_category_is_retained(array $headers, string $expected): void
+    {
+        $headers['User-Agent'] = ($headers['User-Agent'] ?? '').' private@example.test';
+        $this->withHeaders($headers)->visit('/?entry_device=private-tag')->assertOk();
+        $id = $this->currentJourneyId();
+        $this->flushHeaders();
+        $this->withHeader('User-Agent', 'Mozilla/5.0 (X11; Linux x86_64)')->visit('/register')->assertOk();
+        $row = DB::table('signup_funnel_journeys')->where('id', $id)->sole();
+        $this->assertSame($expected, $row->entry_device);
+        $this->assertStringNotContainsString('private', json_encode($row, JSON_THROW_ON_ERROR));
+    }
+
     public function test_campaign_survives_navigation_and_reloads_and_no_untrusted_dimensions_are_retained(): void
     {
         $this->visit(self::PAID.'&utm_term=someone%40private.example')->assertOk();
@@ -287,7 +313,7 @@ class SignupFunnelCaptureTest extends TestCase
         $this->assertSame('meta', $cohort->source);
         $this->assertSame('spectra_20', $cohort->campaign_key);
         $this->assertSame('google_ads_service', $cohort->entry_surface);
-        $this->assertEqualsCanonicalizing(['id', 'source', 'campaign_key', 'entry_surface', 'started_at'], array_keys((array) $cohort));
+        $this->assertEqualsCanonicalizing(['id', 'source', 'campaign_key', 'entry_surface', 'entry_device', 'started_at'], array_keys((array) $cohort));
     }
 
     public function test_new_google_oauth_signup_completes_and_verifies_but_login_to_existing_account_does_neither(): void

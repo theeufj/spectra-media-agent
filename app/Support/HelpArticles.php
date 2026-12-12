@@ -82,29 +82,33 @@ class HelpArticles
     {
         return [
             'slug' => 'how-conversion-tracking-works',
-            'title' => 'Google Ads Conversion Tracking: Test Checklist',
-            'description' => 'Test Google Ads conversion tracking from a real form or purchase to the right conversion action. Includes a worked lead example and GTM checks.',
+            'title' => 'How to Test Google Ads Conversion Tracking',
+            'description' => 'Follow six checks in Tag Assistant and Google Ads. See what should happen when a form fails, succeeds or reloads, and how to spot duplicate conversions.',
             'category' => 'Google Ads',
             'read_time' => '7 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-11-25',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
-<h2>Track the outcome you would pay for</h2>
-<p>Conversion tracking connects an ad interaction with a useful business action: a purchase, completed enquiry or qualified phone call. A loaded page or a clicked button can help diagnose a journey, but neither proves that a customer finished it.</p>
-<p>Start by writing the event in plain language: “a visitor successfully submits the quote form”, rather than “someone clicks Submit”. The event definition should survive a failed form, a page refresh and a visitor returning later.</p>
+<h2>Test a website conversion in six steps</h2>
+<ol><li>Open your form or checkout in <a href="https://support.google.com/google-ads/answer/10989978?hl=en">Tag Assistant</a>. If you use <a href="https://support.google.com/tagmanager/answer/6107056?hl=en">Google Tag Manager (GTM) Preview</a>, check which container version you are testing. Preview can show an unpublished draft.</li>
+<li>Match the Google Ads conversion ID and label in the tag to the account and conversion action you want to test.</li>
+<li>Try an invalid submission, correct it and submit again. Refresh the confirmation page. Watch for a single conversion tag firing after the site accepts the submission.</li>
+<li>Repeat the test for the consent choices available to your visitors. Check that the tags respect each choice.</li>
+<li>In Google Ads, check that the campaign uses the intended goal and that the completed enquiry or sale is the primary action for that goal.</li>
+<li>After publishing any fixes, retest the live site outside preview. Allow time for reporting, then check whether Google Ads records a genuine conversion from an eligible ad interaction.</li></ol>
+<p>Tag Assistant shows which tags fired. A direct visit can confirm that your form works even when Google Ads has no ad interaction to credit.</p>
+<h2>What should happen on a quote form?</h2>
+<p><strong>Hypothetical example.</strong> A plumber tracks accepted quote requests. The website sends a <code>quote_request_success</code> event when the server saves a new enquiry. Here is what to look for in Tag Assistant when the visitor allows measurement.</p>
+<ul><li><strong>Invalid submission.</strong> Leave a required field blank. The form shows an error and the conversion tag should stay inactive. If it fires, check whether the trigger listens for a button click.</li>
+<li><strong>Successful submission.</strong> Complete the field and submit. The site should save one enquiry and send one success event. The Google Ads conversion tag should fire once.</li>
+<li><strong>Page refresh.</strong> Reload the confirmation. The enquiry count stays at one and no new success event fires. If the tag fires again, check for a trigger tied to every page load.</li></ul>
+<p>For a purchase, check the amount and currency against the order. Pass a <a href="https://support.google.com/google-ads/answer/6386790?hl=en">unique transaction ID</a> for each order so Google Ads can recognise a repeat of the same purchase for the same conversion action. Keep personal details out of the ID.</p>
 <h2>An installed GTM container is only the starting point</h2>
 <p>Google Tag Manager loads the tags published in a container. Its snippet does not prove a Google Ads conversion tag exists, uses the right account or fires at the right time. Check the container ID on the website, the published version and the trigger attached to the conversion tag.</p>
 <p>Site to Spend can prepare conversion actions and publish tracking where the required permissions and integration are available. A website owner may still need to install the container or expose a reliable success event. Access to an existing container is required to change it.</p>
 <h2>Choose primary and secondary conversions deliberately</h2>
 <p>For a standard goal, a primary action is eligible for bidding when the campaign uses that goal. Secondary actions normally appear in “All conversions” for observation; a custom goal can also use secondary actions for bidding. Google explains the distinction in its <a href="https://support.google.com/google-ads/answer/11461796?hl=en">primary and secondary conversion guide</a>.</p>
 <p>A useful starting point is a completed enquiry as the primary outcome, with pricing views and contact-button clicks recorded separately. Do not promote easy page visits into the main bidding goal simply to make the conversion count larger.</p>
-<h2>Worked example: one enquiry, one conversion</h2>
-<p><strong>Hypothetical implementation example, not a customer result.</strong> A business has a quote form. After the server accepts it, the site shows a confirmation and emits a dedicated <code>quote_request_success</code> event.</p>
-<ol><li>A visitor clicks an ad and lands on the service page.</li><li>The form fails validation. No success event should fire.</li><li>The visitor fixes the form and submits it. The accepted submission fires the success event once.</li><li>The confirmation is refreshed. The same lead should not be counted again.</li></ol>
-<p>Use a submission or transaction identifier where your integration supports deduplication. Keep the identifier free of personal details. For a purchase, use the actual order value and currency; a lead value should be a defensible estimate, not a pretend sale.</p>
-<h2>Test the complete path before changing bids</h2>
-<ul><li>Open the site in <a href="https://support.google.com/tagmanager/answer/6107056?hl=en">GTM Preview and Tag Assistant</a> and confirm you are testing the live container.</li><li>Complete the real success action and verify that the intended tag fires once, after success.</li><li>Check the Google Ads conversion ID and label against the intended customer account and action.</li><li>Confirm the campaign uses that conversion goal, with the appropriate primary action.</li><li>Test the consent states relevant to your visitors. Do not bypass consent controls to make a test look successful.</li><li>Check a later real ad-attributed conversion in Google Ads after reporting has processed it.</li></ul>
-<p>Tag Assistant confirms implementation behaviour. A direct test visit without an attributable ad interaction does not prove a paid-ad conversion will appear in reports. “No recent conversions” can also reflect low volume; distinguish it from a tag failing to fire.</p>
 <h2>Keep website analytics and Google Ads reporting separate</h2>
 <p>Your website can count a successful enquiry even when Google Ads has no eligible ad interaction to attribute it to. Different attribution windows and reporting delays can also produce different totals. Reconcile a small sample of actual leads rather than demanding that every dashboard agree instantly.</p>
 <p>Once the signal is trustworthy, use it to assess <a href="/blog/how-budget-pacing-works">budget pacing</a> and <a href="/blog/why-your-google-ads-stop-working">campaign delivery problems</a>. See how we <a href="/google-ads-management">manage and monitor a Google Ads campaign</a> after launch.</p>
@@ -151,28 +155,28 @@ HTML,
     {
         return [
             'slug' => 'what-is-smart-bidding',
-            'title' => 'Smart Bidding and Reliable Conversion Data',
-            'description' => 'Choose a Google bidding goal using genuine enquiries or sales. Includes a target CPA example and checks before judging a learning campaign.',
+            'title' => 'What Data Does Google Ads Smart Bidding Need?',
+            'description' => 'Compare four Smart Bidding strategies for Search. Check which need conversion values or past results and see how to set a realistic target CPA.',
             'category' => 'Google Ads',
             'read_time' => '5 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-10-09',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
-<h2>Smart Bidding optimises the signal you supply</h2>
-<p>Google's Smart Bidding sets auction-time bids towards conversions or conversion value. Strategies include Maximize conversions, Target CPA, Maximize conversion value and Target ROAS. The right choice depends on what you measure and the business outcome you want. Google's <a href="https://support.google.com/google-ads/answer/7065882?hl=en">Smart Bidding guide</a> describes these strategies and their data considerations.</p>
-<p>If your main conversion is a pricing-page view, an automated strategy can pursue visits to that page rather than paid customers. Correct measurement matters before a clever target or a larger budget.</p>
-<h2>Distinguish the goal from a limit or guarantee</h2>
-<p>A target CPA is a desired average cost per action, not a guaranteed price for every enquiry. A target ROAS is a desired relationship between measured value and advertising cost, not guaranteed profit. Very restrictive targets can limit delivery; removing every constraint can also expose you to spend you did not intend.</p>
-<p>Check the strategy's current requirements for your campaign type. Avoid treating a fixed conversion count quoted in an old guide as a universal requirement for every strategy and account.</p>
-<h2>Worked example: a lead campaign with a target</h2>
-<p><strong>Hypothetical calculation, not a forecast.</strong> A campaign spent A$400 and recorded eight genuine enquiries, giving an observed A$50 cost per enquiry. The business now proposes an A$10 target CPA.</p>
-<p>The target expresses an ambition five times lower than the observed cost; entering it does not create cheaper customers. First check lead quality, conversion accuracy and the period measured. Then consider whether the offer, query intent or landing page offers a realistic path to a lower cost. A tighter target alone may reduce the auctions the campaign can enter.</p>
-<h2>Before you change the bidding strategy</h2>
-<ol><li>Test the successful form or purchase event and its deduplication.</li><li>Confirm the campaign uses the intended conversion goal.</li><li>For value-based bidding, check value and currency against actual transactions or a documented lead-value estimate.</li><li>Review complete periods that allow for conversion delay.</li><li>Record current spend, volume, qualified outcomes and the proposed change.</li></ol>
-<p>Do not count a contact-button click as a completed lead merely to create more data. Keep exploratory events separate from the outcome the business values. Our <a href="/blog/how-conversion-tracking-works">conversion checklist</a> explains the practical checks.</p>
-<h2>Evaluate a change without creating constant churn</h2>
-<p>Allow a relevant observation period and enough outcomes to interpret the result. Google recommends assessing Smart Bidding over longer periods with meaningful conversion volume; that is evaluation guidance, not a promise that every new campaign must wait for one identical threshold.</p>
-<p>A low-volume campaign can produce a noisy average. Consider the business's conversion cycle and recent setting changes before declaring a winner or repeatedly resetting the plan.</p>
+<h2>Conversion data requirements for Google Search campaigns</h2>
+<p><a href="https://support.google.com/google-ads/answer/7065882?hl=en">Smart Bidding</a> sets a bid in each auction to get more conversions or more value from them. All four strategies need working conversion tracking. The amount of history you need depends on the strategy and campaign type.</p>
+<ul><li><strong>Maximize conversions</strong> aims for as many actions as the budget allows. Track completed enquiries or sales. Check that a failed form adds nothing to the count.</li>
+<li><strong>Target CPA</strong> aims for an average cost per action. You can <a href="https://support.google.com/google-ads/answer/6268632?hl=en">start without past conversions</a>. If you have results, compare your target with recent spend divided by completed actions.</li>
+<li><strong>Maximize conversion value</strong> uses the <a href="https://support.google.com/google-ads/answer/7684216?hl=en">value of each conversion</a> to aim for the highest total within budget. Check that two orders with different totals send the correct amounts and currency.</li>
+<li><strong>Target ROAS</strong> aims for a chosen average return on ad spend. For Search, Google requires conversion values and <a href="https://support.google.com/google-ads/answer/6268637?hl=en">at least 15 conversions in the past 30 days</a> at the conversion tracking level. Compare recent conversion value divided by ad spend with your proposed target.</li></ul>
+<h2>Can you trust the data?</h2>
+<p>Use the <a href="/blog/how-conversion-tracking-works">conversion tracking checklist</a> to confirm that one enquiry triggers the tag once. Check which goal the campaign uses. If the campaign treats a contact-button click as a lead, it can bid for people who leave before sending the form.</p>
+<p>Compare a sample of leads with your sales records. If you assign a value to each enquiry, use the share that become customers and the average sale amount to estimate expected revenue. Keep those estimates separate from confirmed sales when reviewing profit.</p>
+<h2>Is a proposed target CPA realistic?</h2>
+<p>Suppose a campaign spent A$400 and recorded eight genuine enquiries. Dividing A$400 by eight gives an average cost of A$50 per enquiry. A proposed A$10 target would require an 80% drop in average cost.</p>
+<p>Check which enquiries led to sales and whether the ad or landing page could attract more suitable customers. A very low target can reduce how often the campaign competes for traffic. The cost of any individual enquiry can still exceed your target.</p>
+<h2>When to judge a change</h2>
+<p>Record spend, conversions and accepted enquiries before you change a bid strategy. Allow time for customers to act. If most bookings arrive a week after the ad click, the last few days of results will understate how many bookings those clicks produced.</p>
+<p>For Target CPA, <a href="https://support.google.com/google-ads/answer/6268632?hl=en">Google recommends evaluating performance</a> over 30 days with at least 30 conversions. You can start bidding before you have that sample.</p>
 <h2>How management fits around bidding</h2>
 <p>Site to Spend does not replace Google's auction system. Its managed flow works on campaign preparation, supported settings and monitoring around the chosen goal. Use <a href="/blog/how-budget-pacing-works">budget pacing</a>, <a href="/blog/understanding-roas">ROAS and margin</a> and <a href="/google-ads-management">management scope</a> together when deciding whether a bidding change is warranted.</p>
 HTML,
@@ -408,7 +412,7 @@ HTML,
             'category' => 'Google Ads',
             'read_time' => '6 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-10-08',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
 <h2>Structure should support a decision</h2>
 <p>A Google Ads account is organised into campaigns, ad groups, keywords, ads and assets. Campaigns hold controls such as budget and targeting. Ad groups bring a related set of searches and messages together. Separate things when you need a different decision; keep them together when the goal and message are genuinely shared.</p>
@@ -430,7 +434,7 @@ HTML,
 <p>Someone searching your business name already knows you. Someone comparing providers may not. If you run brand activity, review it separately so it does not hide the cost of acquiring a new customer. Similarly, report different networks and services clearly before drawing conclusions from a blended total.</p>
 <p>Do not force a structure change just to make a chart cleaner. Check whether the separation improves budget control, targeting, the message or interpretation of results.</p>
 <h2>Measure the action, then improve the structure</h2>
-<p>Before assessing an ad group, verify its <a href="/blog/how-conversion-tracking-works">conversion tracking</a>. A strong click-through rate with no qualified enquiries is not enough. Review the ad, query and page as a sequence, then make a change with a clear reason and follow-up period.</p>
+<p>After you verify <a href="/blog/how-conversion-tracking-works">conversion tracking</a>, compare the cost per accepted enquiry for each ad group. If leak repairs get cheaper clicks but most callers are outside Brisbane, check the locations and search terms before shifting budget away from installations. Our <a href="/blog/why-small-businesses-lose-on-google-ads">first Google Ads review for small businesses</a> shows how to compare two groups with different click costs and lead quality.</p>
 <p>Google's <a href="https://support.google.com/google-ads/answer/2375470?hl=en">account organisation guide</a> explains the hierarchy. For practical budget checks, use <a href="/blog/how-budget-pacing-works">our pacing example</a>. Site to Spend's <a href="/google-ads-management">Google Ads management</a> prepares a campaign around your confirmed business information and lets you inspect it before deployment.</p>
 HTML,
         ];
@@ -732,7 +736,7 @@ HTML,
             'category' => 'Getting Started',
             'read_time' => '5 min read',
             'published' => '2026-05-03',
-            'modified' => '2026-11-25',
+            'modified' => '2026-12-12',
             'content' => <<<'HTML'
 <h2>Add a channel to answer a business question</h2>
 <p>More platforms create more possible reach and more measurement work. A small business should choose a channel because its customers and offer fit the placement, not because a dashboard supports four networks.</p>
@@ -743,7 +747,7 @@ HTML,
 <p>This is a planning choice rather than a forecast. If the first channel has no relevant demand, reassess the channel and offer instead of spending the full allowance simply to finish the experiment.</p>
 <h2>Give every channel an appropriate brief</h2>
 <ul><li>The buyer and buying situation.</li><li>The offer and destination.</li><li>The placement, asset dimensions and required wording.</li><li>The conversion action and expected delay.</li><li>A separate media allowance and review period.</li></ul>
-<p>A Search headline set is not a complete social creative brief. A designed social graphic is not automatically a suitable Search image asset. Keep brand facts consistent while adapting the message to the placement.</p>
+<p>A gardener running Search ads can respond directly to a query for lawn care. On Facebook, a photo of a recent job can introduce the service to someone browsing their feed. The <a href="/blog/facebook-ads-for-small-business">Facebook Ads test plan for small businesses</a> shows how to brief that ad and count the enquiries the gardener can actually serve.</p>
 <h2>Install and test the measurement for each platform</h2>
 <p>Google Ads measurement, Microsoft's UET and LinkedIn's Insight Tag have different integrations and settings. A tag-manager container can host tags, but installing the container does not prove any individual conversion works. See <a href="https://learn.microsoft.com/en-us/advertising/guides/universal-event-tracking?view=bingads-13">Microsoft's UET guide</a> and <a href="https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads-reporting/conversion-tracking">LinkedIn's conversion guide</a> for their technical setup.</p>
 <p>Test the successful action once, verify the intended platform account and follow relevant consent requirements. Keep a real enquiry or transaction record for reconciliation.</p>

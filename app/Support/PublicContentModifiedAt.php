@@ -14,6 +14,10 @@ class PublicContentModifiedAt
      */
     public function forSources(array $sources): ?string
     {
+        if (! file_exists(base_path('.git'))) {
+            return null;
+        }
+
         $existing = array_values(array_filter($sources, fn (string $source) => is_file(base_path($source))));
         if ($existing === []) {
             return null;

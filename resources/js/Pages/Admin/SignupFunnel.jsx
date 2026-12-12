@@ -47,6 +47,57 @@ const checks = {
 
 const fieldClass = 'mt-1 block w-full rounded border-gray-300 text-sm';
 
+const devices = { phone: 'Phone', desktop: 'Desktop', tablet: 'Tablet', unknown: 'Unknown' };
+const deviceSteps = {
+    preview_submitted: 'Preview requested',
+    preview_succeeded: 'Preview shown',
+    signup_saved_draft: 'Draft saved',
+    signup_completed: 'Signed up',
+};
+
+function percent(count, total) {
+    return total ? Math.round(1000 * count / total) / 10 + '%' : '—';
+}
+
+function DeviceComparison({ rows }) {
+    const keys = Object.keys(devices).filter(key => rows?.[key]?.journeys);
+    if (!keys.length) return null;
+
+    return (
+        <section className="mt-6" aria-labelledby="entry-devices">
+            <h4 id="entry-devices" className="font-semibold text-gray-900">Results by entry device</h4>
+            <p className="mt-1 text-sm text-gray-600">Percentages in brackets use all sessions on that device. A draft counts as saved when kept at signup. Unknown includes older sessions and unrecognised devices.</p>
+            <table aria-labelledby="entry-devices" className="mt-3 w-full table-fixed text-right text-xs tabular-nums [overflow-wrap:anywhere] sm:text-sm">
+                <thead className="text-gray-600">
+                    <tr>
+                        <th scope="col" className="w-1/4 py-2 text-left sm:w-[30%]">Sessions</th>
+                        {keys.map(key => <th key={key} scope="col" className="py-2 sm:pl-1">
+                            {devices[key]} <span className="block font-normal sm:inline">({rows[key].journeys})</span>
+                        </th>)}
+                    </tr>
+                </thead>
+                <tbody>
+                    {Object.entries(deviceSteps).map(([stage, label]) => (
+                        <tr key={stage} className="border-t border-gray-100 text-gray-900">
+                            <th scope="row" className="py-2 text-left font-medium">{label}</th>
+                            {keys.map(key => <td key={key} className="py-2 pl-1">
+                                {rows[key][stage]} <span className="block text-gray-600 sm:inline">({percent(rows[key][stage], rows[key].journeys)})</span>
+                            </td>)}
+                        </tr>
+                    ))}
+                    <tr className="border-t border-gray-200 bg-gray-50">
+                        <th scope="row" className="py-2 text-left font-medium">Requests completed</th>
+                        {keys.map(key => <td key={key} className="py-2 pl-1">
+                            {percent(rows[key].paired_preview_succeeded, rows[key].preview_submitted)}
+                        </td>)}
+                    </tr>
+                </tbody>
+            </table>
+            <p className="mt-1 text-xs text-gray-600">Request completion is the share of sessions with a request that later displayed a preview.</p>
+        </section>
+    );
+}
+
 export default function SignupFunnel({ report }) {
     const form = useForm({
         ...report.filters,
@@ -125,6 +176,7 @@ export default function SignupFunnel({ report }) {
                     {largestDrop && <p className="mt-4 border-l-2 border-gray-300 pl-3 text-sm text-gray-700">
                         <strong>{labels[largestDrop.stage]}</strong> had the largest drop by session count. Only {largestDrop.reached} of {largestDrop.previous} reached this step. {checks[largestDrop.stage]}
                     </p>}
+                    <DeviceComparison rows={report.by_device} />
                     <h4 className="mt-5 font-semibold text-gray-900">Other registration paths</h4>
                     <p className="mt-1 text-sm text-gray-700">Outside the observed preview-and-save sequence, we recorded <strong>{report.other_paths.registrations}</strong> completed {report.other_paths.registrations === 1 ? 'registration' : 'registrations'} and <strong>{report.other_paths.paid}</strong> first {report.other_paths.paid === 1 ? 'payment' : 'payments'}. This includes skipped steps and missing browser signals.</p>
                     <p className="mt-2 text-sm text-gray-700">Across all <strong>{report.journeys}</strong> measured sessions, <strong>{report.steps.signup_completed.reached}</strong> registered and <strong>{report.steps.paid_subscription.both}</strong> made a first subscription payment.</p>
