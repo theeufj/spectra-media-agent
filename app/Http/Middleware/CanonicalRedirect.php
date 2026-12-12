@@ -48,7 +48,7 @@ class CanonicalRedirect
     ];
 
     private const TRACKING_PARAMS = [
-        'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclid', 'ttclid',
+        'gclid', 'gbraid', 'wbraid', 'fbclid', 'msclid', 'msclkid', 'ttclid',
         'gad_source', 'gad_campaignid',
         'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
     ];

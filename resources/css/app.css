@@ -71,7 +71,7 @@
 .prose-article th, .prose-article td {
     @apply border-b border-gray-200 px-1 py-3 sm:px-4;
 }
-.prose-article th { @apply text-left font-medium; }
+.prose-article th { @apply text-left font-medium; overflow-wrap: anywhere; }
 .prose-article thead th { @apply bg-gray-900 font-semibold text-white; }
 .prose-article td, .prose-article thead th:not(:first-child) {
     @apply text-right whitespace-nowrap;

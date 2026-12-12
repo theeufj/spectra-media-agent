@@ -43,12 +43,14 @@ class LandingController extends Controller
             'plans' => $plans,
             'faqs' => $faqs,
             'meta' => $this->meta(
-                'Google Ads Management for Small Businesses | Site to Spend',
-                'Preview a Google ad using just your website. Create a free account to save your draft, then choose whether to start monthly Google Ads management.',
+                'Free Google Ads Generator From Your Website | Site to Spend',
+                'Generate a Google Search ad from your website for free. Preview the headlines and descriptions before signup. Save your draft with a free account.',
                 schema: [
                     [
                         '@type' => 'Organization',
-                        'name' => 'sitetospend',
+                        'name' => 'Site to Spend',
+                        'alternateName' => 'sitetospend',
+                        'email' => 'support@sitetospend.com',
                         'url' => 'https://sitetospend.com',
                         'logo' => 'https://sitetospend.com/og-image.png',
                         'description' => 'Google Ads campaign preparation, monitoring and reporting for small businesses.',
@@ -56,13 +58,13 @@ class LandingController extends Controller
                     ],
                     [
                         '@type' => 'SoftwareApplication',
-                        'name' => 'sitetospend',
+                        'name' => 'Site to Spend',
                         'applicationCategory' => 'BusinessApplication',
                         'operatingSystem' => 'Web',
                         'url' => 'https://sitetospend.com',
                         'description' => 'Google Ads management for one business workspace. Review your campaign before launch and follow its spend and measured results.',
                         ...($plan ? ['offers' => $this->monthlyOfferSchema($plan)] : []),
-                        'featureList' => ['Google Ads campaign preparation', 'Campaign review', 'Budget monitoring', 'Conversion tracking', 'Campaign reporting'],
+                        'featureList' => ['Free Google Search ad preview from a website', 'Google Ads campaign preparation', 'Campaign review', 'Budget monitoring', 'Conversion tracking', 'Campaign reporting'],
                     ],
                     $this->faqSchema($faqs),
                 ],
@@ -129,39 +131,22 @@ class LandingController extends Controller
             ]);
         }
 
+        $steps = PublicMarketingContent::reviewSteps();
+
         return $this->renderPublic('HowItWorks', [
             'meta' => $this->meta(
-                'How It Works — Review Your Campaign | sitetospend',
-                'Start with your website, confirm the business profile, then review the budget and ads. See what happens before deployment and ongoing monitoring.',
-                'How It Works — From Website to Campaign Review | sitetospend',
-                'Enter your URL, confirm your brand and business facts, and review the campaign before deployment.',
-                [[
+                'How to Preview and Launch Google Ads | Site to Spend',
+                'Preview a Google ad from your website, save the draft and review the campaign and budget before launch. See how to check results afterwards.',
+                schema: [[
                     '@type' => 'HowTo',
-                    'name' => 'How to launch AI-managed ad campaigns with sitetospend',
-                    'description' => 'From website to campaign: review business facts, research the market, then confirm the plan and ads before deployment.',
-                    'step' => array_map(fn (array $step) => [
+                    'name' => 'How to preview and launch Google Ads with Site to Spend',
+                    'step' => array_map(fn (int $index, array $step) => [
                         '@type' => 'HowToStep',
-                        'position' => $step['position'],
-                        'name' => $step['name'],
-                        'text' => $step['text'],
-                        'url' => url('/how-it-works').'#step-'.$step['position'],
-                    ], [
-                        [
-                            'position' => 1,
-                            'name' => 'Vision AI brand extraction',
-                            'text' => 'Enter your website URL. Review the extracted brand colours, business facts and offer.',
-                        ],
-                        [
-                            'position' => 2,
-                            'name' => 'Competitive intelligence',
-                            'text' => 'Review the market research, proposed keywords and message. Competitor website research is context rather than proof of auction participation.',
-                        ],
-                        [
-                            'position' => 3,
-                            'name' => 'Autonomous optimisation',
-                            'text' => 'Confirm the budget and ads before deployment. Managed campaigns are monitored for delivery, policy and performance; Google review and billing still affect serving.',
-                        ],
-                    ]),
+                        'position' => $index + 1,
+                        'name' => $step['title'],
+                        'text' => $step['body'],
+                        'url' => PublicSeo::sharedUrl('/how-it-works').'#step-'.($index + 1),
+                    ], array_keys($steps), $steps),
                 ]],
             ),
         ]);
@@ -212,7 +197,7 @@ class LandingController extends Controller
                         '@type' => 'AboutPage',
                         'name' => 'About Site to Spend',
                         'url' => PublicSeo::sharedUrl('/about'),
-                        'mainEntity' => ['@type' => 'Organization', 'name' => 'Site to Spend', 'url' => PublicSeo::sharedUrl('/')],
+                        'mainEntity' => ['@type' => 'Organization', 'name' => 'Site to Spend', 'url' => PublicSeo::sharedUrl('/'), 'email' => 'support@sitetospend.com'],
                     ]]),
             ]);
         }

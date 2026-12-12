@@ -7,15 +7,25 @@ use App\Models\Plan;
 /** Core public copy shared by the initial HTML and the interactive pages. */
 class PublicMarketingContent
 {
+    /** @return list<array{title:string,body:string}> */
+    public static function reviewSteps(): array
+    {
+        return [
+            ['title' => 'Preview a Google ad for free', 'body' => 'Enter your business website and read the draft before signing up. Create a free account to save it. Check the offer, the services you sell and the areas you serve.'],
+            ['title' => 'Approve your campaign and budget', 'body' => 'Review the proposed ads and targeting, choose your advertising budget and test the action you want to measure. The management fee is separate. Google reviews ads before they can serve.'],
+            ['title' => 'Follow what happens after launch', 'body' => 'Review delivery, spend and tracked conversions in your dashboard. Check the reasons for campaign changes in the activity history. Compare recorded leads with the calls and forms your business receives.'],
+        ];
+    }
+
     /** @return array<string, mixed> */
     public static function forComponent(string $component, bool $singlePlan, ?Plan $plan = null): array
     {
         $pages = [
             'Landing' => [
-                'eyebrow' => 'AI ads for small businesses',
+                'eyebrow' => 'Free Google Ads generator',
                 'headline' => 'Your website. Your Google Ads.',
                 'managementPrice' => $plan ? 'US$'.number_format($plan->price_cents / 100, $plan->price_cents % 100 ? 2 : 0) : null,
-                'intro' => 'Enter your website for a free ad preview. You approve the ads and budget before launch. We monitor spend, adjust bids and track enquiries.',
+                'intro' => 'Enter your website to preview a Google Search ad for free. Read the headlines and descriptions before you sign up to save it.',
             ],
             'Features' => [
                 'eyebrow' => 'Platform features',
@@ -62,6 +72,12 @@ class PublicMarketingContent
                 'type' => 'marketing',
                 ...$pages[$component],
                 'sections' => match ($component) {
+                    'HowItWorks' => self::reviewSteps(),
+                    'About' => [
+                        ['title' => 'Who runs the service?', 'body' => 'Site to Spend is based in New South Wales, Australia. We build the software that turns a business website into a Google Search ad draft and manages approved campaigns.'],
+                        ['title' => 'What do you control?', 'body' => 'You check the offer, ads and budget before launch. Your workspace shows tracked results and the reasons for campaign changes. Google controls ad review and delivery.'],
+                        ['title' => 'How do we test it?', 'body' => 'We run our own ads through Site to Spend. In our seven-day Search test, Google recorded one click. We publish the spend, ad assets and limitations so you can judge the evidence.'],
+                    ],
                     'Features' => [
                         ['title' => 'Filter out training searches', 'body' => 'A plumber sees clicks for “plumbing courses” in the search terms. Excluding training searches keeps the budget focused on repair enquiries.'],
                         ['title' => 'Check a busy day against the month', 'body' => 'If spend rises on Monday, compare the total spent so far with the budget left for the month before changing the daily amount.'],
@@ -79,13 +95,27 @@ class PublicMarketingContent
                     ],
                 },
                 'links' => [
+                    ...($component === 'Landing' ? [
+                        ['href' => '/blog/google-ads-for-local-businesses', 'label' => 'Google Ads for local businesses'],
+                        ['href' => '/blog/why-small-businesses-lose-on-google-ads', 'label' => 'Plan a small business budget'],
+                        ['href' => '/blog/google-ads-small-budget-test', 'label' => 'Our seven-day Google Ads test'],
+                        ['href' => '/blog/how-responsive-search-ads-work', 'label' => 'How Google combines ad headlines'],
+                    ] : []),
+                    ...($component === 'About' ? [
+                        ['href' => '/blog/google-ads-small-budget-test', 'label' => 'Read our campaign results'],
+                        ['href' => '/blog/how-ai-agents-work', 'label' => 'How we check campaign changes'],
+                    ] : []),
                     ...($component === 'Features' ? [
+                        ['href' => '/blog/google-ads-for-plumbers', 'label' => 'Google Ads for plumbers'],
+                        ['href' => '/blog/google-ads-for-electricians', 'label' => 'Google Ads for electricians'],
+                        ['href' => '/blog/google-ads-for-dentists', 'label' => 'Google Ads for dentists'],
                         ['href' => '/blog/negative-keywords-explained', 'label' => 'Choose negative keywords'],
                         ['href' => '/blog/how-budget-pacing-works', 'label' => 'Check your budget pacing'],
                         ['href' => '/blog/understanding-roas', 'label' => 'Compare ad spend with sales'],
                     ] : [
                         ['href' => '/features', 'label' => 'Google Ads tools'],
                     ]),
+                    ['href' => '/blog/true-cost-of-managing-google-ads-yourself', 'label' => 'Google Ads cost calculator'],
                     ['href' => '/google-ads-management', 'label' => 'Google Ads management'],
                     ['href' => '/pricing', 'label' => 'Pricing and ad spend'],
                     ['href' => '/terms-of-service', 'label' => 'Subscription and account terms'],

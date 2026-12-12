@@ -1,3 +1,4 @@
+import { guidePreview } from '@/Components/Marketing/guidePreview';
 import { isFunnelGuest, useSignupFunnel } from '@/hooks/useSignupFunnel';
 import { Link } from '@inertiajs/react';
 import PageTitle from '@/Components/PageTitle';
@@ -19,6 +20,7 @@ const CATEGORY_COLORS = {
  * characters against the controller's 47, and it was the one Google saw.
  */
 export default function HelpIndex({ tenant, auth, articles = [], moreGuides = [], categories = [], articleCount = 0, activeCategory = null, pagination }) {
+    const preview = guidePreview(tenant);
     useSignupFunnel(isFunnelGuest(tenant, auth), { landing: true });
     const filters = [{ name: 'All', count: articleCount }, ...categories];
     const categoryUrl = name => name === 'All' ? '/blog' : `/blog?category=${encodeURIComponent(name)}`;
@@ -27,11 +29,13 @@ export default function HelpIndex({ tenant, auth, articles = [], moreGuides = []
         <>
             <PageTitle />
             <div className="min-h-screen bg-gray-50 flex flex-col">
-                <Header auth={auth} />
+                <Header auth={auth} guestCta={preview?.primaryCta} />
 
                 <main className="flex-1">
                     <Hero
                         eyebrow="Blog"
+                        primaryCta={preview?.primaryCta}
+                        note={preview?.note}
                         headline="Google Ads & digital advertising guides"
                         sub="Plain-English guides to Google Ads, Smart Bidding, AI campaign management and everything in between."
                     />
@@ -125,14 +129,14 @@ export default function HelpIndex({ tenant, auth, articles = [], moreGuides = []
                         one-time setup went on sale.
                     */}
                     <CtaBand
-                        title="Ready to put this into practice?"
-                        body="Launch your first AI-managed campaign. Review your business profile, goal and budget before launch."
-                        primaryCta={{ href: '/register', label: 'Start free' }}
+                        title={preview?.title ?? "Ready to put this into practice?"}
+                        body={preview?.body ?? "Launch your first AI-managed campaign. Review your business profile, goal and budget before launch."}
+                        primaryCta={preview?.primaryCta ?? { href: '/register', label: 'Start free' }}
                         secondaryCta={{ href: '/pricing', label: 'See pricing' }}
                     />
                 </main>
 
-                <Footer />
+                <Footer guestCta={preview?.primaryCta} />
             </div>
         </>
     );

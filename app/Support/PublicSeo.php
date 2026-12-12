@@ -31,9 +31,20 @@ class PublicSeo
             return [];
         }
 
-        $path = '/blog/understanding-roas';
+        // These articles have a single publisher. The property site links to
+        // the original article instead of producing another copy at launch.
+        $paths = [
+            '/blog/understanding-roas',
+            '/blog/google-ads-small-budget-test',
+            '/blog/true-cost-of-managing-google-ads-yourself',
+            '/blog/google-ads-for-local-businesses',
+            '/blog/ai-google-ads-manager-vs-agency',
+            '/blog/google-ads-for-plumbers',
+            '/blog/google-ads-for-electricians',
+            '/blog/google-ads-for-dentists',
+        ];
 
-        return [$path => self::sharedUrl($path)];
+        return array_combine($paths, array_map(self::sharedUrl(...), $paths));
     }
 
     public static function canonicalUrl(Request $request): string

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Support\HelpArticles;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,28 @@ class SignupFunnel
     public const CLIENT_REASONS = ['validation', 'rate_limited', 'timeout', 'network', 'unavailable', 'oauth_cancelled', 'unknown', ...self::WEBSITE_VALIDATION_REASONS];
 
     private const SESSION_KEY = 'sitetospend_signup_journey';
+
+    public const SOURCE_LABELS = [
+        'google' => 'Google campaign',
+        'meta' => 'Meta campaign',
+        'organic_google' => 'Google organic',
+        'organic_bing' => 'Bing organic',
+        'chatgpt' => 'ChatGPT',
+        'perplexity' => 'Perplexity',
+        'gemini' => 'Gemini',
+        'copilot' => 'Copilot',
+        'claude' => 'Claude',
+        'unattributed' => 'Unattributed',
+    ];
+
+    private const AI_HOSTS = [
+        'chatgpt.com' => 'chatgpt',
+        'chat.openai.com' => 'chatgpt',
+        'perplexity.ai' => 'perplexity',
+        'gemini.google.com' => 'gemini',
+        'copilot.microsoft.com' => 'copilot',
+        'claude.ai' => 'claude',
+    ];
 
     public function ownHost(Request $request): bool
     {
@@ -72,9 +95,11 @@ class SignupFunnel
                 $opaque = hash_hmac('sha256', 'sitetospend/signup-funnel:'.$request->session()->getId(), (string) config('app.key'));
                 $id = Uuid::uuid5(Uuid::NAMESPACE_URL, $opaque)->toString();
                 [$source, $campaign] = $this->acquisition($request);
+                $slug = $request->routeIs('blog.show') ? $request->route('article') : null;
                 DB::table('signup_funnel_journeys')->insertOrIgnore([
                     'id' => $id, 'source' => $source, 'campaign_key' => $campaign,
                     'entry_surface' => $this->entrySurface($request), 'entry_device' => $this->entryDevice($request),
+                    'entry_guide' => is_string($slug) ? (HelpArticles::find($slug)['slug'] ?? null) : null,
                     'started_at' => now()->toIso8601String(),
                 ]);
                 $this->write($id, $stage);
@@ -305,14 +330,58 @@ class SignupFunnel
     {
         $source = $request->query('utm_source');
         $medium = $request->query('utm_medium');
+        if (is_array($source) || is_array($medium)) {
+            return ['unattributed', null];
+        }
+        $source = strtolower($source ?? '');
+        $medium = strtolower($medium ?? '');
         $channel = match (true) {
             $source === 'google' && in_array($medium, ['cpc', 'ppc', 'paid_search', 'performance_max', 'search', 'display', 'shopping', 'video', 'demand_gen'], true) => 'google',
             in_array($source, ['facebook', 'instagram', 'meta'], true) && in_array($medium, ['cpc', 'paid_social', 'social', 'facebook', 'traffic', 'leads', 'sales', 'conversions', 'awareness', 'engagement', 'display', 'video', 'lead_generation', 'app_promotion'], true) => 'meta',
-            default => 'unattributed',
+            default => null,
         };
+        if ($channel === null) {
+            return [$this->referralSource($request, $source, $medium), null];
+        }
+
         $campaign = $request->query('utm_campaign');
 
-        return [$channel, $channel !== 'unattributed' && is_string($campaign) && preg_match('/\Aspectra_[1-9][0-9]{0,17}\z/D', $campaign) ? $campaign : null];
+        return [$channel, is_string($campaign) && preg_match('/\Aspectra_[1-9][0-9]{0,17}\z/D', $campaign) ? $campaign : null];
+    }
+
+    private function referralSource(Request $request, string $source, string $medium): string
+    {
+        // Untagged ad clicks and unknown campaigns cannot prove an organic visit.
+        if (! in_array($medium, ['', 'organic', 'referral'], true)
+            || ($source === '' && $request->query->has('utm_campaign'))
+            || array_intersect(array_keys($request->query()), ['gclid', 'gbraid', 'wbraid', 'gad_source', 'gad_campaignid', 'msclkid', 'msclid', 'fbclid', 'ttclid'])) {
+            return 'unattributed';
+        }
+
+        if ($source !== '') {
+            if (in_array($source, self::AI_HOSTS, true)) {
+                return $source;
+            }
+
+            return match ($source) {
+                'google' => $medium === 'organic' ? 'organic_google' : 'unattributed',
+                'bing' => $medium === 'organic' ? 'organic_bing' : 'unattributed',
+                default => self::AI_HOSTS[$source] ?? 'unattributed',
+            };
+        }
+
+        // Exact public hosts only. Never retain the referring URL, query or subdomain.
+        $referrer = parse_url((string) $request->header('Referer'));
+        if (! in_array($referrer['scheme'] ?? '', ['http', 'https'], true) || isset($referrer['user'])) {
+            return 'unattributed';
+        }
+        $host = Str::chopStart(strtolower($referrer['host'] ?? ''), 'www.');
+
+        return match ($host) {
+            'google.com', 'google.com.au', 'google.co.nz', 'google.co.uk', 'google.ca', 'google.co.in', 'google.de', 'google.fr', 'google.es' => 'organic_google',
+            'bing.com' => 'organic_bing',
+            default => self::AI_HOSTS[$host] ?? 'unattributed',
+        };
     }
 
     private function allowed(Request $request): bool

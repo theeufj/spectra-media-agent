@@ -36,6 +36,32 @@ class AdminSignupFunnelReportTest extends TestCase
         }
     }
 
+    public function test_source_and_guide_rows_reuse_the_ordered_path_within_each_filtered_cohort(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-20T14:00:00Z'));
+        $paid = $this->journey('chatgpt', null, surface: 'guides');
+        $this->stages($paid, ['landing_visible', 'preview_succeeded', 'save_clicked', 'signup_completed', 'paid_subscription']);
+        $skipped = $this->journey('organic_google', null, surface: 'guides');
+        $this->stages($skipped, ['landing_visible', 'preview_succeeded', 'signup_completed']);
+        DB::table('signup_funnel_journeys')->whereIn('id', [$paid, $skipped])->update(['entry_guide' => 'what-is-smart-bidding']);
+        $this->stages($this->journey('unattributed', null, surface: 'guides'), ['landing_view']);
+        $filters = ['funnel_entry_surface' => 'guides', 'funnel_from' => '2026-11-15', 'funnel_to' => '2026-11-15'];
+        $service = app(SignupFunnelReport::class);
+        $report = $service->summary($filters);
+        $this->assertSame(3, $report['journeys']);
+        $this->assertSame(['what-is-smart-bidding'], array_keys($report['by_guide']));
+        $this->assertSame(2, $report['by_guide']['what-is-smart-bidding']['preview_succeeded']);
+        $this->assertSame(1, $report['by_guide']['what-is-smart-bidding']['paid_subscription']);
+        $this->assertSame(0, $report['by_source']['unattributed']['landing_visible']);
+        $this->assertSame(0, $report['by_source']['organic_google']['signup_completed']);
+        foreach ($report['preview_path'] as $stage => $totals) {
+            $this->assertSame($totals['reached'], array_sum(array_column($report['by_source'], $stage)));
+        }
+        $chat = $service->summary([...$filters, 'funnel_source' => 'chatgpt']);
+        $this->assertSame(['chatgpt'], array_keys($chat['by_source']));
+        $this->assertSame(1, $chat['by_guide']['what-is-smart-bidding']['preview_succeeded']);
+    }
+
     public function test_device_breakdown_uses_the_same_28_day_cohort_and_separates_save_clicks_from_retained_drafts(): void
     {
         $this->travelTo(CarbonImmutable::parse('2027-01-11T00:00:00Z'));
@@ -279,6 +305,10 @@ class AdminSignupFunnelReportTest extends TestCase
         foreach (['pricing', 'other_marketing', 'guides'] as $surface) {
             $this->get(route('admin.conversions.index', ['funnel_entry_surface' => $surface]))->assertSuccessful()
                 ->assertInertia(fn (Assert $page) => $page->where('signup_funnel.filters.funnel_entry_surface', $surface));
+        }
+        foreach (['organic_google', 'chatgpt'] as $source) {
+            $this->get(route('admin.conversions.index', ['funnel_source' => $source]))->assertSuccessful()
+                ->assertInertia(fn (Assert $page) => $page->where('signup_funnel.filters.funnel_source', $source));
         }
         $this->get(route('admin.conversions.index', ['funnel_from' => '2026-11-18', 'funnel_to' => '2026-11-17']))
             ->assertSessionHasErrors('funnel_to');

@@ -1,4 +1,6 @@
+import ManagementCostCalculator from '@/Components/Marketing/ManagementCostCalculator';
 import { CtaLink } from '@/Components/Marketing/Hero';
+import { guidePreview } from '@/Components/Marketing/guidePreview';
 import { isFunnelGuest, useSignupFunnel } from '@/hooks/useSignupFunnel';
 import { Link } from '@inertiajs/react';
 import PageTitle from '@/Components/PageTitle';
@@ -18,13 +20,14 @@ const CATEGORY_COLORS = {
  * Shared guides have one preferred publishing domain, chosen server-side.
  * React must not append a second canonical that conflicts with that policy.
  */
-export default function HelpArticle({ tenant, auth, article, relatedArticles = [] }) {
+export default function HelpArticle({ tenant, auth, article, publicContent, relatedArticles = [] }) {
+    const preview = guidePreview(tenant);
     useSignupFunnel(isFunnelGuest(tenant, auth), { landing: true });
     return (
         <>
             <PageTitle />
             <div className="min-h-screen bg-gray-50 flex flex-col">
-                <Header auth={auth} />
+                <Header auth={auth} guestCta={preview?.primaryCta} />
 
                 <main className="flex-1">
                     {/* Breadcrumb + header */}
@@ -38,7 +41,7 @@ export default function HelpArticle({ tenant, auth, article, relatedArticles = [
                                 <span className="text-gray-600">{article.title}</span>
                             </nav>
 
-                            <div className="flex items-center gap-3 mb-4">
+                            <div className="flex flex-wrap items-center gap-3 mb-4">
                                 <span className={`text-xs font-semibold rounded-full px-3 py-1 ${CATEGORY_COLORS[article.category] ?? 'bg-gray-100 text-gray-600'}`}>
                                     {article.category}
                                 </span>
@@ -52,11 +55,22 @@ export default function HelpArticle({ tenant, auth, article, relatedArticles = [
                             <p className="mt-4 text-lg text-gray-500 leading-relaxed max-w-2xl">
                                 {article.description}
                             </p>
+                            {preview && (
+                                <div className="mt-3 flex flex-wrap items-center gap-x-3 text-sm">
+                                    <CtaLink href={preview.primaryCta.href} className="inline-flex min-h-[44px] items-center font-semibold text-brand-darker underline underline-offset-4">
+                                        {preview.primaryCta.label}
+                                    </CtaLink>
+                                    <span className="text-gray-600">{preview.note}</span>
+                                </div>
+                            )}
                         </div>
                     </div>
 
                     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-                        <div className="lg:grid lg:grid-cols-[1fr_280px] lg:gap-12">
+                        {preview && publicContent?.starterPriceCents > 0 && (
+                            <ManagementCostCalculator previewCta={preview.primaryCta} starterPriceCents={publicContent.starterPriceCents} />
+                        )}
+                        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_280px] lg:gap-12">
 
                             {/* Article body */}
                             <article
@@ -68,15 +82,15 @@ export default function HelpArticle({ tenant, auth, article, relatedArticles = [
                             <aside className="mt-10 lg:mt-0 space-y-8">
                                 {/* CTA */}
                                 <div className="rounded-2xl bg-brand-darker p-6 text-white">
-                                    <h3 className="font-bold text-lg mb-2">Try it yourself</h3>
+                                    <h3 className="font-bold text-lg mb-2">{preview?.title ?? 'Try it yourself'}</h3>
                                     <p className="mb-4 text-sm leading-relaxed text-white/80">
-                                        See all of this in action with a free sandbox — realistic campaigns, no real ad spend.
+                                        {preview?.body ?? 'See all of this in action with a free sandbox — realistic campaigns, no real ad spend.'}
                                     </p>
                                     <a
-                                        href="/register"
+                                        href={preview?.primaryCta.href ?? '/register'}
                                         className="block rounded-lg bg-white px-4 py-3 text-center text-sm font-semibold text-brand-darker transition hover:bg-gray-100"
                                     >
-                                        Start Free
+                                        {preview?.primaryCta.label ?? 'Start Free'}
                                     </a>
                                 </div>
 
@@ -118,7 +132,7 @@ export default function HelpArticle({ tenant, auth, article, relatedArticles = [
                     </div>
                 </main>
 
-                <Footer />
+                <Footer guestCta={preview?.primaryCta} />
             </div>
         </>
     );

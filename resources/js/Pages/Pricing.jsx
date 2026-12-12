@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import PageTitle from '@/Components/PageTitle';
 import Header from '@/Components/Header';
 import Footer from '@/Components/Footer';
-import Hero from '@/Components/Marketing/Hero';
+import Hero, { AD_PREVIEW_CTA } from '@/Components/Marketing/Hero';
 import GoogleManagementPlan, { ManagementBillingDetails } from '@/Components/Marketing/GoogleManagementPlan';
 import FaqAccordion from '@/Components/Marketing/FaqAccordion';
 import PublicMarketingResources from '@/Components/Marketing/PublicMarketingResources';
@@ -17,7 +17,7 @@ export default function Pricing({ tenant, auth, publicContent, plans = [], faqs 
         <>
             <PageTitle />
             <div className="min-h-screen bg-white">
-                <Header auth={auth} />
+                <Header auth={auth} guestCta={AD_PREVIEW_CTA} />
                 <main>
                     <Hero eyebrow={publicContent.eyebrow} headline={publicContent.headline} sub={publicContent.intro} />
                     <GoogleManagementPlan plans={plans} onPricingPage signedIn={Boolean(auth?.user)} />
@@ -30,7 +30,7 @@ export default function Pricing({ tenant, auth, publicContent, plans = [], faqs 
                     )}
                     <PublicMarketingResources content={publicContent} />
                 </main>
-                <Footer />
+                <Footer guestCta={AD_PREVIEW_CTA} />
             </div>
         </>
     );

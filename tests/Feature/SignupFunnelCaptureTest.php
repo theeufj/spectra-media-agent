@@ -72,6 +72,55 @@ class SignupFunnelCaptureTest extends TestCase
         $this->assertStringNotContainsString('private', json_encode($row, JSON_THROW_ON_ERROR));
     }
 
+    public static function referrals(): array
+    {
+        return [
+            'regional Google' => ['https://www.google.com.au/search?q=private', '', 'organic_google'],
+            'Google with tag' => ['', '?utm_source=google&utm_medium=organic', 'organic_google'],
+            'Bing' => ['https://www.bing.com/', '', 'organic_bing'],
+            'ChatGPT tag' => ['', '?utm_source=chatgpt.com&utm_campaign=spectra_77', 'chatgpt'],
+            'ChatGPT' => ['https://chatgpt.com/c/private', '', 'chatgpt'],
+            'Perplexity' => ['https://www.perplexity.ai/', '', 'perplexity'],
+            'Gemini distinct from Google' => ['https://gemini.google.com/', '', 'gemini'],
+            'Copilot' => ['https://copilot.microsoft.com/', '', 'copilot'],
+            'Claude' => ['https://claude.ai/', '', 'claude'],
+            'paid wins' => ['https://www.google.com/', '?utm_source=google&utm_medium=cpc&gclid=private', 'google'],
+            'Meta tagged' => ['https://www.google.com/', '?utm_source=facebook&utm_medium=paid_social', 'meta'],
+            'unknown campaign' => ['https://www.google.com/', '?utm_source=private&utm_medium=cpc', 'unattributed'],
+            'missing campaign source' => ['https://www.google.com/', '?utm_campaign=spectra_77', 'unattributed'],
+            'malformed source' => ['https://www.google.com/', '?utm_source[]=private', 'unattributed'],
+            'untagged Google click' => ['https://www.google.com/', '?gclid=private', 'unattributed'],
+            'untagged Microsoft click' => ['https://www.bing.com/', '?msclkid=private', 'unattributed'],
+            'paid marker over tag' => ['', '?utm_source=chatgpt.com&wbraid=private', 'unattributed'],
+            'lookalike' => ['https://chatgpt.com.private/', '', 'unattributed'],
+            'subdomain' => ['https://private.www.google.com/', '', 'unattributed'],
+            'internal' => ['https://sitetospend.com/', '', 'unattributed'],
+            'direct' => ['', '', 'unattributed'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('referrals')]
+    public function test_only_the_first_source_family_and_published_guide_slug_are_retained(string $referrer, string $query, string $source): void
+    {
+        $this->withHeader('Referer', $referrer)->visit('/blog/what-is-smart-bidding'.$query)->assertOk();
+        $id = $this->currentJourneyId();
+        $this->flushHeaders();
+        $this->visit('/blog/how-ai-agents-work?utm_source=chatgpt.com')->assertOk();
+        $this->visit('/')->assertOk();
+        $row = DB::table('signup_funnel_journeys')->where('id', $id)->sole();
+        $this->assertSame($source, $row->source);
+        $this->assertSame('what-is-smart-bidding', $row->entry_guide);
+        $this->assertNull($row->campaign_key);
+        $this->assertStringNotContainsString('private', json_encode($row, JSON_THROW_ON_ERROR));
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'home_preview_viewed']);
+    }
+
+    public function test_non_article_pages_never_store_guide_input_from_query_parameters(): void
+    {
+        $this->visit('/blog?article=private&entry_guide=what-is-smart-bidding')->assertOk();
+        $this->assertDatabaseHas('signup_funnel_journeys', ['id' => $this->currentJourneyId(), 'entry_guide' => null]);
+    }
+
     public function test_campaign_survives_navigation_and_reloads_and_no_untrusted_dimensions_are_retained(): void
     {
         $this->visit(self::PAID.'&utm_term=someone%40private.example')->assertOk();
@@ -313,7 +362,7 @@ class SignupFunnelCaptureTest extends TestCase
         $this->assertSame('meta', $cohort->source);
         $this->assertSame('spectra_20', $cohort->campaign_key);
         $this->assertSame('google_ads_service', $cohort->entry_surface);
-        $this->assertEqualsCanonicalizing(['id', 'source', 'campaign_key', 'entry_surface', 'entry_device', 'started_at'], array_keys((array) $cohort));
+        $this->assertEqualsCanonicalizing(['id', 'source', 'campaign_key', 'entry_surface', 'entry_device', 'entry_guide', 'started_at'], array_keys((array) $cohort));
     }
 
     public function test_new_google_oauth_signup_completes_and_verifies_but_login_to_existing_account_does_neither(): void

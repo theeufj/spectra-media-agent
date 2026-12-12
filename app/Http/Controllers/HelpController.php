@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\RendersPageMeta;
+use App\Models\Plan;
 use App\Support\HelpArticles;
 use App\Support\PublicSeo;
 use Illuminate\Http\Request;
@@ -92,7 +93,7 @@ class HelpController extends Controller
                 // engine see this as a body of work rather than one thin page.
                 [[
                     '@type' => 'Blog',
-                    'name' => 'sitetospend guides',
+                    'name' => 'Site to Spend guides',
                     'url' => PublicSeo::sharedUrl($pageUrl($page)),
                     'description' => 'Plain-English guides to Google Ads, Meta Ads and AI campaign management.',
                     'blogPost' => array_map(fn (array $a) => [
@@ -119,9 +120,15 @@ class HelpController extends Controller
             $article['content'] = str_replace('href="'.$path.'"', 'href="'.$url.'"', $article['content']);
         }
 
+        $publicContent = ['type' => 'blog-article'];
+        if ($slug === 'true-cost-of-managing-google-ads-yourself' && $request->attributes->get('tenant')['key'] === 'sitetospend') {
+            $publicContent['starterPriceCents'] = Plan::offeredTo('sitetospend')->value('price_cents');
+        }
+        $publisher = ['@type' => 'Organization', 'name' => 'Site to Spend', 'url' => PublicSeo::sharedUrl('/')];
+
         return Inertia::render('Blog/Article', [
             'article' => $article,
-            'publicContent' => ['type' => 'blog-article'],
+            'publicContent' => $publicContent,
             // Each article already carries its own description; it simply never
             // reached the server HTML, so every article shared the site-wide one.
             'meta' => $this->meta(
@@ -139,8 +146,8 @@ class HelpController extends Controller
                         'datePublished' => $article['published'],
                         'dateModified' => $article['modified'] ?? $article['published'],
                         'articleSection' => $article['category'],
-                        'author' => ['@type' => 'Organization', 'name' => 'sitetospend', 'url' => PublicSeo::sharedUrl('/')],
-                        'publisher' => ['@type' => 'Organization', 'name' => 'sitetospend', 'url' => PublicSeo::sharedUrl('/')],
+                        'author' => $publisher,
+                        'publisher' => $publisher,
                     ],
                     [
                         '@type' => 'BreadcrumbList',

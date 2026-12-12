@@ -59,6 +59,34 @@ function percent(count, total) {
     return total ? Math.round(1000 * count / total) / 10 + '%' : '—';
 }
 
+function EntryComparison({ rows, labels, heading }) {
+    const entries = Object.entries(rows ?? {});
+    if (!entries.length) return null;
+
+    return (
+        <div className="mt-3 overflow-x-auto">
+            <table aria-label={heading} className="w-full text-right text-xs tabular-nums sm:text-sm">
+                <thead className="text-gray-600">
+                    <tr>
+                        <th scope="col" className="py-2 text-left">{heading}</th>
+                        {['Sessions', 'Visible', 'Preview', 'Save', 'Signup', 'Paid'].map(label =>
+                            <th scope="col" className="py-2 pl-2" key={label}>{label}</th>)}
+                    </tr>
+                </thead>
+                <tbody>
+                    {entries.map(([key, row]) => (
+                        <tr key={key} className="border-t border-gray-100 text-gray-900">
+                            <th scope="row" className="min-w-28 py-2 text-left font-medium">{labels?.[key] ?? row.title}</th>
+                            {['journeys', 'landing_visible', 'preview_succeeded', 'save_clicked', 'signup_completed', 'paid_subscription'].map(stage =>
+                                <td className="py-2 pl-2" key={stage}>{row[stage]}</td>)}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
 function DeviceComparison({ rows }) {
     const keys = Object.keys(devices).filter(key => rows?.[key]?.journeys);
     if (!keys.length) return null;
@@ -127,7 +155,8 @@ export default function SignupFunnel({ report }) {
                 </label>
                 <label className="text-sm">Entry source
                     <select className={fieldClass} value={data.funnel_source} onChange={e => setData('funnel_source', e.target.value)}>
-                        <option value="">All sources</option><option value="google">Google</option><option value="meta">Meta</option><option value="unattributed">Unattributed</option>
+                        <option value="">All sources</option>
+                        {Object.entries(report.source_labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                     </select>
                 </label>
                 <label className="text-sm">Campaign
@@ -176,6 +205,13 @@ export default function SignupFunnel({ report }) {
                     {largestDrop && <p className="mt-4 border-l-2 border-gray-300 pl-3 text-sm text-gray-700">
                         <strong>{labels[largestDrop.stage]}</strong> had the largest drop by session count. Only {largestDrop.reached} of {largestDrop.previous} reached this step. {checks[largestDrop.stage]}
                     </p>}
+                    <h4 className="mt-6 font-semibold text-gray-900">Where visitors started</h4>
+                    <p className="mt-1 text-sm text-gray-600">Sessions include every measured entry. The remaining columns follow the preview steps above in order. Source estimates use the first campaign tags or referring site. Older visits and missing or unrecognised signals can appear as unattributed.</p>
+                    <EntryComparison heading="Entry source" rows={report.by_source} labels={report.source_labels} />
+                    {Object.keys(report.by_guide ?? {}).length > 0 && <>
+                        <p className="mt-4 text-sm text-gray-600">Guides count only sessions that started on a published article. Filter by source to compare search and AI referrals.</p>
+                        <EntryComparison heading="First guide" rows={report.by_guide} />
+                    </>}
                     <DeviceComparison rows={report.by_device} />
                     <h4 className="mt-5 font-semibold text-gray-900">Other registration paths</h4>
                     <p className="mt-1 text-sm text-gray-700">Outside the observed preview-and-save sequence, we recorded <strong>{report.other_paths.registrations}</strong> completed {report.other_paths.registrations === 1 ? 'registration' : 'registrations'} and <strong>{report.other_paths.paid}</strong> first {report.other_paths.paid === 1 ? 'payment' : 'payments'}. This includes skipped steps and missing browser signals.</p>

@@ -50,6 +50,10 @@
         --}}
         <title inertia>{{ $metaTitle }}</title>
 
+        @if(request()->getHost() === 'sitetospend.com' && request()->routeIs('landing'))
+            <meta name="msvalidate.01" content="7232E052219964466E2A0C364CB73E2F">
+        @endif
+
         <!-- Canonical URL -->
         <link rel="canonical" href="{{ $metaCanonical }}" />
 
