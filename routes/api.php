@@ -30,3 +30,7 @@ Route::middleware(['web', 'throttle:3,1,ad-preview:'])->group(function () {
     Route::post('/demo/generate-full', [\App\Http\Controllers\Api\DemoController::class, 'generateFull'])
         ->name('demo.generate-full');
 });
+
+Route::post('/demo/follow-up', [\App\Http\Controllers\Api\DemoController::class, 'followUp'])
+    ->middleware(['web', 'throttle:3,1,ad-preview-follow-up:'])
+    ->name('demo.follow-up');

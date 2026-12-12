@@ -3,16 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import KeywordSelector from '@/Components/KeywordSelector';
 
+// jsdom has no scrollIntoView. Slow runs can reach the delayed scroll before cleanup.
+const originalScroll = window.Element.prototype.scrollIntoView;
 const response = (status, data) => ({ ok: status < 400, status, text: async () => data === null ? '' : JSON.stringify(data) });
 const result = { keywords: [{ text: 'real estate advertising', match_type: 'PHRASE' }], negative_keywords: ['jobs'] };
 
 beforeEach(() => {
+    window.Element.prototype.scrollIntoView = vi.fn();
     document.head.innerHTML = '<meta name="csrf-token" content="old-page-token">';
     document.cookie = 'XSRF-TOKEN=current-cookie; Path=/';
     vi.stubGlobal('fetch', vi.fn());
 });
 afterEach(() => {
     cleanup();
+    if (originalScroll) window.Element.prototype.scrollIntoView = originalScroll;
+    else delete window.Element.prototype.scrollIntoView;
     document.head.innerHTML = '';
     document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
     vi.unstubAllGlobals();
@@ -45,6 +50,7 @@ describe('keyword research session recovery', () => {
         expect(onChange.mock.calls[0][0][0]).toMatchObject(result.keywords[0]);
         expect(screen.getByPlaceholderText(/e.g. plumber/)).toHaveValue('real estate advertising');
         expect(screen.queryByText('CSRF token mismatch.')).toBeNull();
+        await waitFor(() => expect(window.Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1));
     });
 
     it.each([401, 419])('stops after a failed refresh/retry with status %s and preserves the draft', async (status) => {

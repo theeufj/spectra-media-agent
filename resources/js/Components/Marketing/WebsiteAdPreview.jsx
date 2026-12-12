@@ -2,9 +2,13 @@ import { useSignupFunnel } from '@/hooks/useSignupFunnel';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import DemoResultsPanel, { hasUsableAd } from '@/Components/DemoResultsPanel';
-import Hero, { brandTint, CTA_PRIMARY, CTA_SIZE_COMPACT } from '@/Components/Marketing/Hero';
+import { ArrowRightIcon, CheckIcon, GlobeAltIcon } from '@heroicons/react/24/outline';
+import SampleSearchAd from '@/Components/Marketing/SampleSearchAd';
+import { brandTint, CTA_PRIMARY, CTA_SIZE_COMPACT } from '@/Components/Marketing/Hero';
 import { trackConversion } from '@/utils/conversions';
 import { fetchJson, HttpError } from '@/utils/http';
+
+export const previewCta = { href: '#build-my-ads', label: 'Preview my ads' };
 
 function previewFailureReason(error) {
     if (error.name === 'AbortError') return 'timeout';
@@ -29,7 +33,8 @@ function websiteAddress(value) {
     }
 }
 
-export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
+export default function WebsiteAdPreview({ content = {}, measureFunnel = false }) {
+    const [previousWebsite, setPreviousWebsite] = useState('');
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
     const [error, setError] = useState(null);
@@ -45,7 +50,7 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
     const websiteInput = useRef(null);
     useEffect(() => {
         // On a direct ad visit the fragment arrives before React mounts its target.
-        if (window.location.hash === '#build-my-ads') {
+        if (window.location.hash === previewCta.href) {
             previewCard.current?.scrollIntoView({ block: 'start' });
         }
     }, []);
@@ -114,6 +119,7 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
                 return;
             }
             setRecoveredFrom(correctedFrom);
+            setPreviousWebsite(value);
             setResult(data);
             trackConversion('try_now');
         } catch (err) {
@@ -135,60 +141,90 @@ export default function WebsiteAdPreview({ measureFunnel = false, ...hero }) {
     };
 
     if (result) return (
-        <section id="build-my-ads" ref={previewCard} tabIndex={-1} aria-label="Your ad preview" className="scroll-mt-20 bg-white px-4 py-10 sm:px-6 lg:px-8"
-            style={{ backgroundImage: `linear-gradient(to bottom, ${brandTint(10)}, #fff)` }}>
-            <DemoResultsPanel result={result} onSaveClick={() => recordStage('save_clicked')} />
+        <section id="build-my-ads" ref={previewCard} tabIndex={-1} aria-label="Your ad preview"
+            className="scroll-mt-16 bg-white px-4 py-8 focus:outline-none sm:px-6 lg:px-8"
+            style={{ backgroundImage: `linear-gradient(to bottom, ${brandTint(7)}, #fff)` }}>
+            <DemoResultsPanel
+                result={result}
+                onRestart={() => {
+                    lastRejectedWebsite.current = null;
+                    setRecoveredFrom(null);
+                    setResult(null);
+                    requestAnimationFrame(() => websiteInput.current?.select());
+                }}
+                onSaveClick={() => recordStage('save_clicked')}
+            />
         </section>
     );
 
     return (
-        <Hero {...hero}>
-            <div id="build-my-ads" ref={previewCard} className="scroll-mt-20 rounded-xl border border-gray-200 bg-white p-4 text-left shadow-lg">
-                <p className="mb-3 text-sm text-gray-600">Enter your website to see a Google Search ad written for your business. You can save the draft after you read it.</p>
-                <form aria-label="Preview my Google ad" aria-busy={loading} noValidate
-                    onSubmit={handleDemoSubmit} className="flex flex-col gap-3">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                        <div className="min-w-0 flex-1">
-                            <label htmlFor="demo-url" className="sr-only">Your website URL</label>
-                            <input
-                                ref={websiteInput}
-                                autoComplete="url" autoCapitalize="none" spellCheck={false} inputMode="url" enterKeyHint="go"
-                                id="demo-url"
-                                name="url"
-                                type="text"
-                                required
-                                onChange={() => {
-                                    setError(null);
-                                    recordStage('preview_started');
-                                }}
-                                aria-invalid={error?.field || undefined}
-                                aria-describedby={error?.field ? 'demo-url-error demo-url-hint' : 'demo-url-hint'}
-                                placeholder="yourbusiness.com"
-                                className={`w-full rounded-md py-3 text-base shadow-sm focus:border-brand-dark focus:ring-brand-dark ${error?.field ? 'border-red-600' : 'border-gray-300'}`}
-                                disabled={loading}
-                            />
-                            <p id="demo-url-hint" className="mt-1 text-sm text-gray-600">Paste a full link or enter a domain like yourbusiness.com.</p>
-                            {error?.field && <p id="demo-url-error" role="alert" className="mt-1 text-sm text-red-700">{error.message}</p>}
+        <section className="overflow-hidden border-b border-gray-200 bg-white"
+            style={{ backgroundImage: `radial-gradient(ellipse at 82% 55%, ${brandTint(18)}, transparent 56%), linear-gradient(to bottom, white, ${brandTint(3)})` }}>
+            <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 py-8 sm:gap-10 sm:px-6 sm:py-16 lg:grid-cols-[1.08fr_1fr] lg:gap-14 lg:px-8 lg:py-20">
+                <div className="mx-auto w-full max-w-xl lg:ml-0">
+                    <p className="flex items-center gap-3 text-xs font-bold uppercase tracking-[0.12em] text-brand-darker sm:text-sm">
+                        <span className="h-0.5 w-7 shrink-0 bg-brand-primary" aria-hidden="true" />
+                        {content.eyebrow}
+                    </p>
+                    <h1 className="mt-5 max-w-[8.5em] text-balance text-[clamp(2.25rem,11.4vw,4.5rem)] font-extrabold leading-[1.03] tracking-[-0.05em] text-gray-900 lg:text-[clamp(3.5rem,5.6vw,4.5rem)]">
+                        {content.headline}
+                    </h1>
+                    {content.managementPrice && (
+                        <div className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <p className="text-xl font-semibold tracking-tight text-gray-900 sm:text-2xl">
+                                Managed for <span className="font-extrabold text-brand-dark">{content.managementPrice}</span> a month.
+                            </p>
+                            <p className="text-sm text-gray-600">Ad spend separate.</p>
                         </div>
-                        <button
-                            type="submit"
-                            disabled={loading}
-                            className={`${CTA_PRIMARY} ${CTA_SIZE_COMPACT} w-full whitespace-nowrap disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-600 sm:w-auto`}
-                        >
-                            {loading ? 'Building your preview…' : 'Preview my Google ad'}
-                        </button>
+                    )}
+                    <div ref={previewCard} id="build-my-ads" className="mt-5 scroll-mt-20">
+                        <p className="max-w-lg text-base leading-relaxed text-gray-600 sm:text-lg">{content.intro}</p>
+                        <form aria-label={previewCta.label} aria-busy={loading} noValidate onSubmit={handleDemoSubmit}
+                            className="mt-5 flex flex-col gap-2 sm:mt-7 sm:flex-row sm:rounded-xl sm:border sm:border-gray-300 sm:bg-white sm:p-1.5 sm:shadow-md sm:shadow-gray-900/5 sm:focus-within:border-brand-dark sm:focus-within:ring-1 sm:focus-within:ring-brand-dark">
+                            <label htmlFor="demo-url" className="relative flex min-w-0 flex-1 items-center">
+                                <span className="sr-only">Your website URL</span>
+                                <GlobeAltIcon className="pointer-events-none absolute left-3 h-5 w-5 text-gray-500" aria-hidden="true" />
+                                <input
+                                    ref={websiteInput}
+                                    autoComplete="url" autoCapitalize="none" spellCheck={false} inputMode="url" enterKeyHint="go"
+                                    id="demo-url" name="url" type="text" required defaultValue={previousWebsite}
+                                    onChange={() => {
+                                        setError(null);
+                                        recordStage('preview_started');
+                                    }}
+                                    aria-invalid={error?.field || undefined}
+                                    aria-describedby={error?.field ? 'demo-url-error demo-url-hint' : 'demo-url-hint'}
+                                    placeholder="yourbusiness.com"
+                                    className={`w-full min-w-0 rounded-lg py-3 pl-10 text-base text-gray-900 placeholder:text-gray-500 focus:border-brand-dark focus:ring-brand-dark sm:border-0 sm:focus:ring-0 ${error?.field ? 'border-red-600 bg-red-50' : 'border-gray-300'}`}
+                                    disabled={loading}
+                                />
+                            </label>
+                            <button type="submit" disabled={loading}
+                                className={`${CTA_PRIMARY} ${CTA_SIZE_COMPACT} whitespace-nowrap disabled:cursor-wait disabled:bg-gray-200 disabled:text-gray-700`}>
+                                {loading ? 'Building your preview…' : previewCta.label}
+                                {!loading && <ArrowRightIcon className="h-4 w-4" aria-hidden="true" />}
+                            </button>
+                        </form>
+                        {error?.field && <p id="demo-url-error" role="alert" className="mt-2 text-sm text-red-700">{error.message}</p>}
+                        {error && !error.field && <p role="alert" className="mt-2 text-sm text-red-700">{error.message}</p>}
+                        <p id="demo-url-hint" className="mt-2 text-sm text-gray-600">Paste a full link or enter a domain like yourbusiness.com.</p>
+                        {loading && (
+                            <p role="status" className="mt-3 text-sm font-medium text-brand-darker">Reading your site and preparing an ad preview. This can take a few minutes.</p>
+                        )}
+                        <p id="preview-note" className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-gray-600">
+                            {['No email required', 'No credit card'].map(note => (
+                                <span key={note} className="inline-flex items-center gap-1.5">
+                                    <CheckIcon className="h-4 w-4 text-brand-dark" strokeWidth={2.5} aria-hidden="true" /> {note}
+                                </span>
+                            ))}
+                        </p>
+                        <Link href="/register" className="mt-1 inline-block py-2 text-sm font-medium text-brand-darker underline underline-offset-2">
+                            Create a free account without a preview
+                        </Link>
                     </div>
-                </form>
-                {error && !error.field && <p role="alert" className="mt-2 text-sm text-red-700">{error.message}</p>}
-                {loading && (
-                    <div className="mt-4">
-                        <p role="status" className="text-center text-sm font-medium text-brand-darker">Reading your site and preparing an ad preview. This can take a few minutes.</p>
-                    </div>
-                )}
-                <Link href="/register" className="mt-4 inline-block text-sm font-medium text-brand-darker underline underline-offset-2">
-                    Create a free account without a preview
-                </Link>
+                </div>
+                <SampleSearchAd />
             </div>
-        </Hero>
+        </section>
     );
 }

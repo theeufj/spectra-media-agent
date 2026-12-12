@@ -20,7 +20,7 @@
                 <a href="/features">Features</a>
                 <a href="/pricing">Pricing</a>
                 <a href="/blog">Blog</a>
-                @if($previewEntry)<a href="{{ $previewHomepage ? '#build-my-ads' : '/#build-my-ads' }}">Build my ads</a>@else<a href="/register">Get started</a>@endif
+                @if($previewEntry)<a href="{{ $previewHomepage ? '#build-my-ads' : '/#build-my-ads' }}">{{ $previewHomepage ? 'Preview my ads' : 'Build my ads' }}</a>@else<a href="/register">Get started</a>@endif
             </div>
         </nav>
     </header>
@@ -77,13 +77,16 @@
             @php($marketing = data_get($publicProps, 'publicContent', []))
             @if(!empty($marketing['eyebrow']))<p class="mb-4 text-sm font-semibold uppercase tracking-wider">{{ $marketing['eyebrow'] }}</p>@endif
             <h1 class="text-3xl font-extrabold sm:text-4xl">{{ $marketing['headline'] }}</h1>
+            @if($previewHomepage && $marketing['managementPrice'])
+                <p class="mt-4 text-xl font-semibold">Managed for {{ $marketing['managementPrice'] }} a month. Ad spend is separate.</p>
+            @endif
             <p class="mt-5 text-lg leading-relaxed text-gray-600">{{ $marketing['intro'] }}</p>
             @if($previewHomepage)<noscript><p id="build-my-ads" class="mt-5">Enable JavaScript to enter your website and generate your ad preview.</p></noscript>@endif
             @if($previewHomepage)
                 <section id="sample-report" aria-labelledby="sample-report-title" class="mt-8 rounded-2xl border border-gray-200 p-6 sm:p-8">
                     <h2 id="sample-report-title" class="text-2xl font-bold">What did the ads buy?</h2>
-                    <p class="mt-3 font-semibold">Illustrative report · Fictional campaign</p>
-                    <p class="mt-2 leading-relaxed text-gray-600">A residential leak repair campaign spent US$280 on Google Search for 56 clicks and 7 tracked enquiry forms. That works out to US$40 in ad spend per enquiry. The management fee is separate.</p>
+                    <p class="mt-3 font-semibold">Example report · Fictional campaign</p>
+                    <p class="mt-2 leading-relaxed text-gray-600">Harbour Plumbing’s residential leak repair campaign spent US$280 on Google Search for 56 clicks and 7 tracked enquiry forms. That works out to US$40 in ad spend per enquiry. The management fee is separate.</p>
                     <p class="mt-2 leading-relaxed text-gray-600">After reviewing search terms, we excluded “plumbing courses” because the business sells repairs. The owner can check which enquiries turned into booked jobs before increasing the budget.</p>
                 </section>
             @endif

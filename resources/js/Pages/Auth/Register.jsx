@@ -31,18 +31,20 @@ export default function Register({ tenant, enabledPlatforms = [], previewUrl = n
     const demoUrl = getDemoUrl();
     let demoDomain = '';
     try { demoDomain = demoUrl ? new URL(demoUrl).hostname.replace(/^www\./, '') : ''; } catch { /* Ignore malformed demo links; registration still works. */ }
+    const savingPreview = Boolean(previewUrl && previewReference);
+    const demoWebsite = demoDomain ? demoUrl : '';
 
     const { data, setData, post, processing, errors, reset, setError } = useForm({
         name: '',
         email: '',
-        ...previewContactFor(demoDomain ? demoUrl : ''),
+        ...previewContactFor(savingPreview ? previewUrl : demoWebsite),
         ad_measurement_consent: 0,
         ad_measurement_consent_version: 'signup-email-v1',
         password: '',
         password_confirmation: '',
         cf_turnstile_response: '',
-        demo_url: demoDomain ? demoUrl : '',
-        ...(previewUrl && previewReference ? { save_preview: true, preview_reference: previewReference } : {}),
+        demo_url: demoWebsite,
+        ...(savingPreview ? { save_preview: true, preview_reference: previewReference } : {}),
     });
 
     const submit = (e) => {

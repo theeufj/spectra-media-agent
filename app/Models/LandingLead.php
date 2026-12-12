@@ -6,12 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Someone who asked the landing page to look at their website.
- *
- * They typed a URL and an email to get a result back, so they are a contact
- * who asked to hear from us — not a scraped address. Until this existed
- * Api\DemoController emailed the team and threw the lead away, so every one of
- * them was lost the moment the page closed.
+ * A visitor who supplied an email for follow-up about their ad preview.
+ * Previewing a website alone does not create a lead.
  */
 class LandingLead extends Model
 {

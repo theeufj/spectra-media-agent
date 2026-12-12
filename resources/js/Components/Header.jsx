@@ -32,7 +32,7 @@ export default function Header({ auth, guestCta }) {
                             brand-dark is 4.96:1 and brand-darker 7.65:1, and both clear
                             AA on the navy skin by a wide margin.
                         */}
-                        <nav className="hidden md:flex items-center space-x-8">
+                        <nav className="hidden md:flex items-center space-x-4 lg:space-x-8">
                             {navLinks.map((link) => (
                                 <Link
                                     key={link.href}
