@@ -109,7 +109,9 @@
         @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])
         @inertiaHead
 
-        <!-- Google Ads tag (ensures window.gtag is always available for conversion tracking) -->
+        @php($trackBrowser = ! app(\App\Services\SignupFunnel::class)->ignoreBrowserTags(request()))
+        @if($trackBrowser)
+        <!-- Google Ads tag -->
         {{-- AW-18115663500 owns every conversion action in this account — all seven,
              verified against conversion_action.tag_snippets. AW-16797144138 owned
              none, and loading it here is what made it look like the conversion
@@ -149,8 +151,10 @@
         <noscript><img src="//bat.bing.com/action/0?ti={{ config('microsoftads.uet_tag_id') }}&Ver=2" height="0" width="0" alt="" style="display:none; visibility:hidden;" /></noscript>
         <!-- End Microsoft Ads UET Tag -->
         @endif
+        @endif
     </head>
     <body class="font-sans antialiased">
+        @if($trackBrowser)
         <!-- Google Tag Manager (noscript) -->
             <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KHFLQZ8S"
             height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
@@ -159,6 +163,7 @@
             <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NF47M2K8"
             height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <!-- End Google Tag Manager (noscript — Spectra) -->
+        @endif
         @if(data_get($page ?? [], 'props.publicContent'))
             {{-- Everyone receives readable public content; React replaces it on mount. --}}
             <div id="app" data-page="{{ json_encode($page) }}">

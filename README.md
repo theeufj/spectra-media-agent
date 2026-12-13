@@ -527,6 +527,22 @@ Presets for seasonal campaign adjustments used by `ApplySeasonalStrategyShift`:
 | Summer Sale | 1.2× | MAXIMIZE_CONVERSIONS | Summer |
 | Default | 1.0× | MAXIMIZE_CONVERSIONS | Evergreen |
 
+## Testing Site to Spend without counting a visit
+
+For a production browser check, open `https://sitetospend.com/?sts_test=1` first
+in a dedicated browser profile on each device. The redirect removes the flag from
+the address. An encrypted cookie keeps that browser in test mode for 30 days.
+Open `https://sitetospend.com/?sts_test=0` to end the test. For a scripted check,
+send `X-STS-Test: 1` from the first request and retain the session cookies.
+This affects measurement only. Creating an account or making a purchase is still real.
+
+For daily counts call `App\Services\Analytics\DailySignupFunnel::forDate()`
+through the application container with the Sydney calendar date. The admin
+funnel follows an entry cohort, with UTC filters in the UI. Both exclude marked
+journeys, including their later stages. Start any additional funnel queries with
+`SignupFunnelReport::visitors()`. The separate exclusion counts include only
+recorded journeys. Identified crawlers are skipped before recording.
+
 ## Production frontend builds and deployment
 
 GitHub Actions builds the frontend on Node 22 and runs the application checks on

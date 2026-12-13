@@ -46,6 +46,17 @@ class SignupFunnelCaptureTest extends TestCase
         return $this->withCredentials()->postJson(self::SITE.'/funnel/stages', ['stage' => $stage, ...$other]);
     }
 
+    public function test_tracking_scripts_and_noscript_pixels_stay_off_excluded_pages(): void
+    {
+        config(['microsoftads.uet_tag_id' => '12345']);
+        $this->visit('/')->assertOk()->assertSee('googletagmanager.com/gtag/js')
+            ->assertSee('googletagmanager.com/ns.html')->assertSee('bat.bing.com');
+        foreach ([['User-Agent' => 'Google-InspectionTool/1.0'], ['X-STS-Test' => '1'], ['Sec-GPC' => '1']] as $headers) {
+            $this->flushHeaders()->withHeaders($headers);
+            $this->visit('/')->assertOk()->assertDontSee('googletagmanager.com')->assertDontSee('bat.bing.com');
+        }
+    }
+
     public static function entryDevices(): array
     {
         return [
@@ -362,7 +373,8 @@ class SignupFunnelCaptureTest extends TestCase
         $this->assertSame('meta', $cohort->source);
         $this->assertSame('spectra_20', $cohort->campaign_key);
         $this->assertSame('google_ads_service', $cohort->entry_surface);
-        $this->assertEqualsCanonicalizing(['id', 'source', 'campaign_key', 'entry_surface', 'entry_device', 'entry_guide', 'started_at'], array_keys((array) $cohort));
+        $this->assertNull($cohort->exclusion_reason);
+        $this->assertEqualsCanonicalizing(['id', 'source', 'campaign_key', 'entry_surface', 'entry_device', 'entry_guide', 'exclusion_reason', 'started_at'], array_keys((array) $cohort));
     }
 
     public function test_new_google_oauth_signup_completes_and_verifies_but_login_to_existing_account_does_neither(): void
