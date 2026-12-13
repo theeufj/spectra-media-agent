@@ -27,6 +27,12 @@ class SignupFunnel
 
     private const SESSION_KEY = 'sitetospend_signup_journey';
 
+    public const TEST_COOKIE = 'sts_test';
+
+    private const TEST_MODE = 'sitetospend_funnel_test';
+
+    private const JOURNEY_RESET = 'sitetospend_funnel_reset';
+
     public const SOURCE_LABELS = [
         'google' => 'Google campaign',
         'meta' => 'Meta campaign',
@@ -58,6 +64,83 @@ class SignupFunnel
     public function optedOut(Request $request): bool
     {
         return $request->header('Sec-GPC') === '1' || $request->header('DNT') === '1';
+    }
+
+    public function automated(Request $request): bool
+    {
+        // Match identifiable fetchers, never the referral source or a missing
+        // device classification. In-app browsers can be real ad clicks.
+        return (bool) preg_match(
+            '~bot(?:\b|_)|crawler|spider|google-inspectiontool|googleother|google-site-verification|mediapartners-google'
+            .'|lightpanda|headlesschrome|lighthouse|pagespeed|phantomjs|playwright|puppeteer'
+            .'|facebookexternalhit|meta-external(?:agent|fetcher)|bingpreview|skypeuripreview|^whatsapp/'
+            .'|(?:chatgpt|perplexity|claude)-user|curl/|wget/|python-(?:requests|httpx)|go-http-client|uptimerobot~i',
+            (string) $request->userAgent(),
+        );
+    }
+
+    public function ignoreBrowserTags(Request $request): bool
+    {
+        if (! $this->ownHost($request)) {
+            return false;
+        }
+
+        return $this->automated($request) || $this->optedOut($request)
+            || ($request->hasSession() && ($request->session()->get(self::SESSION_KEY) === false
+                || $request->session()->has(self::TEST_MODE) || $request->session()->has('impersonate_user_id')))
+            || $request->user()?->canAccessAdmin() === true;
+    }
+
+    /** Header-marked tests cover the rest of the session, including OAuth redirects. */
+    public function syncTestMode(Request $request, ?string $toggle): void
+    {
+        $session = $request->session();
+        $previous = $session->get(self::TEST_MODE);
+        $mode = match (true) {
+            $toggle === '0' => null,
+            $toggle === '1', $request->cookie(self::TEST_COOKIE) === '1' => 'cookie',
+            $request->header('X-STS-Test') === '1', $previous === 'header' => 'header',
+            default => null,
+        };
+        if ($previous === $mode || ! $this->allowed($request)) {
+            return;
+        }
+
+        if ($mode === null) {
+            // A session-derived UUID would otherwise re-open the excluded row.
+            // Leave that journey linked to any later verified email or payment.
+            $session->forget([self::SESSION_KEY, self::TEST_MODE]);
+            $session->put(self::JOURNEY_RESET, (string) Str::uuid());
+
+            return;
+        }
+        $session->put(self::TEST_MODE, $mode);
+        $this->excludeGuestJourney($request);
+    }
+
+    public function excludeGuestJourney(Request $request): void
+    {
+        $id = $this->sessionId($request);
+        if (! $id) {
+            return;
+        }
+        // Only the current server-side guest journey. No client-provided IDs,
+        // customer records, or retroactive edits to completed signups.
+        $this->observe(function () use ($id, $request) {
+            $journey = DB::table('signup_funnel_journeys')->where('id', $id);
+            // Serialize against registered(), which takes the same row lock.
+            if (! (clone $journey)->lockForUpdate()->first(['id'])) {
+                return;
+            }
+            if (DB::table('users')->where('signup_funnel_journey_id', $id)->exists()
+                || DB::table('signup_funnel_stages')->where('journey_id', $id)->where('stage', 'signup_completed')->exists()) {
+                $request->session()->forget(self::SESSION_KEY);
+                $request->session()->put(self::JOURNEY_RESET, (string) Str::uuid());
+
+                return;
+            }
+            $journey->whereNull('exclusion_reason')->update(['exclusion_reason' => 'internal_test']);
+        });
     }
 
     public function suppress(Request $request): void
@@ -92,12 +175,14 @@ class SignupFunnel
                 RateLimiter::hit($key, 60);
                 // Tie concurrent first renders to the same random web session
                 // without storing its identifier or exposing a reusable login token.
-                $opaque = hash_hmac('sha256', 'sitetospend/signup-funnel:'.$request->session()->getId(), (string) config('app.key'));
+                $seed = $request->session()->getId().$request->session()->get(self::JOURNEY_RESET, '');
+                $opaque = hash_hmac('sha256', 'sitetospend/signup-funnel:'.$seed, (string) config('app.key'));
                 $id = Uuid::uuid5(Uuid::NAMESPACE_URL, $opaque)->toString();
                 [$source, $campaign] = $this->acquisition($request);
                 $slug = $request->routeIs('blog.show') ? $request->route('article') : null;
                 DB::table('signup_funnel_journeys')->insertOrIgnore([
                     'id' => $id, 'source' => $source, 'campaign_key' => $campaign,
+                    'exclusion_reason' => $request->session()->has(self::TEST_MODE) ? 'internal_test' : null,
                     'entry_surface' => $this->entrySurface($request), 'entry_device' => $this->entryDevice($request),
                     'entry_guide' => is_string($slug) ? (HelpArticles::find($slug)['slug'] ?? null) : null,
                     'started_at' => now()->toIso8601String(),
@@ -139,7 +224,7 @@ class SignupFunnel
             && ($request->acceptsHtml() || $request->header('X-Inertia') === 'true')
             && ! $request->prefetch() && ! $request->hasHeader('X-Inertia-Partial-Component')
             && ! preg_match('/prefetch|prerender/i', $request->header('Sec-Purpose', '').' '.$request->header('Purpose', ''))
-            && ! preg_match('/bot\b|crawler|spider|facebookexternalhit|headlesschrome|lighthouse|previewbot|curl\/|wget\//i', (string) $request->userAgent());
+            && ! $this->automated($request);
     }
 
     /** Called only after the save link's draft and browser session have been verified. */
@@ -387,7 +472,7 @@ class SignupFunnel
     private function allowed(Request $request): bool
     {
         return $this->ownHost($request) && $request->hasSession() && ! $this->optedOut($request)
-            && $request->session()->get(self::SESSION_KEY) !== false;
+            && ! $this->automated($request) && $request->session()->get(self::SESSION_KEY) !== false;
     }
 
     private function sessionId(Request $request): ?string

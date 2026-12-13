@@ -181,6 +181,15 @@ export default function SignupFunnel({ report }) {
                 {Object.values(errors).map(error => <span role="alert" key={error} className="text-sm text-red-700">{error}</span>)}
                 </form>
             </details>
+            {report.excluded && (
+                <details className="mt-3 text-sm text-gray-600">
+                    <summary className="cursor-pointer font-medium text-gray-800">
+                        Excluded visible sessions · Automated {report.excluded.bot.landing_visible} · Internal tests {report.excluded.internal_test.landing_visible}
+                    </summary>
+                    <p className="mt-2">These totals cover flagged sessions matching your filters. Known crawlers are now skipped before recording. Including sessions without a visible page, we excluded {report.excluded.bot.journeys} automated sessions and {report.excluded.internal_test.journeys} internal tests.</p>
+                    <p className="mt-2">Before testing, open <code>https://sitetospend.com/?sts_test=1</code> in the browser you’ll use. Test mode lasts 30 days. Open <code>https://sitetospend.com/?sts_test=0</code> to turn it off.</p>
+                </details>
+            )}
             {report.journeys === 0 ? (
                 <p className="mt-5 text-sm font-medium text-gray-700" role="status">No observed journeys match these filters.</p>
             ) : (

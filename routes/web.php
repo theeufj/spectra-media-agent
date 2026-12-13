@@ -411,6 +411,10 @@ Route::post('/spectra/conversion', function (\Illuminate\Http\Request $r) {
     if (! in_array($event, $allowed, true)) {
         return response()->json(['ok' => false], 422);
     }
+    // This browser endpoint feeds the event log beside the signup funnel.
+    if (app(\App\Services\SignupFunnel::class)->ignoreBrowserTags($r)) {
+        return response()->json(['ok' => true]);
+    }
     $user = $r->user();
     // Click IDs come from the session first, then the user record. These events
     // fire mostly for anonymous visitors (pricing_visit, try_now), so reading

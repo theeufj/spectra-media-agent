@@ -107,6 +107,10 @@ class CanonicalRedirect
                     self::TRACKING_PARAMS,
                 );
                 $query = $request->query();
+                // Consumed after session startup, never forwarded to a guide on another host.
+                if ($host === 'sitetospend.com' && $request->is('/') && in_array($query['sts_test'] ?? null, ['0', '1'], true)) {
+                    $allowed[] = 'sts_test';
+                }
                 $filtered = array_intersect_key($query, array_flip($allowed));
 
                 if (count($filtered) !== count($query)) {

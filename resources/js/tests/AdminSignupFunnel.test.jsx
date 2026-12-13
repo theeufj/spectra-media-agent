@@ -18,7 +18,10 @@ it('keeps an empty cohort distinct from historical zero visits and requests the 
         as_of: '2026-11-22T03:00:00+00:00',
         first_observed_at: null,
         journeys: 0,
+        excluded: { bot: { journeys: 29, landing_visible: 29 }, internal_test: { journeys: 4, landing_visible: 3 } },
     }} />);
+    expect(screen.getByText(/Automated 29 · Internal tests 3/)).toBeInTheDocument();
+    expect(screen.getByText('https://sitetospend.com/?sts_test=1')).toBeInTheDocument();
     expect(screen.getByRole('status').textContent).toMatch(/No observed journeys match/);
     expect(screen.queryByRole('table', { name: 'Results by entry device' })).toBeNull();
     expect(screen.getByText(/Earlier visits cannot be reconstructed/)).toBeTruthy();

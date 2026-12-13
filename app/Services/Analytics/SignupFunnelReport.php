@@ -5,6 +5,7 @@ namespace App\Services\Analytics;
 use App\Services\SignupFunnel;
 use App\Support\HelpArticles;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 class SignupFunnelReport
@@ -32,14 +33,24 @@ class SignupFunnelReport
         'paid_subscription' => 'signup_completed',
     ];
 
+    /** Shared base for visitor cohorts and event-date counts. The alias is supplied by the query author. */
+    public function visitors(string $alias = 'j'): Builder
+    {
+        if (! preg_match('/\A[a-z][a-z0-9_]*\z/i', $alias)) {
+            throw new \InvalidArgumentException('Invalid funnel table alias.');
+        }
+
+        return DB::table('signup_funnel_journeys', $alias)->whereNull($alias.'.exclusion_reason');
+    }
+
     /** Count each journey on the Sydney day of its first mobile address error. Recovery may occur later. */
     public function mobileValidation(string $sydneyDate): array
     {
         $start = CarbonImmutable::parse($sydneyDate, 'Australia/Sydney')->startOfDay();
         $asOf = CarbonImmutable::now('UTC')->toIso8601String();
         // Each (journey_id, stage) is unique. A later milestone can only join through its prerequisite.
-        $rows = DB::table('signup_funnel_stages as invalid')
-            ->join('signup_funnel_journeys as j', 'j.id', '=', 'invalid.journey_id')
+        $rows = $this->visitors()
+            ->join('signup_funnel_stages as invalid', 'j.id', '=', 'invalid.journey_id')
             ->where(fn ($query) => $query->where('j.entry_surface', 'home_preview')
                 ->orWhereExists(fn ($visit) => $visit->selectRaw('1')
                     ->from('signup_funnel_stages as home')
@@ -88,17 +99,18 @@ class SignupFunnelReport
         $campaign = $filters['funnel_campaign'] ?? null;
         $entrySurface = $filters['funnel_entry_surface'] ?? null;
 
-        $cohort = DB::table('signup_funnel_journeys')
-            ->where('started_at', '>=', $start->startOfDay()->toIso8601String())
-            ->where('started_at', '<', $end->startOfDay()->addDay()->toIso8601String())
-            ->where('started_at', '<=', $asOf->toIso8601String())
-            ->when($source, fn ($query) => $query->where('source', $source))
-            ->when($campaign, fn ($query) => $query->where('campaign_key', $campaign))
+        // Keep the diagnostic counts on exactly the same entry window and filters.
+        // Only the visitor query feeds any conversion metric or breakdown.
+        $entries = fn (Builder $query): Builder => $query
+            ->where('j.started_at', '>=', $start->startOfDay()->toIso8601String())
+            ->where('j.started_at', '<', $end->startOfDay()->addDay()->toIso8601String())
+            ->where('j.started_at', '<=', $asOf->toIso8601String())
+            ->when($source, fn ($query) => $query->where('j.source', $source))
+            ->when($campaign, fn ($query) => $query->where('j.campaign_key', $campaign))
+            ->when($entrySurface !== null, fn ($query) => $query->where('j.entry_surface', $entrySurface === 'unspecified' ? null : $entrySurface));
+        $cohort = $entries($this->visitors())
             ->select('id', 'entry_surface', 'started_at', 'source', 'entry_guide')
             ->selectRaw("COALESCE(entry_device, 'unknown') AS entry_device");
-        if ($entrySurface !== null) {
-            $cohort->where('entry_surface', $entrySurface === 'unspecified' ? null : $entrySurface);
-        }
 
         $stages = DB::table('signup_funnel_stages as s')->where('s.occurred_at', '<=', $asOf->toIso8601String());
         // Stage times have second precision. Use recording order to resolve ties
@@ -210,11 +222,12 @@ class SignupFunnelReport
                 'journeys' => (int) $row->journeys,
             ])->all();
 
-        $campaigns = DB::table('signup_funnel_journeys')
+        $observed = $this->visitors()->where('started_at', '<=', $asOf->toIso8601String());
+        $campaigns = (clone $observed)
             ->where('campaign_key', '~', '^spectra_[1-9][0-9]{0,17}$')
             ->distinct()->orderBy('campaign_key')->pluck('campaign_key')->all();
 
-        $firstObserved = DB::table('signup_funnel_journeys')->min('started_at');
+        $firstObserved = $observed->min('started_at');
 
         return [
             'filters' => [
@@ -228,6 +241,7 @@ class SignupFunnelReport
             'as_of' => $asOf->toIso8601String(),
             'campaigns' => $campaigns,
             'journeys' => (int) $counts['journeys'],
+            'excluded' => $this->excluded($entries(DB::table('signup_funnel_journeys as j')), $asOf),
             'by_device' => $byDevice,
             'source_labels' => SignupFunnel::SOURCE_LABELS,
             'by_source' => $bySource,
@@ -247,5 +261,29 @@ class SignupFunnelReport
             'signups_without_observed_preview' => $steps['signup_completed']['reached'] - (int) $counts['signups_with_preview'],
             'failures' => $failures,
         ];
+    }
+
+    private function excluded(Builder $entries, CarbonImmutable $asOf): array
+    {
+        $counts = array_fill_keys(['bot', 'internal_test'], ['journeys' => 0, 'landing_visible' => 0]);
+        // Unique (journey_id, stage) means at most one matching visibility event.
+        $rows = $entries->whereIn('j.exclusion_reason', array_keys($counts))
+            ->leftJoin('signup_funnel_stages as visible', fn ($join) => $join
+                ->on('visible.journey_id', '=', 'j.id')
+                ->where('visible.stage', 'landing_visible')
+                ->on('visible.occurred_at', '>=', 'j.started_at')
+                ->where('visible.occurred_at', '<=', $asOf->toIso8601String()))
+            ->groupBy('j.exclusion_reason')
+            ->select('j.exclusion_reason')
+            ->selectRaw('COUNT(*) AS journeys, COUNT(visible.id) AS landing_visible')
+            ->get();
+        foreach ($rows as $row) {
+            $counts[$row->exclusion_reason] = [
+                'journeys' => (int) $row->journeys,
+                'landing_visible' => (int) $row->landing_visible,
+            ];
+        }
+
+        return $counts;
     }
 }
