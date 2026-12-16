@@ -256,9 +256,14 @@ class SearchReachPlannerTest extends TestCase
             'clicks' => in_array($alternative['text'], array_column($keywords, 'text'), true) ? (count($keywords) > 1 ? 70 : 40) : 0.1,
             'cost_micros' => 1_000_000, 'auto_repair_safe' => true]);
 
-        $result = $planner->assess($this->campaign(), $this->snapshot(), true);
+        $result = $planner->assess($this->campaign(['exclusions' => 'No training or support searches']), $this->snapshot(), true);
 
         $this->assertSame(['ordinary', 'affordable'], array_column($research->calls, 'kind'));
+        foreach ($research->calls as $call) {
+            $this->assertSame('Google Ads', $call['business']['platform']);
+            $this->assertSame('search', $call['business']['channel']);
+            $this->assertSame('No training or support searches', $call['business']['exclusions']);
+        }
         $this->assertTrue($result['affordable_discovery']['attempted']);
         $this->assertSame([$alternative['text']], array_column($result['candidate_keywords'], 'text'));
         $this->assertTrue($result['auto_repair_safe']);
