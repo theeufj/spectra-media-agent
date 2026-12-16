@@ -106,7 +106,7 @@ class GoogleSearchReachRecovery
                     $state['repair']['errors'][] = ['code' => 'repair_configuration_changed',
                         'message' => 'Live settings changed after a repair started. Review its outcome before resetting this incident.'];
                 } else {
-                    unset($state['verification'], $state['diagnosis'], $state['alert_key'], $state['last_alert_at']);
+                    unset($state['verification'], $state['diagnosis'], $state['last_research_at'], $state['alert_key'], $state['last_alert_at']);
                 }
             }
             $measurement = $snapshot['measurement'] ?? null;
@@ -161,8 +161,11 @@ class GoogleSearchReachRecovery
             $enoughTraffic = (int) $measurement['impressions'] >= (int) config('optimization.search_delivery.min_impressions', 5);
             $meaningfulTraffic = $enoughTraffic && (int) ($measurement['clicks'] ?? 0)
                 >= max(1, (int) config('optimization.search_delivery.min_meaningful_clicks', 3));
-            $researchDue = empty($state['last_research_at'])
-                || CarbonImmutable::parse($state['last_research_at'])->lte(now()->subHours((int) config('optimization.search_delivery.research_cooldown_hours', 24)));
+            // A restarted campaign can already have a new fingerprint but still
+            // carry the previous run's cooldown. Only reuse research for this window.
+            $lastResearch = empty($state['last_research_at']) ? null : CarbonImmutable::parse($state['last_research_at']);
+            $researchDue = ! $lastResearch || $lastResearch->getTimestamp() < $started->getTimestamp()
+                || $lastResearch->lte(now()->subHours((int) config('optimization.search_delivery.research_cooldown_hours', 24)));
             $research = $mature && $researchDue && (! $enoughTraffic || $campaign->spend_safety_hold);
             $diagnosis = ! $research && $rankBaseline !== null ? $rankBaseline : $this->planner->assess($campaign, $snapshot, $research);
             $reachRisk = $this->hasReachRisk($diagnosis);
@@ -179,11 +182,9 @@ class GoogleSearchReachRecovery
             }
             // Fresh failures stay failures. Only merge the still-current researched
             // proposal into a successful hourly baseline assessment.
-            if (! $research && ($previous['config_fingerprint'] ?? null) === $fingerprint
+            if (! $researchDue && ($previous['config_fingerprint'] ?? null) === $fingerprint
                 && ($previous['diagnosis']['status'] ?? null) === 'evidence_ready'
-                && ($diagnosis['status'] ?? null) === 'evidence_ready'
-                && ! empty($previous['last_research_at'])
-                && CarbonImmutable::parse($previous['last_research_at'])->gt(now()->subHours((int) config('optimization.search_delivery.research_cooldown_hours', 24)))) {
+                && ($diagnosis['status'] ?? null) === 'evidence_ready') {
                 foreach (['candidate_keywords', 'combined_forecast', 'proposal', 'auto_repair_safe'] as $key) {
                     if (array_key_exists($key, $previous['diagnosis'])) {
                         $diagnosis[$key] = $previous['diagnosis'][$key];

@@ -111,7 +111,9 @@ class GoogleSearchReachPlanner
 
             return $result;
         }
-        $business = ['offer' => $campaign->product_focus, 'audience' => $campaign->target_market,
+        // Use the same bounded Google Search classifier as pre-launch research.
+        $business = ['platform' => 'Google Ads', 'channel' => 'search', 'exclusions' => $campaign->exclusions,
+            'offer' => $campaign->product_focus, 'audience' => $campaign->target_market,
             'goals' => $campaign->goals, 'existing_keywords' => array_column($existing, 'text'),
             'measured_existing_keywords' => array_values(array_filter(array_map(function ($keyword) use ($result): ?array {
                 $metric = self::historicalMetric($result['historical']['keywords'] ?? [], $keyword['text']);

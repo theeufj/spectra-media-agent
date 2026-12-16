@@ -424,6 +424,54 @@ class GoogleSearchReachRecoveryTest extends TestCase
         $this->assertCount(0, $watchdog->added);
     }
 
+    public function test_changed_search_settings_refresh_insufficient_reach_research_once_before_the_mutation_window(): void
+    {
+        $campaign = $this->makeCampaign();
+        $this->ongoingLimits($campaign);
+        $snapshot = $this->snapshot();
+        $snapshot['measurement']['complete_hours'] = 2;
+        $diagnosis = $this->diagnosis();
+        $diagnosis['forecast']['source'] = 'google_keyword_forecast';
+        $diagnosis['issues'] = [['code' => 'insufficient_forecast_reach']];
+        $watchdog = $this->watchdog($snapshot, $diagnosis);
+        $first = $watchdog->check($campaign);
+        $this->assertSame([false, true], $this->researchCalls);
+
+        $this->travel(1)->hour();
+        $watchdog->snapshot['end_date'] = now('Australia/Sydney')->addDays(6)->toDateString();
+        $next = $watchdog->check($campaign);
+        $this->assertNotSame($first['last_research_at'], $next['last_research_at']);
+        $this->assertSame(0, $next['measurement']['complete_hours']);
+        $this->assertSame('collecting_complete_hours', $next['blocked_reason']);
+        $this->assertFalse($next['mutation_allowed']);
+        $watchdog->check($campaign);
+        $this->assertSame([false, true, false, true, false], $this->researchCalls);
+        $this->assertSame([], $watchdog->added);
+    }
+
+    public function test_restart_ignores_a_saved_research_cooldown_older_than_the_current_evaluation(): void
+    {
+        $campaign = $this->makeCampaign();
+        $snapshot = $this->snapshot();
+        $snapshot['measurement']['complete_hours'] = 8;
+        $diagnosis = $this->diagnosis(0);
+        $diagnosis['forecast']['source'] = 'google_keyword_forecast';
+        $diagnosis['issues'] = [['code' => 'insufficient_forecast_reach']];
+        $watchdog = $this->watchdog($snapshot, $diagnosis);
+        $previous = $watchdog->check($campaign);
+        $previous['evaluation_started_at'] = now()->subHours(12)->toIso8601String();
+        $previous['last_research_at'] = now()->subHours(13)->toIso8601String();
+        $previous['repair_attempts'] = [now()->subDays(2)->toIso8601String()];
+        $campaign->update(['search_delivery_state' => $previous]);
+        $this->researchCalls = [];
+
+        $next = $watchdog->check($campaign);
+        $this->assertSame([false, true], $this->researchCalls);
+        $this->assertSame($previous['repair_attempts'], $next['repair_attempts']);
+        $this->assertSame(8, $next['measurement']['complete_hours']);
+        $this->assertSame([], $watchdog->added);
+    }
+
     public function test_failure_after_remote_creation_preserves_attempt_and_blocks_repeat_additions(): void
     {
         $campaign = $this->makeCampaign();
