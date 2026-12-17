@@ -324,6 +324,33 @@ class AutonomousKeywordTrialTest extends TestCase
         $this->assertSame([], $this->account->requests);
     }
 
+    public function test_a_barren_first_round_causes_one_more_independent_pass_without_reusing_failed_terms(): void
+    {
+        $this->research->emptyFirstRound = true;
+        $state = $this->tick();
+        $this->assertSame('verifying', $state['status'], json_encode($state));
+        $this->assertCount(2, $this->research->prompts);
+        $this->assertStringContainsString('office movers sydney', $this->research->prompts[1]);
+        $this->assertStringContainsString('Office relocation', $this->research->prompts[1]);
+        $this->assertSame([0, 1], array_column($state['diagnosis']['theme_discovery']['rounds'], 'measured_candidates'));
+        $this->assertSame(['Office relocation', 'Weekend bookings'], $state['theme_history'][0]['names']);
+        $this->assertSame([['weekend removalists', 'PHRASE', 4_400_000]], $this->account->writes);
+    }
+
+    public function test_google_supplies_a_commercial_query_when_all_generated_terms_have_zero_demand(): void
+    {
+        $this->research->sparse = true;
+        $state = $this->tick();
+        $this->assertSame('verifying', $state['status'], json_encode($state));
+        $this->assertSame([['office movers sydney']], $this->research->seeds);
+        $this->assertCount(2, $this->research->reviews);
+        $this->assertStringContainsString('commercial relocation', $this->research->reviews[1]);
+        $this->assertSame([['commercial relocation', 'PHRASE', 4_400_000]], $this->account->writes);
+        $this->assertSame('Office relocation', $state['repair']['added_keywords'][0]['theme']);
+        $this->assertContains('commercial relocation', $state['theme_history'][0]['terms']);
+        $this->assertContains(['home removalists', 'commercial relocation'], $this->forecast->portfolios);
+    }
+
     public function test_clicks_arriving_during_research_cancel_the_proposed_trial(): void
     {
         $this->forecast->onCombinedForecast = function (): void {
@@ -426,6 +453,22 @@ class TrialResearchProvider extends KeywordResearchService
 
     public array $measured = [];
 
+    public array $seeds = [];
+
+    public bool $sparse = false;
+
+    public bool $emptyFirstRound = false;
+
+    protected function expandWithKeywordPlanner(string $customerId, array $seedKeywords, ?string $url, ?string $language, array $geoTargets, int $maxResults): array
+    {
+        $this->seeds[] = $seedKeywords;
+
+        return $this->sparse ? [
+            ['keyword' => 'commercial relocation', 'avg_monthly_searches' => 400, 'average_cpc_micros' => 1_700_000],
+            ['keyword' => 'real estate agent', 'avg_monthly_searches' => 5000],
+        ] : [];
+    }
+
     protected function generateResearchText(string $prompt, array $settings): ?array
     {
         if (str_starts_with($prompt, 'Find distinct buyer-intent themes')) {
@@ -450,7 +493,8 @@ class TrialResearchProvider extends KeywordResearchService
     {
         $this->measured[] = $terms;
 
-        return self::metrics($terms);
+        return $this->sparse || ($this->emptyFirstRound && count($this->prompts) === 1)
+            ? ['success' => true, 'keywords' => []] : self::metrics($terms);
     }
 
     public static function metrics(array $texts): array

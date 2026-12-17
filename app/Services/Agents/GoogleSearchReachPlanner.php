@@ -150,13 +150,10 @@ class GoogleSearchReachPlanner
             $business['previous_themes'] = array_merge([], ...array_column($history, 'names'));
             $business['existing_keywords'] = array_values(array_unique(array_merge(
                 array_column($snapshot['keywords'], 'text'), ...array_column($history, 'terms'))));
-            $research = $this->researchProvider($customer)->researchNewThemes(
-                $customer->cleanGoogleCustomerId(), $customer->name, $customer->business_type,
-                $campaign->landing_page_url ?: $customer->website,
-                count($context['language_constants']) === 1 ? $context['language_constants'][0] : null,
-                $context['geo_target_constants'], 15, [], $business);
-            $result['theme_discovery'] = ['scope' => $scope, 'themes' => $research['themes'] ?? [],
-                'checked_at' => now()->toIso8601String(), 'discovery' => $research['discovery'] ?? []];
+            $research = $this->discoverThemes($campaign, $context, $business);
+            $result['theme_discovery'] = ['scope' => $scope, 'themes' => $research['themes'],
+                'rounds' => $research['rounds'], 'checked_at' => now()->toIso8601String(),
+                'discovery' => $research['discovery']];
         } else {
             $research = $this->discover($campaign, $existing, $context, $business);
         }
@@ -290,6 +287,32 @@ class GoogleSearchReachPlanner
         ];
 
         return $result;
+    }
+
+    /** A second perspective is useful only after a completed round yielded no measured options. */
+    private function discoverThemes(Campaign $campaign, array $context, array $business): array
+    {
+        $customer = $campaign->customer;
+        $provider = $this->researchProvider($customer);
+        $rounds = $themes = [];
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $research = $provider->researchNewThemes(
+                $customer->cleanGoogleCustomerId(), $customer->name, $customer->business_type,
+                $campaign->landing_page_url ?: $customer->website,
+                count($context['language_constants']) === 1 ? $context['language_constants'][0] : null,
+                $context['geo_target_constants'], 15, [], $business);
+            $rounds[] = $research['discovery'];
+            $themes = [...$themes, ...$research['themes']];
+            if ($research['keywords'] !== [] || $research['discovery']['status'] !== 'complete' || $research['themes'] === []) {
+                break;
+            }
+            $business['previous_themes'] = [...$business['previous_themes'], ...array_column($themes, 'name')];
+            $business['existing_keywords'] = array_merge($business['existing_keywords'], $research['reviewed_related_terms'] ?? [],
+                ...array_column($themes, 'seeds'));
+            $business['no_measured_options'] = true;
+        }
+
+        return [...$research, 'themes' => $themes, 'rounds' => $rounds];
     }
 
     private function discover(Campaign $campaign, array $existing, array $context, array $business, bool $affordable = false): array
