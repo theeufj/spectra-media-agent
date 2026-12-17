@@ -85,9 +85,14 @@ class CheckGoogleSearchDelivery implements ShouldBeUnique, ShouldQueue
             $state = $this->saveObservation($campaign, $freshState, $state);
             $status = $state['status'];
             $rankActions = $state['ad_rank']['repair']['metadata']['actions_taken'] ?? 0;
+            $trial = ($state['repair']['origin'] ?? null) === 'autonomous_theme' ? $state['repair'] : null;
+            $created = $trial && $trial['started_at'] !== ($freshState['repair']['started_at'] ?? null);
+            $rolledBack = ($trial['rollback']['status'] ?? null) === 'verified'
+                && ($freshState['repair']['rollback']['status'] ?? null) !== 'verified';
             $this->finishRun($started,
                 actions: (is_int($rankActions) && $rankActions > 0 ? $rankActions : 0)
-                    + ($reachStatus === 'recovered' && $previousReachStatus !== 'recovered' ? 1 : 0)
+                    + ($created || $rolledBack ? count($trial['added_keywords']) : 0)
+                    + (! $trial && $reachStatus === 'recovered' && $previousReachStatus !== 'recovered' ? 1 : 0)
                     + (int) ($cost['actions_taken'] ?? 0)
                     + (int) ($termReview['actions_taken'] ?? 0),
                 errors: $status === 'unavailable' ? 1 : 0,
@@ -97,6 +102,11 @@ class CheckGoogleSearchDelivery implements ShouldBeUnique, ShouldQueue
                 details: ['delivery_status' => $status, 'measurement' => $state['measurement'] ?? [],
                     'reach_status' => $state['reach_status'] ?? null,
                     'ad_rank' => $state['ad_rank'] ?? [],
+                    'keyword_trial' => $trial ? [
+                        'started_at' => $trial['started_at'], 'created' => $created, 'rolled_back' => $rolledBack,
+                        'themes' => array_column($trial['added_keywords'], 'theme'),
+                        'performance' => $trial['keyword_performance'] ?? null,
+                    ] : null,
                     'cost_protection' => $cost,
                     'search_term_review' => $termReview,
                     'blocked_reason' => $state['blocked_reason'] ?? null]);

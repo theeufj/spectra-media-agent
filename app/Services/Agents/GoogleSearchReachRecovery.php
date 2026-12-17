@@ -12,11 +12,12 @@ use App\Services\Campaigns\CampaignSpendGuardrails;
 use App\Services\GoogleAds\BaseGoogleAdsService;
 use App\Services\GoogleAds\Diagnostics\InspectSearchDelivery;
 use App\Services\GoogleAds\GoogleAdRankRepair;
+use App\Services\GoogleAds\KeywordResearch\MeasureKeywordTrial;
+use App\Services\GoogleAds\KeywordResearch\SubmitSearchKeyword;
+use App\Services\GoogleAds\Support\SearchBudgetReadback;
 use Carbon\CarbonImmutable;
-use Google\Ads\GoogleAds\V26\Common\KeywordInfo;
 use Google\Ads\GoogleAds\V26\Enums\AdvertisingChannelTypeEnum\AdvertisingChannelType;
 use Google\Ads\GoogleAds\V26\Enums\BiddingStrategyTypeEnum\BiddingStrategyType;
-use Google\Ads\GoogleAds\V26\Enums\KeywordMatchTypeEnum\KeywordMatchType;
 use Google\Ads\GoogleAds\V26\Resources\AdGroupCriterion;
 use Google\Ads\GoogleAds\V26\Services\AdGroupCriterionOperation;
 use Google\Ads\GoogleAds\V26\Services\MutateAdGroupCriteriaRequest;
@@ -64,9 +65,19 @@ class GoogleSearchReachRecovery
                     'blocked_reason' => ! empty($previous['verification']['errors']) ? 'partial_repair_unresolved' : 'cost_reduction_outcome_unverified']);
             }
             if (! empty($previous['repair']['rollback']['started_at'])) {
-                return $this->save($campaign, [...$state, 'status' => 'needs_review',
-                    'blocked_reason' => ($previous['repair']['rollback']['status'] ?? null) === 'verified'
-                        ? 'bounded_expansion_rolled_back' : 'bounded_expansion_rollback_unverified']);
+                $rollback = $previous['repair']['rollback'];
+                if (($rollback['status'] ?? null) !== 'verified' || empty($rollback['verified_at'])
+                    || ($previous['repair']['origin'] ?? null) !== 'autonomous_theme' || ! empty($previous['repair']['errors'])) {
+                    return $this->save($campaign, [...$state, 'status' => 'needs_review',
+                        'blocked_reason' => ($rollback['status'] ?? null) === 'verified'
+                            ? 'bounded_expansion_rolled_back' : 'bounded_expansion_rollback_unverified']);
+                }
+                // Resume observation only after Google confirmed every pause.
+                // The weekly attempt ledger survives and paused terms stay excluded.
+                $state['last_rolled_back_trial'] = array_intersect_key($previous['repair'],
+                    array_flip(['started_at', 'added_keywords', 'keyword_performance', 'rollback']));
+                $previous['evaluation_started_at'] = $rollback['verified_at'];
+                unset($state['repair'], $state['verification'], $state['diagnosis'], $state['last_research_at']);
             }
             if (! $campaign->strategies()->where('campaign_type', 'search')
                 ->whereIn('deployment_status', ['active', 'verified', 'deployed'])->exists()) {
@@ -106,7 +117,8 @@ class GoogleSearchReachRecovery
                     $state['repair']['errors'][] = ['code' => 'repair_configuration_changed',
                         'message' => 'Live settings changed after a repair started. Review its outcome before resetting this incident.'];
                 } else {
-                    unset($state['verification'], $state['diagnosis'], $state['last_research_at'], $state['alert_key'], $state['last_alert_at']);
+                    unset($state['verification'], $state['diagnosis'], $state['last_research_at'], $state['alert_key'],
+                        $state['last_alert_at'], $state['repair_reach_gate'], $state['required_verification_hours']);
                 }
             }
             $measurement = $snapshot['measurement'] ?? null;
@@ -122,6 +134,7 @@ class GoogleSearchReachRecovery
                 'measurement' => $measurement, 'currency_code' => $snapshot['currency_code'] ?? null,
                 'verified_limits' => ['checked_at' => $state['checked_at'],
                     'daily_budget_micros' => $snapshot['daily_budget_micros'] ?? null,
+                    ...SearchBudgetReadback::totalBudgetSettings($snapshot),
                     'cpc_bid_ceiling_micros' => $snapshot['actual_cpc_ceiling_micros'] ?? null]];
             $rank = $this->rankDiagnosis($snapshot);
             $rank['evidence'] = $snapshot['rank_evidence'] ?? [];
@@ -140,6 +153,11 @@ class GoogleSearchReachRecovery
                 // creative mutation that would change its measurement baseline.
                 return $this->verify($campaign, $snapshot, $state);
             }
+            $mature = (int) $measurement['complete_hours'] >= (int) config('optimization.search_delivery.diagnosis_after_hours', 12);
+            $stalled = $this->zeroClickWindow($measurement)
+                && $campaign->customer->service_type === 'managed'
+                && CampaignSpendGuardrails::automationLimits($campaign) !== null
+                && ! CampaignSpendGuardrails::automaticChangesSuspended($campaign);
             $rankBaseline = null;
             if (! $pendingRankRepair && $rank['status'] === 'rank_limited'
                 && CampaignSpendGuardrails::automationLimits($campaign) !== null
@@ -157,16 +175,28 @@ class GoogleSearchReachRecovery
 
                 return $this->saveRankResult($campaign, $state, $result);
             }
-            $mature = (int) $measurement['complete_hours'] >= (int) config('optimization.search_delivery.diagnosis_after_hours', 12);
             $enoughTraffic = (int) $measurement['impressions'] >= (int) config('optimization.search_delivery.min_impressions', 5);
             $meaningfulTraffic = $enoughTraffic && (int) ($measurement['clicks'] ?? 0)
                 >= max(1, (int) config('optimization.search_delivery.min_meaningful_clicks', 3));
             // A restarted campaign can already have a new fingerprint but still
             // carry the previous run's cooldown. Only reuse research for this window.
             $lastResearch = empty($state['last_research_at']) ? null : CarbonImmutable::parse($state['last_research_at']);
+            $cooldown = (int) config('optimization.search_delivery.research_cooldown_hours', 24);
+            $priorDiscovery = $previous['diagnosis']['theme_discovery'] ?? null;
+            if (($priorDiscovery['discovery']['status'] ?? null) === 'unavailable') {
+                $cooldown = min(3, $cooldown);
+            }
+            $scope = GoogleSearchReachPlanner::themeContextFingerprint($campaign);
+            if ($scope === null && ($priorDiscovery !== null || ! empty($previous['theme_history']))) {
+                // An owner revoked ongoing limits. Never downgrade a managed
+                // theme trial to an automatic repair with weaker permissions.
+                return $this->save($campaign, [...$state, 'status' => 'approval_required',
+                    'blocked_reason' => 'approved_automation_limits_changed']);
+            }
             $researchDue = ! $lastResearch || $lastResearch->getTimestamp() < $started->getTimestamp()
-                || $lastResearch->lte(now()->subHours((int) config('optimization.search_delivery.research_cooldown_hours', 24)));
-            $research = $mature && $researchDue && (! $enoughTraffic || $campaign->spend_safety_hold);
+                || ($previous['research_scope'] ?? null) !== $scope
+                || $lastResearch->lte(now()->subHours($cooldown));
+            $research = $mature && $researchDue && ($stalled || ! $enoughTraffic || $campaign->spend_safety_hold);
             $diagnosis = ! $research && $rankBaseline !== null ? $rankBaseline : $this->planner->assess($campaign, $snapshot, $research);
             $reachRisk = $this->hasReachRisk($diagnosis);
             $knownInsufficientReach = $this->knownInsufficientForecast($diagnosis);
@@ -179,13 +209,19 @@ class GoogleSearchReachRecovery
             }
             if ($research) {
                 $state['last_research_at'] = now()->toIso8601String();
+                $state['research_scope'] = $scope;
+                unset($state['repair_reach_gate'], $state['required_verification_hours']);
+                if (isset($diagnosis['theme_discovery'])) {
+                    $state = $this->recordThemeResearch($campaign, $state, $diagnosis);
+                }
             }
             // Fresh failures stay failures. Only merge the still-current researched
             // proposal into a successful hourly baseline assessment.
             if (! $researchDue && ($previous['config_fingerprint'] ?? null) === $fingerprint
                 && ($previous['diagnosis']['status'] ?? null) === 'evidence_ready'
                 && ($diagnosis['status'] ?? null) === 'evidence_ready') {
-                foreach (['candidate_keywords', 'combined_forecast', 'proposal', 'auto_repair_safe'] as $key) {
+                foreach (['candidate_keywords', 'combined_forecast', 'proposal', 'auto_repair_safe',
+                    'bounded_expansion_candidate', 'theme_discovery', 'researched_candidates', 'tested_portfolios', 'candidate_historical'] as $key) {
                     if (array_key_exists($key, $previous['diagnosis'])) {
                         $diagnosis[$key] = $previous['diagnosis'][$key];
                     }
@@ -219,7 +255,7 @@ class GoogleSearchReachRecovery
                 return $this->alertAndSave($campaign, [...$state, 'status' => 'unavailable',
                     'blocked_reason' => 'reach_evidence_unavailable']);
             }
-            if (! $campaign->spend_safety_hold && $enoughTraffic && ! $reachRisk) {
+            if (! $stalled && ! $campaign->spend_safety_hold && $enoughTraffic && ! $reachRisk) {
                 // Impressions alone show that an ad appeared, not that the test
                 // reached prospective customers. Keep observing before another write.
                 return $this->save($campaign, [...$state, 'status' => 'low_traffic',
@@ -254,6 +290,28 @@ class GoogleSearchReachRecovery
             return $this->alertAndSave($campaign, [...$state, 'status' => 'unavailable',
                 'mutation_allowed' => false, 'blocked_reason' => 'search_delivery_check_unavailable']);
         }
+    }
+
+    private function recordThemeResearch(Campaign $campaign, array $state, array $diagnosis): array
+    {
+        $research = $diagnosis['theme_discovery'];
+        $themes = $research['themes'];
+        $summary = ['checked_at' => $research['checked_at'], 'scope' => $research['scope'], 'names' => array_column($themes, 'name'),
+            'terms' => array_merge([], ...array_column($themes, 'seeds')),
+            'status' => $research['discovery']['status'] ?? 'unavailable',
+            'improved' => $research['improved'], 'forecasted' => array_column($diagnosis['researched_candidates'], 'text'),
+            'selected' => array_column($diagnosis['candidate_keywords'], 'text'),
+            'baseline_clicks' => $diagnosis['forecast']['clicks'] ?? null,
+            'projected_clicks' => $diagnosis['combined_forecast']['clicks'] ?? null,
+            'period_days' => $diagnosis['forecast']['period_days'] ?? null];
+        if ($summary['status'] === 'complete' && $themes !== []) {
+            $state['theme_history'] = array_slice([...($state['theme_history'] ?? []), $summary], -4);
+        }
+        AgentActivity::record('search_delivery', 'keyword_themes_researched',
+            'Researched '.count($themes).' new search themes at the existing CPC limit. No changes made during research.',
+            $campaign->customer_id, $campaign->id, $summary);
+
+        return $state;
     }
 
     /** Count positive criteria by Google resource only when the live status evidence is complete. */
@@ -489,11 +547,27 @@ class GoogleSearchReachRecovery
         return app(GoogleAdRankRepair::class)->repair($campaign, $snapshot, $rankDiagnosis);
     }
 
+    private function zeroClickWindow(array $measurement): bool
+    {
+        return (int) ($measurement['complete_hours'] ?? 0) >= (int) config('optimization.search_delivery.diagnosis_after_hours', 12)
+            && ($measurement['clicks'] ?? null) === 0 && is_numeric($measurement['conversions'] ?? null)
+            && (float) $measurement['conversions'] === 0.0;
+    }
+
     private function mutationBlocked(Campaign $campaign, array $snapshot, array $diagnosis, array $state, bool $requiresOngoingLimits = false): ?string
     {
         $current = $campaign->fresh(['customer']);
         if (! $current || $current->hasPassedEndDate()) {
             return 'campaign_not_active';
+        }
+        if (isset($diagnosis['theme_discovery'])) {
+            $requiresOngoingLimits = true;
+            if (! $this->zeroClickWindow($snapshot['measurement'] ?? [])) {
+                return 'keyword_stall_unconfirmed';
+            }
+            if (($diagnosis['theme_discovery']['scope'] ?? null) !== GoogleSearchReachPlanner::themeContextFingerprint($current)) {
+                return 'approved_automation_limits_changed';
+            }
         }
         if (CampaignSpendGuardrails::automaticChangesSuspended($current)) {
             return $current->spend_safety_hold ? 'spend_safety_hold' : 'approved_bounded_trial';
@@ -519,6 +593,10 @@ class GoogleSearchReachRecovery
                 || ! CampaignSpendGuardrails::permitsDailyBudget($current, (int) ($snapshot['daily_budget_micros'] ?? 0))))) {
             return 'approved_automation_limits_changed';
         }
+        if (! $this->totalBudgetMatches($current, $snapshot)
+            || ($state['verified_limits']['total_budget_micros'] ?? null) !== (SearchBudgetReadback::totalBudgetSettings($snapshot)['total_budget_micros'] ?? null)) {
+            return 'approved_budget_unverified';
+        }
         if (($snapshot['google_search_enabled'] ?? false) !== true) {
             return 'search_inventory_unavailable';
         }
@@ -537,6 +615,17 @@ class GoogleSearchReachRecovery
         }
 
         return null;
+    }
+
+    private function totalBudgetMatches(Campaign $campaign, array $snapshot): bool
+    {
+        $settings = $campaign->spend_guardrails ?? [];
+        if (! array_key_exists('google_total_budget', $settings) && ($snapshot['budget_period'] ?? null) !== 'CUSTOM_PERIOD') {
+            return true;
+        }
+
+        return is_array($settings['google_total_budget'] ?? null)
+            && SearchBudgetReadback::matches($settings['google_total_budget'], $snapshot);
     }
 
     private function servingBlocked(array $snapshot): ?string
@@ -665,6 +754,9 @@ class GoogleSearchReachRecovery
         $state['keyword_bid_status'] = null;
         $state['repair'] = ['started_at' => now()->toIso8601String(), 'added_keywords' => [], 'errors' => [],
             ...($bounded ? ['purpose' => 'bounded_expansion', 'baseline_fingerprint' => $state['config_fingerprint'],
+                'origin' => $candidates[0]['origin'] ?? 'reach_repair',
+                'total_budget_micros' => $live['total_budget_micros'] ?? null,
+                'cpc_ceiling_micros' => $live['actual_cpc_ceiling_micros'],
                 'baseline_keyword_resources' => array_map(fn ($keyword) => $keyword['resource_name'] ?? $keyword['resource'] ?? null, $live['keywords']),
                 'estimated_reach_only' => true, 'verification_after_hours' => $verificationHours,
                 'forecast_caveats' => $proof['assessment']['forecast']['caveats'] ?? []] : [])];
@@ -683,6 +775,7 @@ class GoogleSearchReachRecovery
                 $state['repair']['added_keywords'][] = ['text' => $candidate['text'], 'match_type' => $candidate['match_type'],
                     'ad_group_resource' => $candidate['ad_group_resource'], 'resource' => $resource,
                     'selection_reason' => $candidate['selection_reason'], 'historical_metrics' => $metrics,
+                    'theme' => $candidate['theme'] ?? null, 'bid_micros' => $candidate['cpc_bid_micros'] ?? null,
                     'historical_checked_at' => $proof['assessment']['historical']['checked_at'] ?? null];
                 $this->save($fresh, $state);
             } catch (\Throwable $e) {
@@ -701,7 +794,10 @@ class GoogleSearchReachRecovery
         foreach ($state['repair']['added_keywords'] as $added) {
             $confirmed = array_filter($after['keywords'] ?? [], fn ($k) => ($k['resource'] ?? $k['resource_name'] ?? null) === $added['resource']
                 && ($k['text'] ?? null) === $added['text'] && ($k['match_type'] ?? null) === $added['match_type']
-                && in_array($k['status'] ?? null, ['ENABLED', 2], true));
+                && in_array($k['status'] ?? null, ['ENABLED', 2], true)
+                && (! isset($added['theme']) || (($k['ad_group_resource'] ?? null) === $added['ad_group_resource']
+                    && ($k['ad_group_status'] ?? null) === 'ENABLED'
+                    && (! isset($added['bid_micros']) || ($k['cpc_bid_micros'] ?? null) === $added['bid_micros']))));
             if (! $confirmed) {
                 $state['repair']['errors'][] = ['code' => 'keyword_readback_mismatch', 'message' => 'Google has not confirmed the added keyword as enabled.'];
             }
@@ -710,7 +806,8 @@ class GoogleSearchReachRecovery
         $addedResources = array_column($state['repair']['added_keywords'], 'resource');
         $unchanged['keywords'] = array_values(array_filter($after['keywords'] ?? [],
             fn ($keyword) => ! in_array($keyword['resource'] ?? $keyword['resource_name'] ?? null, $addedResources, true)));
-        if ($this->fingerprint($fresh, $unchanged) !== $state['config_fingerprint']) {
+        if ($this->fingerprint($fresh, $unchanged) !== $state['config_fingerprint']
+            || ! $this->totalBudgetMatches($fresh, $after)) {
             $state['repair']['errors'][] = ['code' => 'configuration_changed_after_repair',
                 'message' => 'Other live campaign settings changed during keyword creation. Review them before declaring delivery recovered.'];
         }
@@ -725,7 +822,9 @@ class GoogleSearchReachRecovery
         $state['status'] = empty($state['repair']['errors']) && $state['repair']['added_keywords'] ? 'verifying' : 'needs_review';
         AgentActivity::record('search_delivery', 'reach_repair_started',
             'Added '.count($state['repair']['added_keywords']).' forecasted relevant keyword(s); waiting for subsequent Google Search traffic.',
-            $fresh->customer_id, $fresh->id, ['added_count' => count($state['repair']['added_keywords']), 'errors' => $state['repair']['errors']], $state['status']);
+            $fresh->customer_id, $fresh->id, ['added_count' => count($state['repair']['added_keywords']),
+                'origin' => $state['repair']['origin'] ?? null, 'added_keywords' => $state['repair']['added_keywords'],
+                'verified_limits' => $state['verified_limits'], 'errors' => $state['repair']['errors']], $state['status']);
 
         return $state['status'] === 'needs_review' ? $this->alertAndSave($fresh, $state) : $this->save($fresh, $state);
     }
@@ -750,18 +849,30 @@ class GoogleSearchReachRecovery
         if (($blocked = $this->servingBlocked($after)) !== null) {
             return $this->alertAndSave($campaign, [...$state, 'status' => 'needs_review', 'blocked_reason' => $blocked]);
         }
-        if ($this->fingerprint($campaign, $after) !== $state['config_fingerprint']) {
+        if ($this->fingerprint($campaign, $after) !== $state['config_fingerprint']
+            || ! $this->totalBudgetMatches($campaign, $after)
+            || (isset($state['repair']['total_budget_micros']) && $state['repair']['total_budget_micros'] !== ($after['total_budget_micros'] ?? null))) {
             $state['repair']['errors'][] = ['code' => 'repair_configuration_changed',
                 'message' => 'Live serving settings changed during verification. Review the current campaign before resetting this incident.'];
 
             return $this->alertAndSave($campaign, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'configuration_changed_during_verification']);
         }
-        if ((int) $after['measurement']['impressions'] >= (int) config('optimization.search_delivery.min_impressions', 5)
-            && (int) ($after['measurement']['clicks'] ?? 0) >= max(1, (int) config('optimization.search_delivery.min_meaningful_clicks', 3))) {
+        $themeTrial = ($state['repair']['origin'] ?? null) === 'autonomous_theme';
+        if ($themeTrial) {
+            // Attribution is separate from the complete-hour campaign window.
+            // Traffic on incumbents must never be reported as new-theme clicks.
+            $state['repair']['keyword_performance'] = app(MeasureKeywordTrial::class, ['customer' => $campaign->customer])
+                ->measure($campaign, array_column($state['repair']['added_keywords'], 'resource'),
+                    $repairAt, CarbonImmutable::now($after['time_zone']));
+        }
+        $campaignRecovered = (int) $after['measurement']['impressions'] >= (int) config('optimization.search_delivery.min_impressions', 5)
+            && (int) ($after['measurement']['clicks'] ?? 0) >= max(1, (int) config('optimization.search_delivery.min_meaningful_clicks', 3));
+        if ($campaignRecovered && (! $themeTrial || ($state['repair']['keyword_performance']['clicks'] ?? 0) > 0)) {
             if (($state['status'] ?? null) !== 'recovered') {
                 AgentActivity::record('search_delivery', 'reach_recovery_verified',
                     'Google Search traffic was observed after the keyword repair.',
-                    $campaign->customer_id, $campaign->id, ['measurement' => $after['measurement']]);
+                    $campaign->customer_id, $campaign->id, ['measurement' => $after['measurement'],
+                        'keyword_performance' => $state['repair']['keyword_performance'] ?? null]);
             }
 
             $state['repair']['delivery_verified_at'] ??= now()->toIso8601String();
@@ -777,6 +888,9 @@ class GoogleSearchReachRecovery
             }
         }
         if ((int) ($after['measurement']['complete_hours'] ?? 0) >= $verificationHours) {
+            if ($themeTrial && ($state['repair']['keyword_performance']['status'] ?? null) !== 'measured') {
+                return $this->alertAndSave($campaign, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'keyword_performance_unavailable']);
+            }
             if (($state['repair']['purpose'] ?? null) === 'bounded_expansion'
                 && is_numeric($after['measurement']['conversions'] ?? null)
                 && (float) $after['measurement']['conversions'] === 0.0) {
@@ -842,7 +956,8 @@ class GoogleSearchReachRecovery
         $state['config_fingerprint'] = $this->fingerprint($current, $after);
         AgentActivity::record('search_delivery', 'bounded_expansion_rolled_back',
             'Paused only the newly researched keywords after the subsequent measurement did not demonstrate useful traffic. Original keywords, budgets and bids were preserved.',
-            $current->customer_id, $current->id, ['resources' => $resources, 'measurement' => $state['verification']]);
+            $current->customer_id, $current->id, ['resources' => $resources, 'measurement' => $state['verification'],
+                'keyword_performance' => $state['repair']['keyword_performance'] ?? null]);
 
         return $this->alertAndSave($current, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'bounded_expansion_rolled_back']);
     }
@@ -853,6 +968,7 @@ class GoogleSearchReachRecovery
         $budget = $snapshot['daily_budget_micros'] ?? null;
 
         return $campaign->status === CampaignStatus::Active && ! $campaign->spend_safety_hold && ! $campaign->hasPassedEndDate()
+            && $this->totalBudgetMatches($campaign, $snapshot)
             && $campaign->customer?->service_type === 'managed' && ! $campaign->customer->is_sandbox
             && $campaign->customer->google_ads_link_status !== 'revoked'
             && CampaignSpendGuardrails::activeTrial($campaign) === null
@@ -1008,41 +1124,7 @@ class GoogleSearchReachRecovery
 
     protected function addKeyword(Customer $customer, array $candidate, int $cap): ?string
     {
-        $service = new class($customer) extends BaseGoogleAdsService
-        {
-            public function add(array $candidate, int $cap): ?string
-            {
-                $this->ensureClient();
-                $criterion = new AdGroupCriterion(['ad_group' => $candidate['ad_group_resource'],
-                    'keyword' => new KeywordInfo(['text' => $candidate['text'],
-                        'match_type' => $candidate['match_type'] === 'EXACT' ? KeywordMatchType::EXACT : KeywordMatchType::PHRASE]),
-                    'status' => 2]);
-                if ($candidate['set_keyword_bid'] ?? false) {
-                    $bid = $candidate['cpc_bid_micros'] ?? $cap;
-                    if (! is_int($bid) || $bid <= 0 || $bid > $cap) {
-                        throw new \RuntimeException('The researched keyword bid exceeds the verified ceiling.');
-                    }
-                    $criterion->setCpcBidMicros($bid);
-                }
-                $operation = new AdGroupCriterionOperation;
-                $operation->setCreate($criterion);
-                $api = $this->client->getAdGroupCriterionServiceClient();
-                $customerId = $this->customer?->cleanGoogleCustomerId();
-                if (! $customerId) {
-                    throw new \RuntimeException('Keyword mutation requires a customer account.');
-                }
-                $request = new MutateAdGroupCriteriaRequest(['customer_id' => $customerId,
-                    'operations' => [$operation], 'validate_only' => true]);
-                $options = ['retrySettings' => ['retriesEnabled' => false, 'noRetriesRpcTimeoutMillis' => 30000]];
-                $api->mutateAdGroupCriteria($request, $options);
-                $request->setValidateOnly(false);
-                $result = $api->mutateAdGroupCriteria($request, $options);
-
-                return count($result->getResults()) > 0 ? $result->getResults()[0]->getResourceName() : null;
-            }
-        };
-
-        return $service->add($candidate, $cap);
+        return app(SubmitSearchKeyword::class, ['customer' => $customer])->add($candidate, $cap);
     }
 
     protected function pauseNewKeywords(Customer $customer, array $resources, bool $validateOnly): void
