@@ -94,6 +94,24 @@ class GoogleSearchReachPlanner
         }
     }
 
+    /** Research must not outlive the offer, exclusions, account or spending approval it was based on. */
+    public static function themeContextFingerprint(Campaign $campaign): ?string
+    {
+        $customer = $campaign->customer;
+        $limits = CampaignSpendGuardrails::automationLimits($campaign);
+        if (! $limits || $customer?->service_type !== 'managed') {
+            return null;
+        }
+
+        return hash('sha256', json_encode([
+            $campaign->only(['id', 'customer_id', 'google_ads_campaign_id', 'landing_page_url',
+                'product_focus', 'target_market', 'goals', 'exclusions', 'approved_daily_budget']),
+            $customer->only(['google_ads_customer_id', 'name', 'description', 'business_type', 'website']),
+            blank($campaign->product_focus) ? $customer->brandGuideline?->service_lines : null,
+            $limits, $campaign->spend_guardrails['google_total_budget'] ?? null,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     private function research(Campaign $campaign, array $snapshot, array $existing, array $context, int $ceiling, array $result): array
     {
         $customer = $campaign->customer;
@@ -123,24 +141,53 @@ class GoogleSearchReachPlanner
             }, $existing))),
             'reviewed_business_profile' => $customer->exists ? $customer->brandGuideline?->only(['unique_selling_propositions', 'target_audience', 'service_lines']) : null,
             'daily_budget_micros' => $context['daily_budget_micros'], 'max_cpc_bid_micros' => $ceiling];
-        $research = $this->discover($campaign, $existing, $context, $business);
+        // Only managed accounts with an ongoing spending envelope use the
+        // stalled-campaign profile. Keep pre-launch and ordinary research separate.
+        $scope = self::themeContextFingerprint($campaign);
+        $themes = $scope !== null;
+        if ($themes) {
+            $history = array_filter($campaign->search_delivery_state['theme_history'] ?? [], fn ($batch) => ($batch['scope'] ?? null) === $scope && CarbonImmutable::parse($batch['checked_at'])->gt(now()->subDays(7)));
+            $business['previous_themes'] = array_merge([], ...array_column($history, 'names'));
+            $business['existing_keywords'] = array_values(array_unique(array_merge(
+                array_column($snapshot['keywords'], 'text'), ...array_column($history, 'terms'))));
+            $research = $this->researchProvider($customer)->researchNewThemes(
+                $customer->cleanGoogleCustomerId(), $customer->name, $customer->business_type,
+                $campaign->landing_page_url ?: $customer->website,
+                count($context['language_constants']) === 1 ? $context['language_constants'][0] : null,
+                $context['geo_target_constants'], 15, [], $business);
+            $result['theme_discovery'] = ['scope' => $scope, 'themes' => $research['themes'] ?? [],
+                'checked_at' => now()->toIso8601String(), 'discovery' => $research['discovery'] ?? []];
+        } else {
+            $research = $this->discover($campaign, $existing, $context, $business);
+        }
         $limit = max(1, min(3, (int) config('optimization.search_delivery.max_keywords_per_repair', 3)));
         $poolSize = max($limit, min(12, (int) config('optimization.search_delivery.max_candidates_to_forecast', 6)));
         $candidates = $viable = $portfolios = [];
         $combined = $candidateHistorical = null;
         $baseline = $this->monthlyClicks($result['forecast'] ?? []);
         $improved = false;
-        // One initial pool and one independent alternative-theme pass. A long
-        // list of expensive terms or a tiny positive forecast cannot end discovery.
+        // Managed campaigns already have multiple independently reviewed
+        // themes. Other profiles retain their second affordable discovery pass.
         foreach ([0, 1] as $pass) {
-            $pool = $this->candidatePool($research, $existing, $snapshot, $groups[0], $inherited,
-                $pass === 0 ? 'initial_research' : 'affordable_alternatives', $candidates);
+            $pool = $this->candidatePool($research, $snapshot['keywords'], $snapshot, $groups[0], $inherited,
+                $themes ? 'autonomous_theme' : ($pass === 0 ? 'initial_research' : 'affordable_alternatives'), $candidates);
             if ($pool !== [] && $ceiling > 0) {
                 $history = $this->historical($customer, array_column($pool, 'text'), $context);
                 $candidateHistorical = ['success' => ($history['success'] ?? false) === true,
                     'checked_at' => $history['checked_at'] ?? null,
                     'keywords' => [...($candidateHistorical['keywords'] ?? []), ...($history['keywords'] ?? [])]];
                 $pool = $this->rankCandidatePool($pool, $history, $ceiling);
+                if ($themes) {
+                    // Exclude Google's canonical variants of existing criteria
+                    // too, even when a model proposed different spellings.
+                    $known = [];
+                    foreach ($business['existing_keywords'] as $term) {
+                        $metric = self::historicalMetric($result['historical']['keywords'] ?? [], $term);
+                        $known[mb_strtolower(trim($metric['text'] ?? $term))] = true;
+                    }
+                    $pool = array_values(array_filter($pool, fn ($candidate) => ($candidate['historical_metrics']['avg_monthly_searches'] ?? 0) > 0
+                        && ! isset($known[mb_strtolower(trim($candidate['historical_metrics']['text'] ?? $candidate['text']))])));
+                }
                 foreach ($this->selectForecastCandidates($pool, $poolSize) as $candidate) {
                     $bid = $manual ? $candidate['cpc_bid_micros'] : $ceiling;
                     $forecastContext = $manual ? array_replace($context, ['cpc_bid_ceiling_micros' => $bid]) : $context;
@@ -155,6 +202,13 @@ class GoogleSearchReachPlanner
                 && ($candidate['historical_metrics']['avg_monthly_searches'] ?? 0) > 0));
             $available = $this->distinctForecastVariants($available);
             $cohorts = $this->candidateCohorts($available, $limit);
+            if ($themes) {
+                // Compare each theme with the incumbent set, as well as the
+                // best cross-theme combinations. Never add up isolated forecasts.
+                foreach (collect($available)->groupBy('theme') as $group) {
+                    $cohorts[] = $group->sortByDesc('forecast.clicks')->take($limit)->values()->all();
+                }
+            }
             foreach ($cohorts as $cohort) {
                 $identities = array_map(fn ($keyword) => [mb_strtolower(trim($keyword['text'])), $keyword['match_type'],
                     $keyword['ad_group_resource'], $keyword['cpc_bid_micros'] ?? null], $cohort);
@@ -172,7 +226,7 @@ class GoogleSearchReachPlanner
                 $combined = $best['forecast'];
                 $improved = $this->usefulImprovement($combined, $baseline, $context);
             }
-            if ($improved || $pass === 1 || $ceiling <= 0) {
+            if ($themes || $improved || $pass === 1 || $ceiling <= 0) {
                 break;
             }
             $failed = array_map(fn ($candidate) => ['text' => $candidate['text'],
@@ -206,6 +260,19 @@ class GoogleSearchReachPlanner
             $blocked[] = 'The forecast cannot faithfully model all current delivery restrictions.';
         }
         $result['researched_candidates'] = $candidates;
+        // A failed theme is diagnostic evidence, never a queued proposal
+        // to resubmit to the mutation guard every hour.
+        if ($themes) {
+            $result['theme_discovery']['improved'] = $improved;
+            if (! $improved && (($candidateHistorical['success'] ?? true) === false
+                || collect([...$candidates, ...array_values($portfolios)])->contains(
+                    fn ($row) => ($row['forecast']['success'] ?? false) !== true))) {
+                $result['theme_discovery']['discovery']['status'] = 'unavailable';
+            }
+            if (! $improved) {
+                $viable = [];
+            }
+        }
         $result['candidate_keywords'] = $viable;
         $result['combined_forecast'] = $combined;
         $result['candidate_historical'] = $candidateHistorical;
@@ -260,6 +327,12 @@ class GoogleSearchReachPlanner
                 'relevant' => true, 'negative_conflict' => false, 'selection_reason' => $keyword['selection_reason'],
                 'forecasted' => false, 'origin' => $origin,
                 'discovery_category_head' => ($keyword['discovery_category_head'] ?? false) === true];
+            if ($origin === 'autonomous_theme') {
+                if (! is_string($keyword['theme'] ?? null) || trim($keyword['theme']) === '') {
+                    continue;
+                }
+                $candidate['theme'] = $keyword['theme'];
+            }
             if ($manualBid !== null) {
                 $candidate += ['cpc_bid_micros' => $manualBid, 'set_keyword_bid' => true];
             }
@@ -323,7 +396,18 @@ class GoogleSearchReachPlanner
             && ($candidate['historical_metrics']['avg_monthly_searches'] ?? 0) > 0)),
             'positive_demand' => $demand,
             'reviewed_category_head' => array_values(array_filter($demand, fn ($candidate) => $candidate['discovery_category_head']))];
-        $selected = [];
+        $selected = $representatives = [];
+        // Reserve one forecast per distinct theme, then fill the remaining
+        // quota using the usual mix of measured price and positive demand.
+        foreach ($demand as $candidate) {
+            if (isset($candidate['theme'])) {
+                $representatives[$candidate['theme']] ??= $candidate;
+            }
+        }
+        foreach (array_slice($representatives, 0, $limit) as $candidate) {
+            $key = mb_strtolower($candidate['text']).'|'.$candidate['match_type'];
+            $selected[$key] = $candidate + ['forecast_selection_bucket' => 'theme_demand'];
+        }
         while (count($selected) < $limit) {
             $added = false;
             foreach ($buckets as $bucket => &$rows) {
