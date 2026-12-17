@@ -297,7 +297,8 @@ class GoogleSearchReachRecovery
         $research = $diagnosis['theme_discovery'];
         $themes = $research['themes'];
         $summary = ['checked_at' => $research['checked_at'], 'scope' => $research['scope'], 'names' => array_column($themes, 'name'),
-            'terms' => array_merge([], ...array_column($themes, 'seeds')),
+            'terms' => array_values(array_unique(array_merge(array_column($diagnosis['researched_candidates'], 'text'),
+                ...array_column($themes, 'seeds')))),
             'status' => $research['discovery']['status'] ?? 'unavailable',
             'improved' => $research['improved'], 'forecasted' => array_column($diagnosis['researched_candidates'], 'text'),
             'selected' => array_column($diagnosis['candidate_keywords'], 'text'),
