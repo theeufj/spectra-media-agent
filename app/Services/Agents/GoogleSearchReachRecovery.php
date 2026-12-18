@@ -15,6 +15,7 @@ use App\Services\GoogleAds\GoogleAdRankRepair;
 use App\Services\GoogleAds\KeywordResearch\MeasureKeywordTrial;
 use App\Services\GoogleAds\KeywordResearch\SubmitSearchKeyword;
 use App\Services\GoogleAds\Support\SearchBudgetReadback;
+use App\Services\Observatory\AgentTrace;
 use Carbon\CarbonImmutable;
 use Google\Ads\GoogleAds\V26\Enums\AdvertisingChannelTypeEnum\AdvertisingChannelType;
 use Google\Ads\GoogleAds\V26\Enums\BiddingStrategyTypeEnum\BiddingStrategyType;
@@ -762,6 +763,11 @@ class GoogleSearchReachRecovery
                 'estimated_reach_only' => true, 'verification_after_hours' => $verificationHours,
                 'forecast_caveats' => $proof['assessment']['forecast']['caveats'] ?? []] : [])];
         $this->save($fresh, $state); // Durable attempt before the first remote write.
+        $trace = app(AgentTrace::class);
+        $receipt = ['platform' => 'google', 'action' => 'keyword_expansion', 'origin' => $state['repair']['origin'] ?? 'reach_repair',
+            'trial_id' => $state['repair']['started_at'], 'expected' => ['count' => count($candidates),
+                'cpc_ceiling_micros' => $live['actual_cpc_ceiling_micros'], 'total_budget_micros' => $live['total_budget_micros'] ?? null]];
+        $trace->step('write_intent', 'pending', $receipt, $fresh->id);
         foreach ($candidates as $candidate) {
             try {
                 if (($blocked = $this->mutationBlocked($fresh, $live, $state['diagnosis'], [...$state, 'repair_attempts' => []], $bounded)) !== null) {
@@ -790,6 +796,7 @@ class GoogleSearchReachRecovery
         $after = $this->inspect($fresh, CarbonImmutable::parse($state['repair']['started_at']));
         $state['keyword_bid_status'] = $this->keywordBidStatus($after);
         if (! $after) {
+            $trace->step('platform_write', 'unverified', [...$receipt, 'reason' => 'readback_unavailable'], $fresh->id);
             throw new \RuntimeException('Keyword repair read-back is unavailable.');
         }
         foreach ($state['repair']['added_keywords'] as $added) {
@@ -812,6 +819,10 @@ class GoogleSearchReachRecovery
             $state['repair']['errors'][] = ['code' => 'configuration_changed_after_repair',
                 'message' => 'Other live campaign settings changed during keyword creation. Review them before declaring delivery recovered.'];
         }
+        $trace->step('platform_write', empty($state['repair']['errors']) && count($addedResources) === count($candidates) ? 'verified' : 'unverified', [
+            ...$receipt, 'resource_ids' => $addedResources, 'observed' => ['count' => count($addedResources),
+                'cpc_ceiling_micros' => $after['actual_cpc_ceiling_micros'] ?? null, 'total_budget_micros' => $after['total_budget_micros'] ?? null],
+            'errors' => $state['repair']['errors']], $fresh->id);
         $state['repair']['readback_reach'] = $this->mutationReach($fresh, $after, $bounded);
         if (! ($state['repair']['readback_reach']['reach_gate']['ready'] ?? false)) {
             $state['repair']['errors'][] = ['code' => 'repair_reach_readback_unverified',
@@ -865,6 +876,22 @@ class GoogleSearchReachRecovery
             $state['repair']['keyword_performance'] = app(MeasureKeywordTrial::class, ['customer' => $campaign->customer])
                 ->measure($campaign, array_column($state['repair']['added_keywords'], 'resource'),
                     $repairAt, CarbonImmutable::now($after['time_zone']));
+        }
+        if ($themeTrial) {
+            $performance = $state['repair']['keyword_performance'];
+            $perKeyword = [];
+            foreach ($state['repair']['added_keywords'] as $added) {
+                $stats = $performance['by_resource'][$added['resource']] ?? null;
+                if (is_array($stats)) {
+                    $perKeyword[] = ['resource_id' => $added['resource'], 'keyword' => $added['text'] ?? null,
+                        'theme' => $added['theme'] ?? null, ...$stats];
+                }
+            }
+            $performance['by_resource'] = $perKeyword;
+            app(AgentTrace::class)->step('trial_outcome', $performance['status'] ?? 'unavailable', [
+                'trial_id' => $state['repair']['started_at'], 'performance' => $performance,
+                'resource_ids' => array_column($state['repair']['added_keywords'], 'resource'),
+            ], $campaign->id);
         }
         $campaignRecovered = (int) $after['measurement']['impressions'] >= (int) config('optimization.search_delivery.min_impressions', 5)
             && (int) ($after['measurement']['clicks'] ?? 0) >= max(1, (int) config('optimization.search_delivery.min_meaningful_clicks', 3));
@@ -939,6 +966,8 @@ class GoogleSearchReachRecovery
         $state['repair']['rollback'] = ['started_at' => now()->toIso8601String(), 'status' => 'pending',
             'resources' => $resources, 'automatic_replay_allowed' => false];
         $this->save($current, $state);
+        $receipt = ['action' => 'keyword_rollback', 'platform' => 'google', 'trial_id' => $state['repair']['started_at'], 'resource_ids' => $resources];
+        app(AgentTrace::class)->step('write_intent', 'pending', $receipt, $current->id);
         $this->pauseNewKeywords($current->customer, $resources, false);
         $after = $this->inspect($current, CarbonImmutable::parse($state['repair']['started_at']));
         $state['keyword_bid_status'] = $this->keywordBidStatus($after);
@@ -950,8 +979,11 @@ class GoogleSearchReachRecovery
         }
         unset($keyword);
         if (! $after || $this->fingerprint($current, $expected) !== $this->fingerprint($current, $after)) {
+            app(AgentTrace::class)->step('platform_write', 'unverified', $receipt, $current->id);
+
             return $this->alertAndSave($current, [...$state, 'status' => 'needs_review', 'blocked_reason' => 'bounded_expansion_rollback_unverified']);
         }
+        app(AgentTrace::class)->step('platform_write', 'verified', $receipt, $current->id);
         $state['repair']['rollback']['status'] = 'verified';
         $state['repair']['rollback']['verified_at'] = now()->toIso8601String();
         $state['config_fingerprint'] = $this->fingerprint($current, $after);

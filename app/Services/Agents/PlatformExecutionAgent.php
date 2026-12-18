@@ -58,6 +58,9 @@ abstract class PlatformExecutionAgent
     {
         $startedAt = hrtime(true);
 
+        $trace = app(\App\Services\Observatory\AgentTrace::class);
+        $receipt = ['agent' => class_basename(static::class), 'strategy_id' => $context->strategy->id, 'platform' => $this->getPlatformName()];
+        $trace->step('deployment_plan', 'started', $receipt, $context->campaign->id);
         $this->logExecution('Starting execution', [
             'campaign_id' => $context->campaign->id,
             'strategy_id' => $context->strategy->id,
@@ -72,6 +75,7 @@ abstract class PlatformExecutionAgent
             $validation = $this->validatePrerequisites($context);
 
             if (! $validation->passed) {
+                $trace->step('deployment_prerequisites', 'blocked', [...$receipt, 'errors' => array_column($validation->errors, 'code')], $context->campaign->id);
                 $this->logError('Prerequisites not met', [
                     'campaign_id' => $context->campaign->id,
                     'errors' => $validation->errorMessage(),
@@ -86,6 +90,7 @@ abstract class PlatformExecutionAgent
 
             $plan = $this->generateExecutionPlan($context);
             $budget = (new ExecutionBudgetGuard)->validate($plan, $context, $this->getPlatformName());
+            $trace->step('budget_validation', $budget->passed ? 'passed' : 'blocked', [...$receipt, 'errors' => array_column($budget->errors, 'code')], $context->campaign->id);
             if (! $budget->passed) {
                 return ExecutionResult::failure($budget->errors, ['budget_validation' => $budget->toArray()], $validation->warnings);
             }
@@ -109,7 +114,10 @@ abstract class PlatformExecutionAgent
                     );
                 }
             }
+            $trace->step('write_intent', 'pending', [...$receipt, 'action' => 'deployment'], $context->campaign->id);
             $result = $this->executePlan($plan, $context);
+            $trace->step('deployment_submission', $result->success ? 'accepted' : 'failed', [...$receipt, 'errors' => array_column($result->errors, 'code'),
+                'warnings' => array_column($result->warnings, 'code'), 'resource_id' => $result->platformIds['campaign'] ?? null], $context->campaign->id);
 
             // Executors that never stamp their own timing would otherwise report
             // 0.0 seconds for every deploy.

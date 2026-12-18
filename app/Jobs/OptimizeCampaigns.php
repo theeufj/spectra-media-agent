@@ -9,7 +9,9 @@ use App\Services\Agents\CampaignOptimizationAgent;
 use App\Services\Agents\FacebookAdRelevanceDiagnosticsAgent;
 use App\Services\Agents\LinkedInCampaignOptimizationAgent;
 use App\Services\Agents\MicrosoftAdsCampaignOptimizationAgent;
+use App\Services\Agents\Optimization\RecommendationScorer;
 use App\Services\Campaigns\CampaignResourceInventory;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -29,6 +31,9 @@ class OptimizeCampaigns implements ShouldQueue
         $runStart = $this->startRun();
         $totalApplied = 0;
         $errors = 0;
+        $unverified = 0;
+        $noData = 0;
+        $trace = app(AgentTrace::class);
         $runDay = now()->startOfDay();
 
         // Campaigns the platform reports as actually delivering. Campaign::withServingChannel()
@@ -64,16 +69,29 @@ class OptimizeCampaigns implements ShouldQueue
         });
 
         foreach ($campaigns as $campaign) {
+            app(\App\Services\Observatory\AgentTrace::class)->target($campaign);
             try {
                 Log::info("Starting optimization for campaign {$campaign->id} ({$campaign->name})");
 
+                $initialErrors = $errors;
                 $parent = $campaign;
                 $entries = CampaignResourceInventory::entries($parent);
                 $analysis = [];
                 foreach ($entries ?: [null] as $entry) {
                     try {
                         $campaign = $entry ? CampaignResourceInventory::view($parent, $entry) : $parent;
+                        $platform = $entry['platform'] ?? match (true) {
+                            (bool) $campaign->google_ads_campaign_id => 'google',
+                            (bool) $campaign->facebook_ads_campaign_id => 'facebook',
+                            (bool) $campaign->microsoft_ads_campaign_id => 'microsoft',
+                            default => 'linkedin',
+                        };
+                        $resource = $entry['resource_id'] ?? $campaign->microsoft_ads_campaign_id ?? $campaign->linkedin_campaign_id;
                         $recommendations = $optimizationAgent->analyze($campaign);
+                        if (! $recommendations) {
+                            $noData++;
+                            $trace->step('optimization_analysis', 'skipped', ['platform' => $platform, 'resource_id' => $resource, 'reason' => 'no_performance_data'], $campaign->id);
+                        }
 
                         $appliedCount = 0;
                         $pendingCount = 0;
@@ -94,9 +112,6 @@ class OptimizeCampaigns implements ShouldQueue
                                 $categorized['recommended'] ?? [],
                                 $categorized['review_required'] ?? []
                             );
-
-                            $platform = $campaign->google_ads_campaign_id ? 'google'
-                                : ($campaign->facebook_ads_campaign_id ? 'facebook' : 'microsoft');
 
                             $target = $entry ? ['external_campaign_id' => $entry['resource_id'], 'strategy_id' => $entry['strategy_id'], 'account_id' => $entry['account_id']] : [];
                             if ($entry !== null && $entry['strategy_id'] === null) {
@@ -123,29 +138,58 @@ class OptimizeCampaigns implements ShouldQueue
                                     continue;
                                 }
                                 $rec['target_entity'] = $target + (array) ($rec['target_entity'] ?? $rec['target'] ?? []);
-                                $result = $optimizationAgent->applyRecommendation($campaign, $rec);
+                                $type = RecommendationScorer::canonicalType($rec['type'] ?? '');
+                                $previous = Recommendation::where('campaign_id', $campaign->id)->where('platform', $platform)
+                                    ->where('status', 'pending_verification')->get()
+                                    ->first(fn ($row) => RecommendationScorer::canonicalType($row->type) === $type
+                                        && ($row->target_entity['external_campaign_id'] ?? null) === ($target['external_campaign_id'] ?? null));
+                                if ($previous) {
+                                    // Read-only reconciliation owns an uncertain receipt. Do not submit another change on retry.
+                                    $unverified++;
+                                    $trace->step('optimization_decision', 'blocked', ['action' => $type, 'platform' => $platform,
+                                        'resource_id' => $resource, 'recommendation_id' => $previous->id, 'reason' => 'awaiting_platform_readback'], $campaign->id);
 
-                                Recommendation::create([
+                                    continue;
+                                }
+                                $result = $optimizationAgent->applyRecommendation($campaign, $rec);
+                                $verified = ! empty($result['applied']) && ! empty($result['verified_at']);
+                                if (! empty($result['applied']) && ! $verified) {
+                                    $result = array_replace($result, ['applied' => false, 'pending_verification' => true]);
+                                }
+
+                                $record = Recommendation::create([
                                     'campaign_id' => $campaign->id,
                                     'type' => $rec['type'] ?? 'general',
                                     'target_entity' => $rec['target_entity'] ?? $rec['target'] ?? null,
                                     'parameters' => $rec['parameters'] ?? $rec['params'] ?? null,
                                     'rationale' => $rec['rationale'] ?? $rec['reason'] ?? $rec['description'] ?? null,
                                     'status' => match (true) {
-                                        $result['applied'] => 'applied',
+                                        $verified => 'applied',
                                         ! empty($result['requires_review']) => 'pending',
                                         ! empty($result['pending_verification']) => 'pending_verification',
                                         default => 'failed',
                                     },
                                     'requires_approval' => (bool) ($result['requires_review'] ?? false),
+                                    'applied_at' => $verified ? now() : null, 'verified_at' => $verified ? now() : null,
                                     'platform' => $platform,
                                     'payload' => $rec,
                                     'execution' => ['result' => $result, 'google_configuration' => $recommendations['google_configuration'] ?? null],
                                 ]);
 
-                                if ($result['applied']) {
+                                if ($verified) {
                                     $appliedCount++;
+                                    $totalApplied++;
+                                } elseif ($record->status === 'pending_verification') {
+                                    $unverified++;
+                                } elseif ($record->status === 'failed') {
+                                    $errors++;
+                                } else {
+                                    $pendingCount++;
                                 }
+                                $trace->step('optimization_decision', $record->status, [
+                                    'platform' => $platform, 'resource_id' => $resource, 'recommendation_id' => $record->id, 'action' => $type,
+                                    'confidence' => $rec['confidence_score'] ?? null, 'verified' => $verified, 'reason' => $result['message'] ?? null,
+                                ], $campaign->id);
                             }
 
                             // Competitor recommendations have an approval + platform
@@ -202,11 +246,6 @@ class OptimizeCampaigns implements ShouldQueue
                             );
                         }
 
-                        // Always stamp last_optimized_at so this campaign isn't re-queued every run
-                        // when there's insufficient data for recommendations (e.g. brand-new campaigns).
-
-                        $totalApplied += $appliedCount;
-
                         Log::info("Optimization complete for campaign {$campaign->id}", [
                             'auto_applied' => $appliedCount,
                             'pending_review' => $pendingCount,
@@ -220,6 +259,7 @@ class OptimizeCampaigns implements ShouldQueue
                             } catch (\Throwable $e) {
                                 // Surface in the admin exception dashboard; the batch continues.
                                 report($e);
+                                $errors++;
                                 Log::warning("FacebookAdRelevanceDiagnosticsAgent failed for campaign {$campaign->id}: ".$e->getMessage());
                             }
                         }
@@ -227,10 +267,12 @@ class OptimizeCampaigns implements ShouldQueue
                         // LinkedIn-specific optimization
                         if ($campaign->linkedin_campaign_id) {
                             try {
-                                (new LinkedInCampaignOptimizationAgent)->analyze($campaign);
+                                $diagnostics = (new LinkedInCampaignOptimizationAgent)->analyze($campaign);
+                                $errors += count($diagnostics['errors'] ?? []);
                             } catch (\Throwable $e) {
                                 // Surface in the admin exception dashboard; the batch continues.
                                 report($e);
+                                $errors++;
                                 Log::warning("LinkedInCampaignOptimizationAgent failed for campaign {$campaign->id}: ".$e->getMessage());
                             }
                         }
@@ -242,6 +284,7 @@ class OptimizeCampaigns implements ShouldQueue
                             } catch (\Throwable $e) {
                                 // Surface in the admin exception dashboard; the batch continues.
                                 report($e);
+                                $errors++;
                                 Log::warning("MicrosoftAdsCampaignOptimizationAgent failed for campaign {$campaign->id}: ".$e->getMessage());
                             }
                         }
@@ -249,16 +292,22 @@ class OptimizeCampaigns implements ShouldQueue
                     } catch (\Throwable $failure) {
                         report($failure);
                         $errors++;
+                        $trace->step('optimization_analysis', 'failed', ['resource_id' => $entry['resource_id'] ?? null,
+                            'error_type' => class_basename($failure)], $parent->id);
                         Log::warning('Campaign resource optimization failed', [
                             'campaign_id' => $parent->id, 'resource' => $entry['resource_id'] ?? null,
                         ]);
                     }
                 }
-                $changes = ['last_optimized_at' => now()];
+                // Missing data is expected. A failed analysis or rejected change must not
+                // postpone the next attempt for another entire plan cycle.
+                $changes = $initialErrors === $errors ? ['last_optimized_at' => now()] : [];
                 if ($analysis) {
                     $changes['latest_optimization_analysis'] = count($entries) > 1 ? ['resources' => $analysis] : reset($analysis);
                 }
-                $parent->update($changes);
+                if ($changes) {
+                    $parent->update($changes);
+                }
                 if (count($entries) > 1 && $analysis) {
                     $optimizationAgent->cacheResourceAnalyses($parent->id, $analysis);
                 }
@@ -271,10 +320,13 @@ class OptimizeCampaigns implements ShouldQueue
                     'exception' => get_class($e),
                 ]);
                 // Continue to next campaign — don't let one failure block others
+            } finally {
+                app(\App\Services\Observatory\AgentTrace::class)->target(null);
             }
         }
 
-        $this->finishRun($runStart, actions: $totalApplied, errors: $errors, scope: $campaigns->count().' campaigns');
+        $this->finishRun($runStart, actions: $totalApplied, errors: $errors, warnings: $unverified, scope: $campaigns->count().' campaigns',
+            details: ['verified' => $totalApplied, 'pending' => $unverified, 'skipped' => $noData]);
     }
 
     /**

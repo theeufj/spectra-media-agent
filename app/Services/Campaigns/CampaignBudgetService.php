@@ -8,6 +8,7 @@ use App\Enums\CampaignStatus;
 use App\Models\AdSpendCredit;
 use App\Models\Campaign;
 use App\Models\Customer;
+use App\Services\Agents\PlatformWrite;
 use App\Services\FacebookAds\AdAccountService;
 use App\Services\FacebookAds\AdSetService;
 use App\Services\FacebookAds\CampaignService as FacebookCampaignService;
@@ -190,6 +191,18 @@ class CampaignBudgetService
 
                     continue;
                 }
+                foreach ($result['changes'] as $change) {
+                    PlatformWrite::record($campaign, 'google', $resource, 'daily_budget_micros', 'verified', [
+                        'expected' => $share * 10000, 'observed' => $change['new_budget_micros'],
+                        'before' => $change['old_budget_micros'], 'currency_code' => $change['currency'],
+                        'reason' => 'campaign_budget_allocation',
+                    ]);
+                }
+                if (! $result['success'] && ! $result['changes']) {
+                    PlatformWrite::record($campaign, 'google', $resource, 'daily_budget_micros', 'unverified', [
+                        'expected' => $share * 10000, 'reason' => 'budget_not_confirmed',
+                    ]);
+                }
                 $ok = $result['success'] && $ok;
                 array_push($changes, ...$result['changes']);
             } catch (\Throwable $e) {
@@ -217,7 +230,7 @@ class CampaignBudgetService
             if (! $entry || ($automatic && ($share <= 0 || $campaign->strategies->firstWhere('id', $entry['strategy_id'])?->deployment_status === 'paused'))) {
                 continue;
             }
-            $ok = $this->reconcileMetaResource($customer, (string) $id, $share, $automatic, $changes) && $ok;
+            $ok = $this->reconcileMetaResource($campaign, $customer, (string) $id, $share, $automatic, $changes) && $ok;
         }
 
         return $ok;
@@ -240,13 +253,13 @@ class CampaignBudgetService
         return $targets;
     }
 
-    private function reconcileMetaResource(Customer $customer, string $id, int $cents, bool $automatic, array &$changes): bool
+    private function reconcileMetaResource(Campaign $campaign, Customer $customer, string $id, int $cents, bool $automatic, array &$changes): bool
     {
         $service = new FacebookCampaignService($customer);
         $accountId = preg_replace('/^act_/', '', $customer->facebook_ads_account_id);
         $before = $service->getCampaign($id);
         if (! $before || (string) ($before['id'] ?? '') !== $id
-            || ($automatic && (string) ($before['account_id'] ?? '') !== $accountId)) {
+            || (($automatic || isset($before['account_id'])) && (string) ($before['account_id'] ?? '') !== $accountId)) {
             return false;
         }
         if ($automatic && empty($before['status'])) {
@@ -263,22 +276,29 @@ class CampaignBudgetService
                 return true;
             }
             $currency = $this->metaCurrency($customer, $accountId);
-            if (($automatic && $currency === null) || ! $service->updateCampaign($id, ['daily_budget' => $cents])) {
+            if ($automatic && $currency === null) {
                 return false;
             }
 
-            $after = $this->observe(fn () => $service->getCampaign($id));
-            $confirmed = (string) ($after['id'] ?? '') === $id
-                && (! $automatic || (string) ($after['account_id'] ?? '') === $accountId)
-                && $this->minorUnits($after['daily_budget'] ?? null) === $target;
+            $confirmed = PlatformWrite::confirm($campaign, 'facebook', $id, 'daily_budget_micros', $target, $previous,
+                fn () => $service->updateCampaign($id, ['daily_budget' => $cents]),
+                function () use ($id, $service, $accountId, $before, $automatic) {
+                    $after = $service->getCampaign($id);
+                    if ((string) ($after['id'] ?? '') !== $id || ! empty($after['lifetime_budget'])
+                        || (($automatic || isset($before['account_id']) || isset($after['account_id'])) && ($after['account_id'] ?? null) !== $accountId)) {
+                        return null;
+                    }
+
+                    return $this->minorUnits($after['daily_budget'] ?? null);
+                }, 'campaign_budget_allocation');
             if ($confirmed) {
                 $this->recordChange($changes, 'facebook', $id, $previous, $target, $target, $currency);
             }
 
-            return $confirmed || ! $automatic;
+            return $confirmed;
         }
 
-        return $this->reconcileMetaAdSets($id, $customer, $accountId, $cents, $automatic, $changes);
+        return $this->reconcileMetaAdSets($campaign, $id, $customer, $accountId, $cents, $automatic, $changes);
     }
 
     private function metaCurrency(Customer $customer, string $accountId): ?string
@@ -289,7 +309,7 @@ class CampaignBudgetService
         return is_string($currency) && preg_match('/^[A-Z]{3}$/', $currency) ? $currency : null;
     }
 
-    private function reconcileMetaAdSets(string $id, Customer $customer, string $accountId, int $cents, bool $automatic, array &$changes): bool
+    private function reconcileMetaAdSets(Campaign $campaign, string $id, Customer $customer, string $accountId, int $cents, bool $automatic, array &$changes): bool
     {
         $service = new AdSetService($customer);
         $adSets = $service->listAdSets($id);
@@ -342,19 +362,32 @@ class CampaignBudgetService
             $ok = $updated && $ok;
             if ($updated) {
                 $updatedShares[$adSetId] = $share;
+            } else {
+                PlatformWrite::record($campaign, 'facebook', (string) $adSetId, 'ad_set_daily_budget_micros', 'rejected', [
+                    'before' => $weights[$adSetId] * 10000, 'expected' => $share * 10000, 'reason' => 'update_rejected',
+                ]);
             }
         }
         if ($updatedShares !== []) {
             foreach ($this->observe(fn () => $service->listAdSets($id)) ?? [] as $after) {
                 $adSetId = $after['id'] ?? null;
-                if (isset($updatedShares[$adSetId]) && $this->minorUnits($after['daily_budget'] ?? null) === $updatedShares[$adSetId] * 10000) {
+                if (isset($updatedShares[$adSetId]) && empty($after['lifetime_budget']) && $this->minorUnits($after['daily_budget'] ?? null) === $updatedShares[$adSetId] * 10000) {
                     $this->recordChange($changes, 'facebook', (string) $adSetId, $weights[$adSetId] * 10000,
                         $updatedShares[$adSetId] * 10000, $updatedShares[$adSetId] * 10000, $currency);
+                    PlatformWrite::record($campaign, 'facebook', (string) $adSetId, 'ad_set_daily_budget_micros', 'verified', [
+                        'before' => $weights[$adSetId] * 10000, 'expected' => $updatedShares[$adSetId] * 10000,
+                        'observed' => $this->minorUnits($after['daily_budget']), 'reason' => 'campaign_budget_allocation',
+                    ]);
                     unset($updatedShares[$adSetId]);
                 }
             }
         }
-        $ok = $ok && (! $automatic || $updatedShares === []);
+        foreach ($updatedShares as $adSetId => $share) {
+            PlatformWrite::record($campaign, 'facebook', (string) $adSetId, 'ad_set_daily_budget_micros', 'unverified', [
+                'before' => $weights[$adSetId] * 10000, 'expected' => $share * 10000, 'reason' => 'ad_set_readback_did_not_match',
+            ]);
+        }
+        $ok = $ok && $updatedShares === [];
         if ($ok && $automatic) {
             Cache::forget($intentKey);
         }
@@ -375,10 +408,7 @@ class CampaignBudgetService
             return true;
         }
 
-        $service = new MicrosoftCampaignService($customer);
-        if (! $automatic) {
-            return $service->updateBudget($id, $cents / 100);
-        }
+        $service = app(MicrosoftCampaignService::class, ['customer' => $customer]);
         $get = function () use ($service, $id): ?array {
             $row = $service->getCampaign($id)['Campaigns']['Campaign'] ?? [];
             $row = array_is_list($row) ? ($row[0] ?? []) : $row;
@@ -394,8 +424,12 @@ class CampaignBudgetService
 
         // There is no verified account-currency read. Confirm the amount, but
         // do not publish a customer-facing change receipt without currency.
-        return $before['Status'] !== 'Active' || $this->decimalMicros($before['DailyBudget'] ?? null) === $target
-            || ($service->updateBudget($id, $cents / 100) && $this->decimalMicros($get()['DailyBudget'] ?? null) === $target);
+        $previous = $this->decimalMicros($before['DailyBudget'] ?? null);
+
+        return ($automatic && $before['Status'] !== 'Active') || $previous === $target
+            || PlatformWrite::confirm($campaign, 'microsoft', $id, 'daily_budget_micros', $target, $previous,
+                fn () => $service->updateBudget($id, $cents / 100),
+                fn () => $this->decimalMicros($get()['DailyBudget'] ?? null), 'campaign_budget_allocation');
     }
 
     private function reconcileLinkedIn(Campaign $campaign, Customer $customer, int $cents, bool $automatic, array &$changes): ?bool
@@ -415,9 +449,9 @@ class CampaignBudgetService
         $campaignId = preg_replace('/^urn:li:sponsoredCampaign:/', '', $id);
         $account = 'urn:li:sponsoredAccount:'.preg_replace('/^urn:li:sponsoredAccount:/', '', $customer->linkedin_ads_account_id);
         $ownsCampaign = static fn (?array $row): bool => preg_replace('/^urn:li:sponsoredCampaign:/', '', (string) ($row['id'] ?? '')) === $campaignId
-            && (! $automatic || ($row['account'] ?? null) === $account);
+            && ($row['account'] ?? null) === $account;
         $before = $this->observe(fn () => $service->getCampaign($campaignId));
-        if ($automatic && (! $ownsCampaign($before) || empty($before['status']))) {
+        if (! $ownsCampaign($before) || ($automatic && empty($before['status']))) {
             return false;
         }
         if ($automatic && (($before['status'] ?? null) !== 'ACTIVE' || empty($before['dailyBudget']))) {
@@ -426,22 +460,26 @@ class CampaignBudgetService
 
         $target = $cents * 10000;
         $previous = $this->decimalMicros($before['dailyBudget']['amount'] ?? null);
-        if ($ownsCampaign($before) && $previous === $target) {
+        if ($previous === $target) {
             return true;
         }
-        if (! $service->updateBudget($campaignId, $cents / 100)) {
+        $currency = $before['dailyBudget']['currencyCode'] ?? null;
+        if (! $currency || $currency !== config('linkedinads.defaults.currency', 'USD')) {
             return false;
         }
+        $confirmed = PlatformWrite::confirm($campaign, 'linkedin', $campaignId, 'daily_budget_micros', $target, $previous,
+            fn () => $service->updateBudget($campaignId, $cents / 100) !== null,
+            function () use ($service, $campaignId, $ownsCampaign, $currency) {
+                $after = $service->getCampaign($campaignId);
 
-        $after = $this->observe(fn () => $service->getCampaign($campaignId));
-        $currency = $after['dailyBudget']['currencyCode'] ?? null;
-        $confirmed = $ownsCampaign($before) && $ownsCampaign($after) && $currency === ($before['dailyBudget']['currencyCode'] ?? null)
-            && $this->decimalMicros($after['dailyBudget']['amount'] ?? null) === $target;
+                return $ownsCampaign($after) && $currency === ($after['dailyBudget']['currencyCode'] ?? null)
+                    ? $this->decimalMicros($after['dailyBudget']['amount'] ?? null) : null;
+            }, 'campaign_budget_allocation');
         if ($confirmed) {
             $this->recordChange($changes, 'linkedin', $id, $previous, $target, $target, $currency);
         }
 
-        return $confirmed || ! $automatic;
+        return $confirmed;
     }
 
     private function recordChange(array &$changes, string $platform, string $resource, ?int $before, ?int $after, int $requested, ?string $currency): void

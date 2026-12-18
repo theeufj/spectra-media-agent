@@ -20,6 +20,7 @@ use App\Services\GeminiService;
 use App\Services\GoogleAds\CommonServices\AddKeyword;
 use App\Services\GoogleAds\CommonServices\GetCampaignKeywords;
 use App\Services\GoogleAds\CommonServices\GetSearchTermsReport;
+use App\Services\GoogleAds\CommonServices\ReadMinedKeyword;
 use App\Services\GoogleAds\CommonServices\UpdateKeywordStatus;
 use App\Services\GoogleAds\Diagnostics\InspectSearchDelivery;
 use Google\Ads\GoogleAds\V26\Enums\KeywordMatchTypeEnum\KeywordMatchType;
@@ -41,6 +42,14 @@ class AutomaticSearchKeywordReachGuardTest extends TestCase
         Notification::fake();
         Http::fake();
         $this->existingKeywords([]);
+        $this->readback(true);
+    }
+
+    private function readback(bool $matches): void
+    {
+        $reader = $this->createMock(ReadMinedKeyword::class);
+        $reader->method('matches')->willReturn($matches);
+        $this->app->bind(ReadMinedKeyword::class, fn () => $reader);
     }
 
     private function campaign(array $changes = []): Campaign
@@ -131,6 +140,8 @@ class AutomaticSearchKeywordReachGuardTest extends TestCase
 
         $this->assertCount(2, $result['keywords_added']);
         $this->assertSame([KeywordMatchType::EXACT, KeywordMatchType::PHRASE], array_column($factory->mutator->writes, 'match_type'));
+        $this->assertDatabaseHas('keywords', ['campaign_id' => $campaign->id, 'criterion_resource_name' => 'customers/1234567890/adGroupCriteria/7~101']);
+        $this->assertDatabaseHas('agent_steps', ['event' => 'platform_write', 'campaign_id' => $campaign->id, 'status' => 'verified']);
     }
 
     public function test_sparse_matured_spend_uses_the_confirmed_budget_threshold_and_exact_exclusions_after_reach_verification(): void
@@ -345,6 +356,43 @@ class AutomaticSearchKeywordReachGuardTest extends TestCase
 
         $this->assertTrue($result['requires_review']);
         $this->assertSame([], $factory->mutator->writes);
+    }
+
+    public function test_receipt_without_positive_readback_halts_the_batch_before_tracking_or_exclusions(): void
+    {
+        $this->readback(false);
+        $campaign = $this->campaign();
+        $guard = $this->createMock(GoogleSearchMutationGuard::class);
+        $guard->expects($this->exactly(2))->method('assess')->willReturn(['ready' => true]);
+        $this->app->instance(GoogleSearchMutationGuard::class, $guard);
+        $factory = new SearchKeywordGuardFactory($this->terms());
+
+        $result = (new SearchTermMiningAgent($factory))->mine($campaign);
+
+        $this->assertTrue($result['requires_review']);
+        $this->assertSame([], $result['keywords_added']);
+        $this->assertSame([], $result['negatives_added']);
+        $this->assertCount(1, $factory->mutator->writes);
+        $this->assertDatabaseMissing('keywords', ['customer_id' => $campaign->customer_id]);
+        $this->assertDatabaseHas('agent_steps', ['event' => 'platform_write', 'campaign_id' => $campaign->id, 'status' => 'unverified']);
+    }
+
+    public function test_unconfirmed_negative_never_counts_as_an_exclusion(): void
+    {
+        $this->readback(false);
+        $campaign = $this->campaign();
+        $guard = $this->createMock(GoogleSearchMutationGuard::class);
+        $guard->expects($this->once())->method('assessCostExclusions')->willReturn(['ready' => true]);
+        $guard->expects($this->once())->method('assess')->willReturn(['ready' => true]);
+        $this->app->instance(GoogleSearchMutationGuard::class, $guard);
+        $factory = new SearchKeywordGuardFactory([$this->terms()[2]]);
+
+        $result = (new SearchTermMiningAgent($factory))->mine($campaign);
+
+        $this->assertTrue($result['requires_review']);
+        $this->assertSame([], $result['negatives_added']);
+        $this->assertCount(1, $factory->mutator->writes);
+        $this->assertDatabaseHas('agent_steps', ['event' => 'platform_write', 'campaign_id' => $campaign->id, 'status' => 'unverified']);
     }
 
     public function test_a_failed_addition_holds_exclusions_and_records_the_actual_partial_portfolio(): void

@@ -7,6 +7,7 @@ use App\Models\AgentActivity;
 use App\Models\Audience;
 use App\Models\Campaign;
 use App\Services\Agents\GoogleSearchMutationGuard;
+use App\Services\Agents\PlatformWrite;
 use App\Services\Campaigns\CampaignSpendGuardrails;
 use App\Services\Competition\CompetitivePlatformGateway;
 use App\Services\FacebookAds\CustomAudienceService as FacebookCustomAudienceService;
@@ -26,6 +27,7 @@ use App\Services\GoogleAds\CommonServices\UpdateCampaignNetworkSettings;
 use App\Services\GoogleAds\CommonServices\UpdateKeywordBid;
 use App\Services\GoogleAds\CommonServices\UpdateKeywordStatus;
 use App\Services\MicrosoftAds\AdGroupService as MicrosoftAdGroupService;
+use App\Services\MicrosoftAds\KeywordReadback;
 use Google\Ads\GoogleAds\V26\Enums\AssetFieldTypeEnum\AssetFieldType;
 use Google\Ads\GoogleAds\V26\Enums\KeywordMatchTypeEnum\KeywordMatchType;
 use Illuminate\Support\Facades\Log;
@@ -144,6 +146,23 @@ class RecommendationApplier
             }
         }
 
+        [$platform, $resource] = match (true) {
+            (bool) $campaign->google_ads_campaign_id => ['google', $campaign->googleAdsResourceName()],
+            (bool) $campaign->facebook_ads_campaign_id => ['facebook', $campaign->facebook_ads_campaign_id],
+            (bool) $campaign->microsoft_ads_campaign_id => ['microsoft', $campaign->microsoft_ads_campaign_id],
+            (bool) $campaign->linkedin_campaign_id => ['linkedin', $campaign->linkedin_campaign_id],
+            default => ['local', ''],
+        };
+        // Individual budget shares are traced by CampaignBudgetService. Reconciliation
+        // reads are separate from the write so reports never count that mutation twice.
+        $report = static function (string $status, array $result) use ($campaign, $platform, $resource, $type): void {
+            if ($platform !== 'local' && $type !== 'BUDGET') {
+                PlatformWrite::record($campaign, $platform, (string) $resource, $type, $status, [
+                    'expected' => $result['receipt'] ?? null, 'submitted' => $result['submitted'] ?? null,
+                    'reason' => $status === 'verified' ? 'platform_readback_matched' : ($result['message'] ?? 'platform_readback_unavailable'),
+                ]);
+            }
+        };
         try {
             $result = match ($type) {
                 'BUDGET' => $this->applyBudget($campaign, $recommendation),
@@ -157,10 +176,17 @@ class RecommendationApplier
                 'NETWORK_SETTINGS' => $this->applyNetworkSettings($campaign, $recommendation),
                 default => ['applied' => false, 'message' => "Auto-apply not yet supported for type: {$type}", 'recommendation' => $recommendation],
             };
+            $receipt = $result['receipt'] ?? [];
+            if ($receipt && ($platform === 'microsoft' || $platform === 'linkedin')) {
+                $receipt['account_id'] = (string) $campaign->customer->getAttribute($platform.'_ads_account_id');
+                $receipt['external_campaign_id'] = (string) $resource;
+                $result['receipt'] = $receipt;
+            }
             if (! ($result['applied'] ?? false) || ($result['scope'] ?? null) === 'local_plan') {
+                $report(! empty($result['requires_review']) ? 'blocked' : (! empty($result['pending_verification']) ? 'unverified' : 'rejected'), $result);
+
                 return $result;
             }
-            $receipt = $result['receipt'] ?? [];
             try {
                 $confirmed = $receipt !== [] && app(RecommendationReadback::class, ['customer' => $campaign->customer])->confirmed($campaign, $type, $receipt);
             } catch (\Throwable $failure) {
@@ -168,6 +194,8 @@ class RecommendationApplier
                 $confirmed = false;
             }
             if (! $confirmed) {
+                $report('unverified', ['submitted' => true, 'receipt' => $receipt]);
+
                 return ['applied' => false, 'submitted' => true, 'pending_verification' => true, 'receipt' => $receipt,
                     'message' => 'Submitted to the platform. The requested state has not yet been confirmed.', 'recommendation' => $recommendation];
             }
@@ -179,16 +207,19 @@ class RecommendationApplier
                 $parent->update(['daily_budget' => $receipt['budget_cents'] / 100]);
             }
 
-            return $result + ['verified_at' => now()->toIso8601String()];
+            $report('verified', ['submitted' => true] + $result);
+
+            return $result + ['submitted' => true, 'verified_at' => now()->toIso8601String()];
         } catch (\Throwable $e) {
             report($e);
+            $report('unverified', ['receipt' => $receipt ?? null]);
             Log::error('RecommendationApplier: Failed to apply recommendation', [
                 'campaign_id' => $campaign->id,
                 'recommendation' => $recommendation,
                 'error' => $e->getMessage(),
             ]);
 
-            return ['applied' => false, 'pending_verification' => true, 'message' => 'Failed to confirm change: '.$e->getMessage(), 'recommendation' => $recommendation];
+            return ['applied' => false, 'pending_verification' => true, 'receipt' => $receipt ?? [], 'message' => 'Change could not be confirmed. Review the platform receipt.', 'recommendation' => $recommendation];
         }
     }
 
@@ -666,11 +697,16 @@ class RecommendationApplier
         }
 
         try {
-            $resourceId = (new MicrosoftAdGroupService($customer))->addKeyword($adGroupId, $keyword, $matchType);
+            $service = app(MicrosoftAdGroupService::class, ['customer' => $customer]);
+            if (! KeywordReadback::ownsGroup($campaign, $service, (string) $adGroupId)) {
+                return ['applied' => false, 'requires_review' => true, 'message' => 'Microsoft ad group ownership could not be confirmed.'];
+            }
+            $resourceId = $service->addKeyword($adGroupId, $keyword, $matchType);
             $applied = $resourceId !== null;
 
             return [
                 'applied' => $applied,
+                'receipt' => ['criterion' => $resourceId, 'ad_group_resource' => (string) $adGroupId, 'keyword' => $keyword, 'match_type' => $matchType],
                 'message' => $applied ? "Keyword '{$keyword}' ({$matchType}) added to Microsoft ad group" : 'Failed to add keyword',
                 'recommendation' => $rec,
             ];

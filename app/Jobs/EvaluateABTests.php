@@ -6,6 +6,7 @@ use App\Models\ABTest;
 use App\Models\Notification;
 use App\Services\Agents\ABTestingAgent;
 use App\Services\NotificationService;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -31,12 +32,19 @@ class EvaluateABTests implements ShouldQueue
 
         Log::info("EvaluateABTests: Evaluating {$tests->count()} running tests");
 
-        $applied = 0;
+        $outcomes = [];
         $errors = 0;
 
         foreach ($tests as $test) {
             try {
                 $result = $agent->evaluateTest($test);
+                $outcome = $result['action'];
+                $outcomes[$outcome] = ($outcomes[$outcome] ?? 0) + 1;
+                app(AgentTrace::class)->step('creative_comparison', $outcome, [
+                    'test_id' => $test->id, 'reason' => $result['reason'] ?? null,
+                    'confidence' => $result['confidence'] ?? null, 'lift_pct' => $result['results']['lift_pct'] ?? null,
+                    'decision' => $outcome === 'significant' ? 'suggested_for_review' : $outcome,
+                ], $test->campaign_id);
 
                 if ($result['action'] === 'significant') {
                     // Site to Spend records an observed candidate for the normal creative review.
@@ -93,7 +101,10 @@ class EvaluateABTests implements ShouldQueue
             }
         }
 
-        $this->finishRun($runStart, actions: $applied, errors: $errors, scope: $tests->count().' tests');
+        // Both are recorded test state transitions. Neither promotes a live ad.
+        $transitions = ($outcomes['significant'] ?? 0) + ($outcomes['stopped'] ?? 0);
+        $this->finishRun($runStart, actions: $transitions, errors: $errors, scope: $tests->count().' tests',
+            details: ['outcomes' => $outcomes, 'count' => $tests->count()]);
     }
 
     /**

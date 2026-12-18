@@ -122,7 +122,8 @@ class CompetitorAnalysisAgent
                 $prompt,
                 ['responseMimeType' => 'application/json'],
                 $systemInstruction,
-                true  // Enable thinking for deep analysis
+                true,
+                context: ['customer_id' => $customer->id, 'operation' => 'competitor_analysis', 'task_type' => 'research'],
             );
 
             if (! $response || ! isset($response['text'])) {

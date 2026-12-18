@@ -141,11 +141,13 @@ class AdGroupService extends BaseMicrosoftAdsService
 
         try {
             $response = $this->apiCall('AddKeywords', $request);
-            if (isset($response['KeywordIds']['long'][0])) {
-                return (string) $response['KeywordIds']['long'][0];
+            if (! $response || ! empty($response['PartialErrors'])) {
+                return null;
             }
+            $ids = $response['KeywordIds']['long'] ?? null;
+            $id = is_array($ids) ? ($ids[0] ?? null) : $ids;
 
-            return null;
+            return ctype_digit((string) $id) ? (string) $id : null;
         } catch (\Throwable $e) {
             report($e);
             Log::error("Microsoft Ads: Failed to add keyword '{$text}'", ['error' => $e->getMessage()]);
@@ -188,9 +190,6 @@ class AdGroupService extends BaseMicrosoftAdsService
         $entityType = $isCampaign ? 'Campaign' : 'AdGroup';
         Log::info("Microsoft Ads: Adding negative {$matchType} keyword '{$text}' to {$entityType} {$entityId}");
 
-        // This generally works by creating a negative keyword list and associating or directly adding EntityNegativeKeywords
-        // For simplicity we will log an alert since native direct add without lists is more complex in Bing SOAP,
-        // but we can provide a simulated API call here.
         $request = [
             'EntityNegativeKeywords' => [
                 'EntityNegativeKeyword' => [
@@ -213,7 +212,9 @@ class AdGroupService extends BaseMicrosoftAdsService
         try {
             $response = $this->apiCall('AddNegativeKeywordsToEntities', $request);
 
-            return 'added';
+            // The caller checks the live entity and exact keyword before crediting a change.
+            return $response !== null && empty($response['PartialErrors']) && empty($response['NestedPartialErrors'])
+                ? 'submitted' : null;
         } catch (\Throwable $e) {
             report($e);
             Log::error("Microsoft Ads: Failed to add negative keyword '{$text}'", ['error' => $e->getMessage()]);

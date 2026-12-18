@@ -3,6 +3,9 @@
 namespace App\Services\GTM;
 
 use App\Models\Customer;
+use App\Models\Setting;
+use App\Services\Crawling\PublicWebsiteFetcher;
+use App\Services\Crawling\WebsiteRenderer;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -1614,17 +1617,20 @@ JS;
                 return ['success' => false, 'error' => 'Missing container ID or website URL'];
             }
 
-            $htmlContent = null;
-
-            try {
-                // Wait only for domcontentloaded — the GTM snippet is in the initial
-                // HTML. waitUntilNetworkIdle (networkidle0) never completes on a page
-                // with live analytics/ads traffic and burns the full timeout.
-                $htmlContent = app(\App\Services\Crawling\WebsiteRenderer::class)->html($customer->website);
-            } catch (\Throwable $e) {
-                report($e);
-                Log::warning('GTMContainerService: Browsershot failed, falling back to HTTP', ['error' => $e->getMessage()]);
-                $htmlContent = app(\App\Services\Crawling\PublicWebsiteFetcher::class)->get($customer->website)->throw()->body();
+            $ownSite = in_array(strtolower((string) parse_url($customer->website, PHP_URL_HOST)),
+                ['sitetospend.com', 'www.sitetospend.com'], true);
+            if ($ownSite) {
+                // Our page suppresses tags in headless browsers. Inspect the initial markup
+                // as a prefetch without executing analytics or recording a funnel visit.
+                $htmlContent = app(PublicWebsiteFetcher::class)->get($customer->website)->throw()->body();
+            } else {
+                try {
+                    $htmlContent = app(WebsiteRenderer::class)->html($customer->website);
+                } catch (\Throwable $e) {
+                    report($e);
+                    Log::warning('GTMContainerService: Renderer failed, falling back to HTTP');
+                    $htmlContent = app(PublicWebsiteFetcher::class)->get($customer->website)->throw()->body();
+                }
             }
 
             if (! $htmlContent) {
@@ -1637,6 +1643,20 @@ JS;
             // the first-detected one would fail even when ours is installed.
             $allDetected = $detectionService->detectAllContainers($htmlContent);
             $installed = in_array($customer->gtm_container_id, $allDetected, true);
+            $signals = [];
+            if (preg_match('~googletagmanager\.com/gtag/js\?id=(?:AW|G|GT)-[A-Z0-9]+~i', $htmlContent)) {
+                $signals[] = 'direct_google_tag_detected';
+            }
+            if ($ownSite && ! $allDetected && ! $signals) {
+                return ['success' => false, 'error' => 'Could not confirm that the response included the public tracking markup.'];
+            }
+            // An own-site registration can use an independent server import. A mapping
+            // is evidence of configuration only, never proof of conversion delivery.
+            $account = (string) config('conversions.google_ads_customer_id');
+            if ($ownSite && ctype_digit($account) && $account === $customer->cleanGoogleCustomerId()
+                && preg_match('#^customers/'.$account.'/conversionActions/\d+$#D', (string) Setting::get('conversion_resource_name.signup_import'))) {
+                $signals[] = 'signup_import_configured';
+            }
 
             if ($installed) {
                 $customer->update([
@@ -1650,11 +1670,13 @@ JS;
                 'installed' => $installed,
                 'detected' => $allDetected,
                 'expected' => $customer->gtm_container_id,
+                'signals' => $signals,
+                'reason' => $installed ? 'assigned_container_detected' : ($allDetected ? 'container_mismatch' : 'container_absent'),
             ];
         } catch (\Throwable $e) {
             report($e);
 
-            return ['success' => false, 'error' => $e->getMessage()];
+            return ['success' => false, 'error' => 'The public website could not be checked.'];
         }
     }
 

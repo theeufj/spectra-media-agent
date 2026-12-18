@@ -12,6 +12,7 @@ use App\Models\Customer;
 use App\Models\EnabledPlatform;
 use App\Services\Agents\Concerns\ParsesLlmJson;
 use App\Services\Agents\Traits\RetryableApiOperation;
+use App\Services\Campaigns\CampaignBudgetService;
 use App\Services\Campaigns\CampaignSpendGuardrails;
 use App\Services\GoogleAds\CommonServices\GetCampaignPerformance;
 use App\Support\GoogleAdPolicy;
@@ -142,6 +143,13 @@ class SelfHealingAgent
             $this->healLinkedInAdsCampaign($campaign, $customer, $results);
         }
 
+        // Escalation is useful work, but it is not a successful repair.
+        foreach ($results['actions_taken'] as $action) {
+            if (empty($action['verified'])) {
+                $results['warnings'][] = $action;
+            }
+        }
+
         // Log summary
         Log::info("SelfHealingAgent: Completed healing for campaign {$campaign->id}", [
             'actions_count' => count($results['actions_taken']),
@@ -159,9 +167,11 @@ class SelfHealingAgent
         return $results;
     }
 
-    /**
-     * Heal Google Ads campaign issues.
-     */
+    public static function verifiedRepairs(array $results): array
+    {
+        return array_values(array_filter($results['actions_taken'] ?? [], static fn ($action) => ($action['verified'] ?? false) === true));
+    }
+
     protected function healGoogleAdsCampaign(Campaign $campaign, Customer $customer, array &$results): void
     {
         $customerId = $customer->cleanGoogleCustomerId();
@@ -707,9 +717,9 @@ class SelfHealingAgent
             $result = $this->heal($campaign);
             $allResults['results'][$campaign->id] = $result;
 
-            if (! empty($result['actions_taken'])) {
+            if (self::verifiedRepairs($result) !== []) {
                 $allResults['campaigns_healed']++;
-                $allResults['total_actions'] += count($result['actions_taken']);
+                $allResults['total_actions'] += count(self::verifiedRepairs($result));
             }
             $allResults['total_warnings'] += count($result['warnings'] ?? []);
             $allResults['total_errors'] += count($result['errors']);
@@ -750,7 +760,7 @@ class SelfHealingAgent
 
                 // Try to check and fix campaign status
                 try {
-                    $service = new \App\Services\MicrosoftAds\CampaignService($customer);
+                    $service = app(\App\Services\MicrosoftAds\CampaignService::class, ['customer' => $customer]);
                     $status = $service->getCampaignStatus($campaign->microsoft_ads_campaign_id);
 
                     if (! $this->autoHealingEnabled) {
@@ -766,17 +776,21 @@ class SelfHealingAgent
                         $this->bumpMicrosoftBudget($campaign, $customer, $service, $results);
                     } elseif ($status && strtolower($status) === 'paused') {
                         // Re-enable paused campaign
-                        $resumed = $service->updateStatus($campaign->microsoft_ads_campaign_id, 'Active');
+                        $resumed = ManagedCampaignStatus::resumeMicrosoft($campaign, $service);
                         if ($resumed) {
                             $results['actions_taken'][] = [
                                 'type' => 'campaign_resumed',
                                 'platform' => 'microsoft_ads',
-                                'message' => 'Re-enabled paused Microsoft Ads campaign',
+                                'message' => 'Microsoft confirmed the campaign is active.',
+                                'verified' => true,
                             ];
+                        } else {
+                            $results['warnings'][] = ['type' => 'resume_unconfirmed', 'platform' => 'microsoft_ads'];
                         }
                     }
                 } catch (\Throwable $e) {
                     report($e);
+                    $results['errors'][] = 'Microsoft campaign remediation could not be confirmed.';
                     Log::debug('SelfHealingAgent: Could not remediate Microsoft campaign: '.$e->getMessage());
                 }
             }
@@ -842,7 +856,7 @@ class SelfHealingAgent
         $currentBudget = (float) ($campaign->daily_budget ?? 0);
 
         if ($currentBudget <= 0) {
-            $results['actions_taken'][] = [
+            $results['warnings'][] = [
                 'type' => 'budget_alert',
                 'platform' => 'microsoft_ads',
                 'message' => 'Campaign is budget-paused - may need budget increase',
@@ -884,13 +898,32 @@ class SelfHealingAgent
             return;
         }
 
-        if (! $service->updateBudget($campaign->microsoft_ads_campaign_id, $newBudget)) {
+        $id = $campaign->microsoft_ads_campaign_id;
+        $read = static function () use ($service, $id) {
+            $row = $service->getCampaign($id)['Campaigns']['Campaign'] ?? [];
+            $row = array_is_list($row) ? ($row[0] ?? []) : $row;
+
+            return (string) ($row['Id'] ?? '') === $id ? CampaignSpendGuardrails::moneyToMicros($row['DailyBudget'] ?? null) : null;
+        };
+        $target = CampaignSpendGuardrails::moneyToMicros($newBudget);
+        $previous = $read();
+        if ($previous !== CampaignSpendGuardrails::moneyToMicros($currentBudget)
+            || ! $this->permitsHealingBudget($campaign, 'microsoft', $target)) {
+            $results['warnings'][] = ['type' => 'budget_bump_blocked', 'platform' => 'microsoft_ads', 'message' => 'Review the verified allocation and spending limits before raising this budget.'];
+
+            return;
+        }
+        if (! PlatformWrite::confirm($campaign, 'microsoft', $id, 'daily_budget_micros', $target, $previous,
+            fn () => $service->updateBudget($id, $newBudget), $read, 'budget_paused')) {
+            $results['errors'][] = 'Microsoft budget increase could not be verified.';
+
             return;
         }
 
         $results['actions_taken'][] = [
             'type' => 'budget_increase',
             'platform' => 'microsoft_ads',
+            'verified' => true,
             'message' => "Increased daily budget from \${$currentBudget} to \${$newBudget} to restore delivery",
         ];
         $campaign->update(['daily_budget' => $newBudget]);
@@ -904,6 +937,24 @@ class SelfHealingAgent
             $campaign->id,
             ['from' => $currentBudget, 'to' => $newBudget, 'attempt' => $pastBumps + 1]
         );
+    }
+
+    /** Never spend another platform's allocation to restore delivery. */
+    private function permitsHealingBudget(Campaign $campaign, string $platform, int $micros): bool
+    {
+        $current = $campaign->fresh(['customer', 'strategies']);
+        $field = $platform === 'linkedin' ? 'linkedin_campaign_id' : 'microsoft_ads_campaign_id';
+        $account = $platform.'_ads_account_id';
+
+        return $current && $current->customer_id === $campaign->customer_id
+            && $current->$field === $campaign->$field && $current->customer?->$account === $campaign->customer?->$account
+            && ! $current->google_ads_campaign_id && ! $current->facebook_ads_campaign_id
+            && ! ($current->microsoft_ads_campaign_id && $current->linkedin_campaign_id)
+            && $current->strategies->count() <= 1 && (float) ($current->billing_budget_multiplier ?? 1) === 1.0
+            && ! app(CampaignBudgetService::class)->automaticHoldReason($current)
+            && CampaignSpendGuardrails::permitsDailyBudget($current, $micros)
+            && $micros <= CampaignSpendGuardrails::moneyToMicros($current->approved_daily_budget)
+            && ($current->customer->isSelfFundedAds() || $micros <= CampaignSpendGuardrails::moneyToMicros($current->customer->adSpendCredit()->first()?->current_balance));
     }
 
     /**
@@ -928,14 +979,14 @@ class SelfHealingAgent
 
                 // Try to check and fix campaign status
                 try {
-                    $service = new \App\Services\LinkedInAds\CampaignService($customer);
+                    $service = app(\App\Services\LinkedInAds\CampaignService::class, ['customer' => $customer]);
                     // `linkedin_campaign_id`, not `linkedin_ads_campaign_id`:
                     // LinkedIn is the one platform that does not carry the
                     // `_ads_` infix. Reading the wrong name gave null, so the
                     // healer silently gave up on every LinkedIn campaign
                     // instead of restarting the paused ones it had just
                     // diagnosed as serving zero impressions.
-                    $linkedInCampaignId = $campaign->linkedin_campaign_id;
+                    $linkedInCampaignId = preg_replace('/^urn:li:sponsoredCampaign:/', '', $campaign->linkedin_campaign_id);
 
                     if ($linkedInCampaignId) {
                         $campaignData = $service->getCampaign($linkedInCampaignId);
@@ -950,12 +1001,15 @@ class SelfHealingAgent
                                     'message' => 'LinkedIn campaign is paused — auto-healing is off for this customer, so it was left paused',
                                     'severity' => 'high',
                                 ];
-                            } elseif ($service->updateStatus($linkedInCampaignId, 'ACTIVE')) {
+                            } elseif (ManagedCampaignStatus::linkedIn($campaign, $service, 'ACTIVE', 'zero_delivery')) {
                                 $results['actions_taken'][] = [
                                     'type' => 'campaign_resumed',
                                     'platform' => 'linkedin_ads',
-                                    'message' => 'Re-enabled paused LinkedIn Ads campaign',
+                                    'message' => 'LinkedIn confirmed the campaign is active.',
+                                    'verified' => true,
                                 ];
+                            } else {
+                                $results['warnings'][] = ['type' => 'resume_unconfirmed', 'platform' => 'linkedin_ads'];
                             }
                         } elseif ($status === 'DRAFT') {
                             $results['warnings'][] = [
@@ -967,20 +1021,34 @@ class SelfHealingAgent
 
                         // Check budget adequacy (a write, so it obeys the flag too)
                         $dailyBudget = $campaignData['dailyBudget']['amount'] ?? null;
-                        if ($this->autoHealingEnabled && $dailyBudget && floatval($dailyBudget) < 10) {
+                        if ($this->autoHealingEnabled && $status === 'ACTIVE' && $dailyBudget && floatval($dailyBudget) < 10) {
                             $newBudget = round(floatval($dailyBudget) * 1.5, 2);
-                            $updated = $service->updateBudget($linkedInCampaignId, $newBudget);
-                            if ($updated) {
+                            $micros = CampaignSpendGuardrails::moneyToMicros($newBudget);
+                            $account = 'urn:li:sponsoredAccount:'.preg_replace('/^urn:li:sponsoredAccount:/', '', $customer->linkedin_ads_account_id);
+                            $currency = config('linkedinads.defaults.currency', 'USD');
+                            $amount = static function (?array $row) use ($linkedInCampaignId, $account, $currency) {
+                                return ($row['account'] ?? null) === $account && ($row['dailyBudget']['currencyCode'] ?? null) === $currency
+                                    && preg_replace('/^urn:li:sponsoredCampaign:/', '', (string) ($row['id'] ?? '')) === $linkedInCampaignId
+                                    ? CampaignSpendGuardrails::moneyToMicros($row['dailyBudget']['amount'] ?? null) : null;
+                            };
+                            if (! $amount($campaignData) || ! $this->permitsHealingBudget($campaign, 'linkedin', $micros)
+                                || $micros > CampaignSpendGuardrails::moneyToMicros($campaign->daily_budget)) {
+                                $results['warnings'][] = ['type' => 'budget_bump_blocked', 'platform' => 'linkedin_ads'];
+                            } elseif (PlatformWrite::confirm($campaign, 'linkedin', $linkedInCampaignId, 'daily_budget_micros', $micros, $amount($campaignData),
+                                fn () => $service->updateBudget($linkedInCampaignId, $newBudget) !== null,
+                                fn () => $amount($service->getCampaign($linkedInCampaignId)), 'zero_delivery')) {
                                 $results['actions_taken'][] = [
-                                    'type' => 'budget_increase',
-                                    'platform' => 'linkedin_ads',
-                                    'message' => "Increased daily budget from \${$dailyBudget} to \${$newBudget} for better delivery",
+                                    'type' => 'budget_increase', 'platform' => 'linkedin_ads', 'verified' => true,
+                                    'message' => "LinkedIn confirmed the daily budget changed from {$dailyBudget} to {$newBudget} {$currency}.",
                                 ];
+                            } else {
+                                $results['errors'][] = 'LinkedIn budget increase could not be verified.';
                             }
                         }
                     }
                 } catch (\Throwable $e) {
                     report($e);
+                    $results['errors'][] = 'LinkedIn campaign remediation could not be confirmed.';
                     Log::debug('SelfHealingAgent: Could not remediate LinkedIn campaign: '.$e->getMessage());
                 }
             }

@@ -647,6 +647,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->group(function () {
     // Admin\TwoFactorController) and both nav links in AuthenticatedLayout, so
     // it must render rather than redirect.
     Route::get('dashboard', [App\Http\Controllers\Admin\UsageDashboardController::class, 'index'])->name('admin.dashboard');
+    Route::get('agent-observatory', App\Http\Controllers\Admin\AgentObservatoryController::class)->name('admin.agent-observatory');
     Route::get('automation-health', [\App\Http\Controllers\AgentActivityController::class, 'healthPage'])->name('admin.automation-health');
     Route::get('help', fn () => \Inertia\Inertia::render('Admin/PlatformSetupGuide'))->name('admin.help');
     Route::get('users', [App\Http\Controllers\Admin\UserController::class, 'usersIndex'])->name('admin.users.index');

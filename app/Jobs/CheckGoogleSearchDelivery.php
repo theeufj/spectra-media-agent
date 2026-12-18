@@ -43,6 +43,8 @@ class CheckGoogleSearchDelivery implements ShouldBeUnique, ShouldQueue
     {
         $lock = Cache::lock($this->uniqueId(), 650);
         if (! $lock->get()) {
+            app(\App\Services\Observatory\AgentTrace::class)->step('delivery_check', 'skipped', ['reason' => 'campaign_lock_busy'], $this->campaignId);
+
             return;
         }
         $started = $this->startRun();
@@ -57,6 +59,10 @@ class CheckGoogleSearchDelivery implements ShouldBeUnique, ShouldQueue
                 ?? $campaign->search_delivery_state['status'] ?? null;
             // Cost containment runs before any reach/rank repair can call traffic healthy.
             $cost = app(GoogleSearchCostProtection::class)->check($campaign);
+            if (($cost['actions_taken'] ?? 0) > 0 || ($cost['status'] ?? null) === 'unverified') {
+                app(\App\Services\Observatory\AgentTrace::class)->step('platform_write', ! empty($cost['verified_at']) && ($cost['limit_verified'] ?? false) ? 'verified' : 'unverified',
+                    ['platform' => 'google', 'action' => 'bid_reduction', 'reason' => $cost['reason'] ?? null, 'count' => $cost['actions_taken'] ?? 0], $campaign->id);
+            }
             $termReview = $this->reviewSearchTerms($campaign, $cost);
             $freshState = $campaign->fresh()->search_delivery_state ?? [];
             $effectiveReview = $termReview ?? $freshState['search_term_review'] ?? null;

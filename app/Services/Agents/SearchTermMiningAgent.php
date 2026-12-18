@@ -8,7 +8,10 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\Keyword;
 use App\Services\Campaigns\CampaignSpendGuardrails;
+use App\Services\GoogleAds\CommonServices\ReadMinedKeyword;
 use App\Services\GoogleAds\Diagnostics\InspectSearchDelivery;
+use App\Services\MicrosoftAds\AdGroupService as MicrosoftAdGroups;
+use App\Services\MicrosoftAds\KeywordReadback;
 use Carbon\CarbonImmutable;
 use Google\Ads\GoogleAds\V26\Enums\KeywordMatchTypeEnum\KeywordMatchType;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +29,7 @@ class SearchTermMiningAgent
 
     private ?array $googleKeywordProposals = null;
 
-    private bool $googleKeywordBatchApproved = false;
+    private ?Campaign $approvedGoogleCampaign = null;
 
     public function __construct(?AdsServiceFactory $ads = null)
     {
@@ -144,7 +147,7 @@ class SearchTermMiningAgent
             ]);
         } finally {
             $this->googleKeywordProposals = null;
-            $this->googleKeywordBatchApproved = false;
+            $this->approvedGoogleCampaign = null;
         }
     }
 
@@ -209,7 +212,7 @@ class SearchTermMiningAgent
                 return;
             }
         }
-        $this->googleKeywordBatchApproved = true;
+        $this->approvedGoogleCampaign = $campaign;
         // Exclusions depend on the replacement portfolio. Install additions first,
         // then verify Google's actual portfolio before removing any reach.
         $proposals = [...array_filter($proposals, fn ($proposal) => $proposal['action'] === 'add'),
@@ -272,7 +275,7 @@ class SearchTermMiningAgent
                 }
             }
         } finally {
-            $this->googleKeywordBatchApproved = false;
+            $this->approvedGoogleCampaign = null;
         }
     }
 
@@ -336,8 +339,11 @@ class SearchTermMiningAgent
             $results['terms_analyzed'] += count($searchTerms);
 
             foreach ($searchTerms as $term) {
-                // Map Microsoft structure if needed, or assume it matches Google's exactly via getSearchTerms
-                $this->evaluateSearchTerm($customer, $customer->microsoft_ads_account_id, $campaign->microsoft_ads_campaign_id, $term, $results, 'microsoft');
+                if ((string) ($term['campaign_id'] ?? '') !== $campaign->microsoft_ads_campaign_id || empty($term['search_term'])) {
+                    continue;
+                }
+                $term['ad_group_resource_name'] = (string) ($term['ad_group_id'] ?? '');
+                $this->evaluateSearchTerm($customer, $customer->microsoft_ads_account_id, $campaign->microsoft_ads_campaign_id, $term, $results, 'microsoft', $campaign);
             }
 
         } catch (\Throwable $e) {
@@ -400,8 +406,8 @@ class SearchTermMiningAgent
             $matchType = $this->determineMatchType($conversions, $platform);
             if ($platform === 'google') {
                 $this->addAsKeyword($customer, $customerId, $term['ad_group_resource_name'], $searchTerm, $matchType, $results);
-            } else {
-                $this->addAsMicrosoftKeyword($customer, $term['ad_group_resource_name'], $searchTerm, $matchType, $results);
+            } elseif ($campaign) {
+                $this->addAsMicrosoftKeyword($campaign, $term['ad_group_resource_name'], $searchTerm, $matchType, $results);
             }
 
             return;
@@ -409,8 +415,8 @@ class SearchTermMiningAgent
 
         // Check if this is WASTING MONEY → Add as negative
         // Safety: never auto-negative a term that has converted, regardless of other signals
-        if ($platform !== 'google' && $cost >= $negativeCostThreshold && $conversions == 0) {
-            $this->addAsMicrosoftNegative($customer, $campaignResourceName, $searchTerm, 'High cost, no conversions', $results);
+        if ($platform !== 'google' && $campaign && $cost >= $negativeCostThreshold && $conversions == 0) {
+            $this->addAsMicrosoftNegative($campaign, $campaignResourceName, $searchTerm, 'High cost, no conversions', $results);
 
             return;
         }
@@ -422,8 +428,8 @@ class SearchTermMiningAgent
             if ($platform === 'google') {
                 $results['review_candidates'][] = ['search_term' => $searchTerm, 'reason' => 'Low CTR alone does not prove wasted spend.',
                     'impressions' => $impressions, 'clicks' => $clicks, 'cost_micros' => $this->termCostMicros($term)];
-            } else {
-                $this->addAsMicrosoftNegative($customer, $campaignResourceName, $searchTerm, 'Low CTR, no conversions', $results);
+            } elseif ($campaign) {
+                $this->addAsMicrosoftNegative($campaign, $campaignResourceName, $searchTerm, 'Low CTR, no conversions', $results);
             }
 
             return;
@@ -519,6 +525,55 @@ class SearchTermMiningAgent
         }
     }
 
+    /** Submit once. A missing, delayed or mismatched read stops the rest of the batch. */
+    private function writeGoogleKeyword(Campaign $campaign, string $target, string $keyword, int $matchType, bool $negative, array &$results): ?string
+    {
+        $customer = $campaign->customer;
+        $account = $customer->cleanGoogleCustomerId();
+        $action = $negative ? 'add_negative_keyword' : 'add_keyword';
+        $expected = ['target' => $target, 'keyword' => $keyword, 'match_type' => KeywordMatchType::name($matchType)];
+        $resource = null;
+        $status = 'unverified';
+        $reason = 'submission_unknown';
+        try {
+            $mutator = $this->ads()->keywords($customer);
+            // The reach recheck between additions and exclusions can take time.
+            if (CampaignSpendGuardrails::automaticChangesSuspended($campaign)) {
+                PlatformWrite::record($campaign, 'google', $target, $action, 'blocked', ['reason' => 'trial_or_spending_hold']);
+
+                return null;
+            }
+            $resource = $negative ? $mutator->addNegativeKeyword($account, $target, $keyword, $matchType)
+                : $mutator->addKeyword($account, $target, $keyword, $matchType);
+            if ($customer->is_sandbox) {
+                return $resource;
+            }
+            if (! $resource) {
+                $status = 'rejected';
+                $reason = 'no_criterion_receipt';
+            } else {
+                $reason = 'criterion_readback_failed';
+                $verified = app(ReadMinedKeyword::class, ['customer' => $customer])
+                    ->matches($campaign, $target, $resource, $keyword, $matchType, $negative);
+                $status = $verified ? 'verified' : 'unverified';
+                $reason = $verified ? 'criterion_matches' : 'criterion_missing_or_mismatched';
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
+        PlatformWrite::record($campaign, 'google', $resource ?: $target, $action, $status, [
+            'expected' => $expected, 'reason' => $reason, 'verified' => $status === 'verified',
+            'selection_reason' => $negative ? 'mature_spend_without_conversions' : 'converted_search_term',
+        ]);
+        if ($status !== 'verified') {
+            $results['errors'][] = 'Google keyword change could not be confirmed. Remaining changes are held for review.';
+
+            return null;
+        }
+
+        return $resource;
+    }
+
     /**
      * Add a search term as a keyword with the specified match type.
      */
@@ -532,15 +587,14 @@ class SearchTermMiningAgent
 
             return;
         }
-        if (! $this->googleKeywordBatchApproved) {
+        if (! $this->approvedGoogleCampaign) {
             $results['requires_review'] = true;
             $results['review_reason'] = 'Google keyword additions require a verified campaign portfolio assessment.';
 
             return;
         }
         try {
-            $resourceName = $this->ads()->keywords($customer)
-                ->addKeyword($customerId, $adGroupResourceName, $keyword, $matchType);
+            $resourceName = $this->writeGoogleKeyword($this->approvedGoogleCampaign, $adGroupResourceName, $keyword, $matchType, false, $results);
 
             $matchTypeName = match ($matchType) {
                 KeywordMatchType::EXACT => 'EXACT',
@@ -565,8 +619,8 @@ class SearchTermMiningAgent
                 // Track in Keyword model for portfolio visibility
                 try {
                     Keyword::updateOrCreate(
-                        ['customer_id' => $customer->id, 'keyword_text' => $keyword, 'ad_group_resource_name' => $adGroupResourceName],
-                        ['match_type' => $matchTypeName, 'status' => 'active', 'source' => 'mined', 'criterion_resource_name' => $resourceName, 'added_by_agent' => 'SearchTermMiningAgent']
+                        ['customer_id' => $customer->id, 'keyword_text' => $keyword, 'ad_group_resource_name' => $adGroupResourceName, 'match_type' => $matchTypeName],
+                        ['campaign_id' => $this->approvedGoogleCampaign->id, 'status' => 'active', 'source' => 'mined', 'criterion_resource_name' => $resourceName, 'added_by_agent' => 'SearchTermMiningAgent']
                     );
                 } catch (\Throwable $trackingError) {
                     report($trackingError);
@@ -586,13 +640,23 @@ class SearchTermMiningAgent
     /**
      * Add a search term as a keyword with the specified match type for Microsoft Ads.
      */
-    protected function addAsMicrosoftKeyword(Customer $customer, string $adGroupId, string $keyword, string $matchType, array &$results): void
+    protected function addAsMicrosoftKeyword(Campaign $campaign, string $adGroupId, string $keyword, string $matchType, array &$results): void
     {
         try {
-            $service = new \App\Services\MicrosoftAds\AdGroupService($customer);
-            $resourceName = $service->addKeyword($adGroupId, $keyword, $matchType);
+            $customer = $campaign->customer;
+            $service = app(MicrosoftAdGroups::class, ['customer' => $customer]);
+            if (! KeywordReadback::ownsGroup($campaign, $service, $adGroupId) || CampaignSpendGuardrails::automaticChangesSuspended($campaign)) {
+                $results['errors'][] = 'Microsoft ad group ownership or eligibility could not be confirmed.';
 
-            if ($resourceName) {
+                return;
+            }
+            $resourceName = $service->addKeyword($adGroupId, $keyword, $matchType);
+            $receipt = ['keyword' => $keyword, 'match_type' => $matchType, 'criterion' => $resourceName, 'ad_group_resource' => $adGroupId];
+            $verified = $resourceName && KeywordReadback::positive($campaign, $service, $receipt);
+            PlatformWrite::record($campaign, 'microsoft', $adGroupId, 'add_keyword', $verified ? 'verified' : 'unverified',
+                ['expected' => $receipt, 'reason' => 'converting_search_term']);
+
+            if ($verified) {
                 $results['keywords_added'][] = [
                     'keyword' => $keyword,
                     'match_type' => strtoupper($matchType),
@@ -609,9 +673,12 @@ class SearchTermMiningAgent
                     ['customer_id' => $customer->id, 'keyword_text' => $keyword, 'ad_group_resource_name' => $adGroupId],
                     ['match_type' => strtoupper($matchType), 'status' => 'active', 'source' => 'mined', 'criterion_resource_name' => $resourceName, 'added_by_agent' => 'SearchTermMiningAgent']
                 );
+            } else {
+                $results['errors'][] = 'Microsoft did not confirm the requested keyword.';
             }
         } catch (\Throwable $e) {
             report($e);
+            $results['errors'][] = 'Microsoft keyword addition could not be confirmed.';
             Log::debug('SearchTermMiningAgent: Could not add Microsoft keyword (may already exist)', [
                 'keyword' => $keyword,
                 'error' => $e->getMessage(),
@@ -622,14 +689,19 @@ class SearchTermMiningAgent
     /**
      * Add a search term as a negative keyword for Microsoft Ads.
      */
-    protected function addAsMicrosoftNegative(Customer $customer, string $campaignId, string $keyword, string $reason, array &$results): void
+    protected function addAsMicrosoftNegative(Campaign $campaign, string $campaignId, string $keyword, string $reason, array &$results): void
     {
         try {
-            $service = new \App\Services\MicrosoftAds\AdGroupService($customer);
-            // using the campaign-level association
+            $service = app(MicrosoftAdGroups::class, ['customer' => $campaign->customer]);
+            if ($campaign->microsoft_ads_campaign_id !== $campaignId || CampaignSpendGuardrails::automaticChangesSuspended($campaign)) {
+                return;
+            }
             $resourceName = $service->addNegativeKeyword($campaignId, $keyword, 'Exact', true);
+            $verified = $resourceName && KeywordReadback::negative($service, $campaignId, $keyword);
+            PlatformWrite::record($campaign, 'microsoft', $campaignId, 'add_negative_keyword', $verified ? 'verified' : 'unverified',
+                ['keyword' => $keyword, 'match_type' => 'Exact', 'reason' => $reason]);
 
-            if ($resourceName) {
+            if ($verified) {
                 $results['negatives_added'][] = [
                     'keyword' => $keyword,
                     'reason' => $reason,
@@ -640,9 +712,12 @@ class SearchTermMiningAgent
                     'keyword' => $keyword,
                     'reason' => $reason,
                 ]);
+            } else {
+                $results['errors'][] = 'Microsoft did not confirm the requested exclusion.';
             }
         } catch (\Throwable $e) {
             report($e);
+            $results['errors'][] = 'Microsoft exclusion could not be confirmed.';
             Log::debug('SearchTermMiningAgent: Could not add Microsoft negative keyword (may already exist)', [
                 'keyword' => $keyword,
                 'error' => $e->getMessage(),
@@ -667,7 +742,7 @@ class SearchTermMiningAgent
 
             return;
         }
-        if (! $this->googleKeywordBatchApproved) {
+        if (! $this->approvedGoogleCampaign) {
             $results['requires_review'] = true;
             $results['review_reason'] = 'Google keyword exclusions require a verified campaign portfolio assessment.';
 
@@ -675,8 +750,7 @@ class SearchTermMiningAgent
         }
 
         try {
-            $resourceName = $this->ads()->keywords($customer)
-                ->addNegativeKeyword($customerId, $campaignResourceName, $keyword, $matchType);
+            $resourceName = $this->writeGoogleKeyword($this->approvedGoogleCampaign, $campaignResourceName, $keyword, $matchType, true, $results);
 
             if ($resourceName) {
                 $results['negatives_added'][] = [

@@ -113,6 +113,10 @@ class GTMSetupController extends Controller
             ]);
         }
 
+        if (! empty($result['detected']) || ! empty($result['signals'])) {
+            return back()->with('error', 'Other tracking was detected, but the assigned container was missing. Check the container owner and conversion destination before installing another tag to avoid duplicate events.');
+        }
+
         return back()->with([
             'error' => 'Snippet not detected yet. Make sure you\'ve added both the <head> and <body> snippets, then try again.',
             'customer' => $customer->fresh(),

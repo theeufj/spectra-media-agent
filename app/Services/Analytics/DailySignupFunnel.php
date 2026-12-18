@@ -2,6 +2,7 @@
 
 namespace App\Services\Analytics;
 
+use App\Services\Observatory\AgentEffectiveness;
 use Carbon\CarbonImmutable;
 
 /** Sydney event-day counts. The admin report separately follows an entry cohort through report time. */
@@ -77,6 +78,7 @@ final readonly class DailySignupFunnel
             'by_source' => $bySource,
             'by_entry' => $byEntry,
             'preview_failures' => $failures,
+            'agent_effectiveness' => app(AgentEffectiveness::class)->forDate($day->toDateString()),
         ];
     }
 }

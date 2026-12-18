@@ -233,6 +233,10 @@ class GeminiService
         string $imageMimeType = 'image/jpeg',
         array $context = []
     ): ?array {
+        $requireSources = ($context['require_search_grounding'] ?? false) === true;
+        if ($requireSources && ! $enableGoogleSearch) {
+            throw new \InvalidArgumentException('Grounded generation requires Google Search.');
+        }
         $maxRetries = $maxRetries ?? $this->maxRetries;
         $startTime = hrtime(true);
 
@@ -304,12 +308,18 @@ class GeminiService
         */
         // This fallback sends text only. A vision task must fail visibly rather
         // than receive an answer from a model that never saw its image.
-        if ($result === null && $imageBase64 === null) {
+        // Text-only fallback also cannot supply provider-side search evidence.
+        if ($result === null && $imageBase64 === null && ! $requireSources) {
             $result = $this->generateViaOpenRouter($prompt, $config, $systemInstruction, $context, $model);
         }
 
         if ($result === null) {
             $this->reportOutage($model, $context);
+        } elseif ($requireSources && empty($result['web_source_count'])) {
+            // Do not spend on another model when an otherwise valid response lacks sources.
+            Log::warning('GeminiService: Search returned text without web sources.', ['model' => $model]);
+
+            return null;
         }
 
         return $result;
@@ -439,8 +449,18 @@ class GeminiService
                         $textContent = null;
                         $usageMetadata = [];
                         $finishReason = null;
+                        $webSources = [];
 
                         foreach ($responseData as $chunk) {
+                            if ($context['require_search_grounding'] ?? false) {
+                                // Metadata may arrive separately from the text. Keep only the count.
+                                foreach ($chunk['candidates'][0]['groundingMetadata']['groundingChunks'] ?? [] as $grounding) {
+                                    $uri = $grounding['web']['uri'] ?? null;
+                                    if (is_string($uri) && preg_match('~^https?://~i', $uri) && parse_url($uri, PHP_URL_HOST)) {
+                                        $webSources[$uri] = true;
+                                    }
+                                }
+                            }
                             $chunkParts = $chunk['candidates'][0]['content']['parts'] ?? [];
                             foreach ($chunkParts as $part) {
                                 if (isset($part['text']) && ! isset($part['thought'])) {
@@ -469,7 +489,9 @@ class GeminiService
                         }
 
                         if ($textContent) {
-                            return ['text' => $textContent];
+                            return ($context['require_search_grounding'] ?? false)
+                                ? ['text' => $textContent, 'web_source_count' => count($webSources)]
+                                : ['text' => $textContent];
                         }
                     }
 

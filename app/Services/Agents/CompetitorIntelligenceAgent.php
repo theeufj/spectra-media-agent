@@ -65,6 +65,16 @@ class CompetitorIntelligenceAgent
             $results['errors'][] = 'Discovery failed: '.$e->getMessage();
         }
 
+        // Missing Custom Search and a failed grounded response leave no usable source.
+        // Preserve previous findings without paying to re-analyse stale candidates.
+        if (! empty($results['discovery']['warnings']) && ! empty($results['discovery']['errors'])
+            && empty($results['discovery']['competitors_saved'])) {
+            $results['analysis'] = ['status' => 'skipped', 'reason' => 'discovery_incomplete'];
+            $results['errors'][] = 'Discovery could not verify any competitor sources.';
+
+            return $results;
+        }
+
         // Step 2: Analyze all competitors
         try {
             $results['analysis'] = $this->analysisAgent->analyzeAll($customer);
@@ -415,7 +425,8 @@ class CompetitorIntelligenceAgent
             $prompt,
             ['responseMimeType' => 'application/json'],
             'You are an expert advertising strategist specializing in competitive positioning and counter-messaging.',
-            true  // Enable thinking
+            true,
+            context: ['customer_id' => $customer->id, 'operation' => 'competitor_strategy', 'task_type' => 'research'],
         );
 
         if (! $response || ! isset($response['text'])) {
@@ -426,6 +437,9 @@ class CompetitorIntelligenceAgent
         }
 
         $strategy = $this->parseJson($response['text']);
+        if (! $strategy || array_is_list($strategy)) {
+            return ['status' => 'error', 'message' => 'No usable counter-strategy was returned.'];
+        }
 
         // Store the strategy on the customer
         $this->persistStrategy($customer, $strategy);

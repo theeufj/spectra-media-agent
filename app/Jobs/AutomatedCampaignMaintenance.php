@@ -109,6 +109,7 @@ class AutomatedCampaignMaintenance implements ShouldQueue
                 continue;
             }
 
+            app(\App\Services\Observatory\AgentTrace::class)->target($campaign);
             try {
                 $campaign->refresh();
                 if (in_array($campaign->status, [CampaignStatus::Paused, CampaignStatus::Completed, CampaignStatus::Ended], true)
@@ -154,7 +155,8 @@ class AutomatedCampaignMaintenance implements ShouldQueue
 
                 // 1. Run Self-Healing Agent (supports multiple platforms)
                 $healingResults = $selfHealingAgent->heal($campaign);
-                $summary['healing_actions'] += count($healingResults['actions_taken'] ?? []);
+                $repairs = SelfHealingAgent::verifiedRepairs($healingResults);
+                $summary['healing_actions'] += count($repairs);
                 $summary['healing_warnings'] += count($healingResults['warnings'] ?? []);
                 $summary['errors'] += count($healingResults['errors'] ?? []);
 
@@ -170,7 +172,8 @@ class AutomatedCampaignMaintenance implements ShouldQueue
 
                 // 1d. LinkedIn campaign optimization (frequency fatigue, message ad open rates, CPL benchmarks)
                 if ($campaign->linkedin_campaign_id) {
-                    $linkedInAgent->analyze($campaign);
+                    $linkedin = $linkedInAgent->analyze($campaign);
+                    $summary['errors'] += count($linkedin['errors'] ?? []);
                 }
 
                 // 2. Run Search Term Mining (only for Google Search and Microsoft Search campaigns)
@@ -200,6 +203,7 @@ class AutomatedCampaignMaintenance implements ShouldQueue
                 if ($campaign->google_ads_campaign_id) {
                     $bidResults = $bidAgent->optimize($campaign);
                     $summary['bid_adjustments'] += count($bidResults['adjustments'] ?? []);
+                    $summary['errors'] += count($bidResults['errors'] ?? []);
                 }
 
                 // 2e. Quality Score improvement — diagnose and act on low-QS keywords (Google only)
@@ -246,7 +250,7 @@ class AutomatedCampaignMaintenance implements ShouldQueue
 
                 // Accumulate per-customer digest
                 $customerId = $campaign->customer_id;
-                $healed = count($healingResults['actions_taken'] ?? []);
+                $healed = count($repairs);
                 $kwAdded = count($miningResults['keywords_added'] ?? []);
                 $negAdded = count($miningResults['negatives_added'] ?? []);
                 $budgetAdj = count($budgetChanges);
@@ -278,14 +282,14 @@ class AutomatedCampaignMaintenance implements ShouldQueue
                 ]);
 
                 // Log agent activities for user visibility
-                $healingActionCount = count($healingResults['actions_taken'] ?? []);
+                $healingActionCount = count($repairs);
                 $keywordsAdded = count($miningResults['keywords_added'] ?? []);
                 $negativesAdded = count($miningResults['negatives_added'] ?? []);
                 $budgetChangeCount = count($budgetChanges);
                 $creativeGenCount = count($creativeResults['new_variations']['headlines'] ?? []) + count($creativeResults['new_variations']['descriptions'] ?? []);
 
                 if ($healingActionCount > 0) {
-                    AgentActivity::record('maintenance', 'self_healed', "Fixed {$healingActionCount} issue(s) in \"{$campaign->name}\"", $campaign->customer_id, $campaign->id, ['actions' => $healingResults['actions_taken'] ?? []]);
+                    AgentActivity::record('maintenance', 'self_healed', "Verified {$healingActionCount} platform change(s) in \"{$campaign->name}\"", $campaign->customer_id, $campaign->id, ['actions' => $repairs]);
                 }
                 if ($keywordsAdded > 0 || $negativesAdded > 0) {
                     AgentActivity::record('keyword', 'mined_search_terms', "Added {$keywordsAdded} keyword(s) and {$negativesAdded} negative(s) for \"{$campaign->name}\"", $campaign->customer_id, $campaign->id);
@@ -306,6 +310,7 @@ class AutomatedCampaignMaintenance implements ShouldQueue
                     'error' => $e->getMessage(),
                 ]);
             } finally {
+                app(\App\Services\Observatory\AgentTrace::class)->target(null);
                 $lock->release();
             }
         }
