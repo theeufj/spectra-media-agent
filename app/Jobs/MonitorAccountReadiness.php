@@ -4,11 +4,13 @@ namespace App\Jobs;
 
 use App\Jobs\Concerns\RecordsAgentRun;
 use App\Services\Analytics\AccountReadiness;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Reports how many accounts cannot yet run ads, and why.
@@ -34,6 +36,17 @@ class MonitorAccountReadiness implements ShouldQueue
 
         $report = $readiness->report();
         $summary = $report['summary'];
+
+        // A failed draft can share an account with a healthy live campaign. Show the actual affected
+        // campaign without copying a customer's name, prompt or provider error into the timeline.
+        $failed = array_filter($report['accounts'], static fn ($account) => in_array('strategy_failed', array_column($account['blockers'], 'key'), true));
+        if ($failed) {
+            $trace = app(AgentTrace::class);
+            foreach (DB::table('campaigns')->whereIn('customer_id', array_column($failed, 'id'))
+                ->whereNotNull('strategy_generation_error')->select('id', 'status')->lazyById() as $campaign) {
+                $trace->step('strategy_generation', 'attention', ['reason' => 'strategy_failed', 'status' => $campaign->status], $campaign->id);
+            }
+        }
 
         $this->finishRun(
             $started,

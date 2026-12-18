@@ -159,4 +159,17 @@ class AgentObservatoryTest extends TestCase
         $this->assertDatabaseHas('agent_steps', ['event' => 'keyword_themes_researched', 'run_id' => $next->getAttribute('run_id'), 'status' => 'unavailable']);
         $this->assertSame([], $trace->current());
     }
+
+    public function test_current_sydney_day_allows_in_flight_work_one_hour_to_finish(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-18T08:00:00Z'));
+        $trace = app(AgentTrace::class);
+        $report = app(AgentEffectiveness::class);
+        $trace->begin('TestFlight', ['campaign_id' => 3210]);
+        $this->assertSame(0, $report->forDate('2026-12-18', 3210)['coverage']['missing_finish']);
+        $this->travel(61)->minutes();
+        $this->assertSame(1, $report->forDate('2026-12-18', 3210)['coverage']['missing_finish']);
+        $trace->finish();
+        $this->assertSame(0, $report->forDate('2026-12-18', 3210)['coverage']['missing_finish']);
+    }
 }
