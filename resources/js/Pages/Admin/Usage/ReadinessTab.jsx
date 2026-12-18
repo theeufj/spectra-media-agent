@@ -16,7 +16,7 @@ const SEVERITY = {
     blocked: { label: 'Blocked', color: STATUS.critical, hint: 'Cannot advertise until someone acts' },
     stalled: { label: 'Stalled', color: STATUS.serious, hint: 'Work started and did not finish' },
     setup: { label: 'Setup', color: STATUS.warning, hint: 'Will run, but under-instrumented' },
-    ready: { label: 'Ready', color: STATUS.good, hint: 'Nothing outstanding' },
+    ready: { label: 'Ready', color: STATUS.good, hint: 'No current blockers' },
 };
 
 const Badge = ({ severity }) => {
@@ -65,7 +65,7 @@ function Readiness({ readiness }) {
                 </div>
                 <div className="p-6">
                     {blockers.length === 0 ? (
-                        <p className="text-sm text-gray-500">Nothing outstanding across any account.</p>
+                        <p className="text-sm text-gray-500">No current blockers across any account.</p>
                     ) : (
                         <div className="space-y-2">
                             {blockers.map((b) => (
@@ -99,7 +99,7 @@ function Readiness({ readiness }) {
                 <div className="border-b border-gray-200 px-6 py-4">
                     <h3 className="text-base font-semibold text-gray-900">Every account</h3>
                     <p className="mt-1 text-xs text-gray-500">
-                        Worst blocker first. {SEVERITY.blocked.hint.toLowerCase()}; {SEVERITY.stalled.hint.toLowerCase()}.
+                        The state reflects the most severe current blocker. Expired draft failures appear separately when a newer campaign is serving.
                     </p>
                 </div>
                 <div className="overflow-x-auto">
@@ -135,7 +135,7 @@ function Readiness({ readiness }) {
                                     <td className="px-4 py-3 text-right text-sm tabular-nums text-gray-700">{a.live}</td>
                                     <td className="px-4 py-3 text-sm">
                                         {a.blockers.length === 0 ? (
-                                            <span className="text-gray-500">—</span>
+                                            <span className="text-gray-500">No current blockers</span>
                                         ) : (
                                             <ul className="space-y-1">
                                                 {a.blockers.map((b) => (
@@ -150,6 +150,17 @@ function Readiness({ readiness }) {
                                                 ))}
                                             </ul>
                                         )}
+                                        {a.strategy_failures?.filter(f => f.observed).map(f => (
+                                            <p key={f.campaign_id} className="mt-2 max-w-md text-xs text-gray-600">
+                                                <Link
+                                                    href={route('admin.agent-observatory', { campaign_id: f.campaign_id, days: 7 })}
+                                                    className="font-medium text-brand-dark underline"
+                                                >
+                                                    Draft #{f.campaign_id} history
+                                                </Link>
+                                                {' '}· Strategy generation failed. The draft expired on {f.until} and campaign #{f.observed.campaign_id} is serving.
+                                            </p>
+                                        ))}
                                     </td>
                                 </tr>
                             ))}

@@ -9,6 +9,9 @@ const periods = [[1, '24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days'
 const views = [['all', 'All runs'], ['issues', 'Needs review'], ['writes', 'Platform changes'], ['outcomes', 'Outcomes'], ['legacy', 'Older summaries']];
 const sources = { schedule: 'Scheduled', user: 'User', request: 'Web request', console: 'Console', unknown: 'Unknown source' };
 const labels = {
+    staged: 'For approval', historical: 'Historical', strength_follow_up: 'Google ad strength follow-up',
+    sitelink_policy: 'Landing page verification', strategy_generation: 'Strategy generation',
+    search_copy_suggestions: 'Additional ad copy', search_extension_suggestions: 'Text extensions',
     no_op: 'No change', completed: 'Action recorded', attention: 'Needs attention', finished: 'Job ended',
     decision: 'Decision', keyword_themes_researched: 'Keyword research', trial_outcome: 'New keyword performance',
     reach_recovery_verified: 'Delivery recovered', write_intent: 'Proposed change', platform_write: 'Platform readback',
@@ -32,6 +35,14 @@ function Status({ status }) {
 }
 export function summary(step) {
     const e = step.evidence || {};
+    if (step.event === 'strategy_generation' && step.status === 'historical') return `This draft expired on ${e.until}. Campaign #${e.observed?.campaign_id} is serving. The failed draft remains in history and no longer blocks the account.`;
+    if (step.event === 'account_readiness' && e.operation === 'strategy_failures') return `${e.historical} historical failures · ${e.outstanding} still need attention`;
+    if (step.event === 'sitelink_policy' && step.status === 'verified') return 'Google confirmed the approved destination. URL expansion is off and sitelinks are excluded.';
+    if (step.event === 'extension_review' && e.single_page_verified) return `${e.eligible_callouts} eligible callouts · ${e.eligible_snippets} eligible snippet headers at campaign level. ${e.proposed_callouts} callouts and ${e.proposed_snippets} snippets proposed.`;
+    if (step.event === 'strength_review' && e.ad_strength) return `Google rated this ad ${e.ad_strength}. ${e.existing_headlines} headlines and ${e.existing_descriptions} descriptions were live at review. No copy was published.`;
+    if (step.event === 'strength_follow_up') return `Google rating at review was ${e.before}. This check found ${e.observed}. ${label(e.reason)}. No change is attributed to the draft.`;
+    if (step.event === 'search_copy_suggestions') return e.source === 'approved_description' ? 'These headline options reuse approved sentences. No new draft passed review.' : 'The agent selected additional text from a reviewed draft. The existing ad remains unchanged.';
+    if (step.event === 'search_extension_suggestions') return 'These suggestions keep the approved destination. Nothing was published.';
     if (step.event === 'trial_outcome') {
         return step.status === 'measured'
             ? `${e.performance?.impressions ?? '—'} impressions · ${e.performance?.clicks ?? '—'} clicks on test keywords to date`
@@ -80,6 +91,15 @@ function RunDetails({ run, timeline, related, followUps, select, filterTrace }) 
                 </div>
                 <p className="mt-1 text-xs text-slate-500">{time(step.created_at)}{step.campaign_id && ' · Campaign #' + step.campaign_id}</p>
                 {summary(step) && <p className="mt-2 text-sm text-slate-700 [overflow-wrap:anywhere]">{summary(step)}</p>}
+                {step.suggestions && <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+                    {Object.entries(step.suggestions).map(([group, items]) => <div key={group}>
+                        <h4 className="text-xs font-semibold text-slate-600">{label(group)}</h4>
+                        <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-800 [overflow-wrap:anywhere]">
+                            {items.map((text, i) => <li key={i}>{text}</li>)}
+                        </ul>
+                    </div>)}
+                </div>}
+                {step.evidence.review_run && <button className={link + ' mt-2'} onClick={() => select(step.evidence.review_run)}>Open original review</button>}
                 {Object.keys(step.evidence).length > 0 && <details className="mt-2">
                     <summary className="mb-2 cursor-pointer text-xs font-medium text-brand-dark">View evidence</summary>
                     <Facts values={step.evidence} />

@@ -15,6 +15,7 @@ use App\Services\Agents\LinkedInCampaignOptimizationAgent;
 use App\Services\Agents\SelfHealingAgent;
 use App\Services\GoogleAds\CommonServices\CreateSitelinkAssets;
 use App\Services\GoogleAds\GoogleAdStrengthRepair;
+use App\Services\GoogleAds\GoogleFindingReview;
 use App\Services\GoogleAds\PerformanceMaxServices\HealAssetGroupStrength;
 use App\Services\Observatory\AgentTrace;
 use Illuminate\Bus\Queueable;
@@ -117,9 +118,19 @@ class RunSelfHealingChecks implements ShouldQueue
                         $strategy = $guard->strategyForCampaign($campaign);
                         $blocked = null;
                         if (! $strategy || ($blocked = $guard->campaignMutationBlocked($campaign, $strategy))) {
+                            // Single-page Search forbids sitelinks. Verify the whole destination policy
+                            // before treating that exclusion as intentional. Never enter the writer branch.
                             $heldReason = $blocked ?? 'strategy_not_approved';
-                            Log::info('RunSelfHealingChecks: Google strength pass held', ['campaign_id' => $campaign->id, 'reason' => $blocked ?? 'strategy_not_approved']);
-                            $warnings++;
+                            if ($heldReason === 'single_landing_page_restricts_extensions' && $strategy) {
+                                $reviews = app(GoogleFindingReview::class);
+                                if ($reviews->approvedSearch($campaign)?->is($strategy)) {
+                                    $heldReason = $reviews->extensions($campaign, $strategy);
+                                }
+                            }
+                            if ($heldReason !== null) {
+                                Log::info('RunSelfHealingChecks: Google strength pass held', ['campaign_id' => $campaign->id, 'reason' => $heldReason]);
+                                $warnings++;
+                            }
                         } else {
                             $sitelinkTarget = null;
                             foreach (app(HealAssetGroupStrength::class, ['customer' => $campaign->customer])->heal($campaign) as $r) {

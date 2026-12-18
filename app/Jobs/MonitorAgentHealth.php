@@ -96,6 +96,11 @@ class MonitorAgentHealth implements ShouldQueue
             $issues = app(AutomationHealth::class)->snapshot()['issues'];
             $this->reconcile($issues);
             Cache::put(self::LAST_CHECK, now()->toIso8601String(), now()->addWeek());
+            try {
+                ReviewCampaignFindings::enqueueFor($issues);
+            } catch (\Throwable $e) {
+                report($e);
+            }
         });
     }
 

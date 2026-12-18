@@ -16,6 +16,7 @@ use App\Services\Agents\AgentIssue;
 use App\Services\Agents\QualityScoreImprovementAgent;
 use App\Services\Campaigns\CampaignSpendGuardrails;
 use App\Services\Deployment\DeploymentVerifier;
+use App\Services\GoogleAds\GoogleFindingReview;
 use App\Services\GoogleAds\ReconcileCampaignConversionGoals;
 use App\Services\GoogleAds\ReconcileSearchAudienceObservation;
 use App\Services\Notifications\GoogleReadinessAlertEligibility;
@@ -117,6 +118,7 @@ class CheckGoogleCampaignReadiness implements ShouldBeUniqueUntilProcessing, Sho
                     if ($snapshot['issues'] !== []) {
                         $this->escalate($campaign, $strategy, $snapshot);
                     }
+                    app(GoogleFindingReview::class)->followUp($campaign, $strategy, $snapshot);
                 } catch (\Throwable $e) {
                     report($e);
                     $errors++;
