@@ -47,13 +47,9 @@ class LinkedInCampaignOptimizationAgent
         $this->checkCplVsBenchmark($campaign, $results);
 
         if (! empty($results['actions']) || ! empty($results['issues'])) {
-            AgentActivity::create([
-                'campaign_id' => $campaign->id,
-                'agent' => 'LinkedInCampaignOptimizationAgent',
-                'action' => 'linkedin_optimization_analysis',
-                'details' => $results,
-                'status' => 'completed',
-            ]);
+            AgentActivity::record('optimization', 'linkedin_optimization_analysis',
+                'Reviewed LinkedIn campaign performance.', $campaign->customer_id, $campaign->id, $results,
+                empty($results['errors']) ? 'completed' : 'needs_review');
         }
 
         return $results;
@@ -136,15 +132,21 @@ class LinkedInCampaignOptimizationAgent
         if ($openRateDrop >= self::OPEN_RATE_DROP_THRESHOLD) {
             $dropPct = round($openRateDrop * 100, 1);
 
+            $paused = false;
             try {
-                $service = new CampaignService($campaign->customer);
-                $service->updateStatus($campaign->linkedin_campaign_id, 'PAUSED');
-                $results['actions'][] = ['type' => 'campaign_paused', 'reason' => 'message_ad_open_rate_drop'];
+                $service = app(CampaignService::class, ['customer' => $campaign->customer]);
+                $paused = ManagedCampaignStatus::linkedIn($campaign, $service, 'PAUSED', 'message_ad_open_rate_drop');
+                if ($paused) {
+                    $results['actions'][] = ['type' => 'campaign_paused', 'reason' => 'message_ad_open_rate_drop', 'verified' => true];
+                }
             } catch (\Throwable $e) {
                 report($e);
                 Log::warning("LinkedInCampaignOptimizationAgent: pause failed for campaign {$campaign->id}: ".$e->getMessage());
             }
 
+            if (! $paused) {
+                $results['errors'][] = 'LinkedIn pause was not verified.';
+            }
             $this->createCreativeBrief($campaign, 'fatigue_refresh', [
                 'reason' => 'LinkedIn Message Ad CTR/open rate dropped WoW',
                 'this_week_ctr' => round($thisCtr * 100, 3),
@@ -161,7 +163,8 @@ class LinkedInCampaignOptimizationAgent
 
             $this->notify($campaign, 'linkedin_open_rate_drop',
                 'LinkedIn Message Ad Decline',
-                "Campaign #{$campaign->id} CTR dropped {$dropPct}% WoW — campaign paused, creative brief queued."
+                "Campaign #{$campaign->id} CTR dropped {$dropPct}% week over week. ".($paused
+                    ? 'LinkedIn confirmed the campaign is paused.' : 'We could not confirm a campaign pause. Review live delivery.')
             );
         }
     }

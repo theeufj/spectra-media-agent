@@ -82,6 +82,10 @@ export default function SideNav() {
                         <svg className="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
                         <span>AI Costs</span>
                     </NavLink>
+                    <NavLink href={route('admin.agent-observatory')} active={url.startsWith('/admin/agent-observatory')}>
+                        <svg className="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2 12h5l3-8 4 16 3-8h5" /></svg>
+                        <span>Agent Observatory</span>
+                    </NavLink>
                     <NavLink href={route('admin.automation-health')} active={url.startsWith('/admin/automation-health')}>
                         <svg className="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
                         <span>Automation Health</span>

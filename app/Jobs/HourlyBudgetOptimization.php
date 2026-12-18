@@ -76,6 +76,7 @@ class HourlyBudgetOptimization implements ShouldQueue
         ];
 
         foreach ($campaigns as $campaign) {
+            app(\App\Services\Observatory\AgentTrace::class)->target($campaign);
             try {
                 // 1. Snapshot current hourly performance for learning
                 $this->recordHourlySnapshot($campaign);
@@ -95,6 +96,9 @@ class HourlyBudgetOptimization implements ShouldQueue
                 $alerts = $alertService->checkAlerts($campaign);
                 $summary['alerts_fired'] += count($alerts);
 
+                app(\App\Services\Observatory\AgentTrace::class)->step('budget_review', $budgetErrors ? 'failed' : ($adjustments ? 'completed' : 'no_op'),
+                    ['actions_taken' => count($adjustments), 'errors' => count($budgetErrors),
+                        'reason' => $results['reason'] ?? $results['skipped_reason'] ?? null], $campaign->id);
                 $summary['campaigns_processed']++;
             } catch (\Throwable $e) {
                 // Surface in the admin exception dashboard; the batch continues.
@@ -104,6 +108,8 @@ class HourlyBudgetOptimization implements ShouldQueue
                     'campaign_id' => $campaign->id,
                     'error' => $e->getMessage(),
                 ]);
+            } finally {
+                app(\App\Services\Observatory\AgentTrace::class)->target(null);
             }
         }
 

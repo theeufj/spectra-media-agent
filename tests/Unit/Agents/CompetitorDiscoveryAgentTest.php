@@ -66,13 +66,12 @@ class CompetitorDiscoveryAgentTest extends TestCase
         $this->geminiMock->shouldReceive('generateContent')
             ->once()
             ->andReturn([
-                'candidates' => [[
-                    'content' => ['parts' => [['text' => json_encode([
-                        'competitors' => [
-                            ['domain' => 'competitor-three.com', 'url' => 'https://competitor-three.com', 'name' => 'Competitor Three', 'why_competitor' => 'Similar market'],
-                        ],
-                    ])]]],
-                ]],
+                'web_source_count' => 1,
+                'text' => json_encode([
+                    'competitors' => [
+                        ['domain' => 'competitor-three.com', 'url' => 'https://competitor-three.com', 'name' => 'Competitor Three', 'why_competitor' => 'Similar market'],
+                    ],
+                ]),
             ]);
 
         $agent = Mockery::mock(CompetitorDiscoveryAgent::class, [$this->geminiMock, $this->searchMock])
@@ -92,7 +91,8 @@ class CompetitorDiscoveryAgentTest extends TestCase
 
         $this->assertArrayHasKey('competitors_found', $results);
         $this->assertArrayHasKey('competitors_saved', $results);
-        $this->assertGreaterThanOrEqual(0, $results['competitors_saved']);
+        $this->assertSame(3, $results['competitors_saved']);
+        $this->assertEmpty($results['errors']);
         $this->assertContains('google_custom_search', $results['discovery_methods']);
 
         Log::shouldHaveReceived('info')->atLeast()->once();
@@ -114,9 +114,8 @@ class CompetitorDiscoveryAgentTest extends TestCase
         $this->geminiMock->shouldReceive('generateContent')
             ->once()
             ->andReturn([
-                'candidates' => [[
-                    'content' => ['parts' => [['text' => json_encode(['competitors' => []])]]],
-                ]],
+                'web_source_count' => 1,
+                'text' => json_encode(['competitors' => []]),
             ]);
 
         $agent = Mockery::mock(CompetitorDiscoveryAgent::class, [$this->geminiMock, $this->searchMock])
@@ -168,9 +167,8 @@ class CompetitorDiscoveryAgentTest extends TestCase
         $this->geminiMock->shouldReceive('generateContent')
             ->once()
             ->andReturn([
-                'candidates' => [[
-                    'content' => ['parts' => [['text' => json_encode(['competitors' => []])]]],
-                ]],
+                'web_source_count' => 1,
+                'text' => json_encode(['competitors' => []]),
             ]);
 
         $agent = Mockery::mock(CompetitorDiscoveryAgent::class, [$this->geminiMock, $this->searchMock])
@@ -215,13 +213,12 @@ class CompetitorDiscoveryAgentTest extends TestCase
         $this->geminiMock->shouldReceive('generateContent')
             ->once()
             ->andReturn([
-                'candidates' => [[
-                    'content' => ['parts' => [['text' => json_encode([
-                        'competitors' => [
-                            ['domain' => 'ai-found.com', 'url' => 'https://ai-found.com', 'name' => 'AI Found', 'why_competitor' => 'Similar product'],
-                        ],
-                    ])]]],
-                ]],
+                'web_source_count' => 1,
+                'text' => json_encode([
+                    'competitors' => [
+                        ['domain' => 'ai-found.com', 'url' => 'https://ai-found.com', 'name' => 'AI Found', 'why_competitor' => 'Similar product'],
+                    ],
+                ]),
             ]);
 
         Log::spy();
@@ -229,6 +226,8 @@ class CompetitorDiscoveryAgentTest extends TestCase
         $results = $agent->discover($customer);
 
         $this->assertContains('gemini_grounded_search', $results['discovery_methods']);
+        $this->assertSame(1, $results['competitors_saved']);
+        $this->assertEmpty($results['errors']);
         // Should not contain google_custom_search since service was null
         $this->assertNotContains('google_custom_search', $results['discovery_methods']);
     }

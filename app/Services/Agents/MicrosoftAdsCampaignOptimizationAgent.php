@@ -52,13 +52,9 @@ class MicrosoftAdsCampaignOptimizationAgent
         $this->checkImpressionShare($campaign, $results);
 
         if (! empty($results['actions']) || ! empty($results['issues'])) {
-            AgentActivity::create([
-                'campaign_id' => $campaign->id,
-                'agent' => 'MicrosoftAdsCampaignOptimizationAgent',
-                'action' => 'microsoft_optimization_analysis',
-                'details' => $results,
-                'status' => 'completed',
-            ]);
+            AgentActivity::record('optimization', 'microsoft_optimization_analysis',
+                'Reviewed MicrosoftAds campaign performance.', $campaign->customer_id, $campaign->id, $results,
+                empty($results['errors']) ? 'completed' : 'needs_review');
         }
 
         return $results;

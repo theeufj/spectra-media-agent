@@ -55,6 +55,13 @@ class BidAdjustmentAgent
                 $google = $this->optimizeGoogle($customer, $entry['account_id'], $entry['resource_name']);
                 foreach ($google['adjustments'] as $change) {
                     $results['adjustments'][] = $change + ['external_campaign_id' => $entry['resource_id']];
+                    PlatformWrite::record($campaign, 'google', $change['criterion'], $change['type'].'_bid_modifier', 'verified', [
+                        'expected' => $change['modifier'], 'observed' => $change['modifier'],
+                        'reason' => 'cost_per_action_divergence', 'score' => $change['cpa_vs_avg'],
+                    ]);
+                }
+                foreach ($google['errors'] as $error) {
+                    PlatformWrite::record($campaign, 'google', $entry['resource_name'], 'bid_modifier', 'unverified', ['reason' => $error]);
                 }
                 $results['errors'] = array_merge($results['errors'], $google['errors']);
             }
@@ -142,7 +149,7 @@ class BidAdjustmentAgent
                 $label = $deviceMap[$deviceEnum] ?? $deviceEnum;
                 $adjustments[] = [
                     'type' => 'device',
-                    'device' => $label,
+                    'device' => $label, 'criterion' => $result,
                     'modifier' => $modifier,
                     'cpa_vs_avg' => round($ratio, 2),
                 ];

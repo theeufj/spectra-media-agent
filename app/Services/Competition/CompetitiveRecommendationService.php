@@ -8,6 +8,8 @@ use App\Models\Campaign;
 use App\Models\GoogleAdsPerformanceData;
 use App\Models\Recommendation;
 use App\Services\Agents\Optimization\RecommendationScorer;
+use App\Services\Agents\PlatformWrite;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Support\Facades\Cache;
 use Laravel\Pennant\Feature;
 
@@ -200,6 +202,18 @@ class CompetitiveRecommendationService
         } finally {
             $lock->release();
         }
+        // Budget, bid and network adjustments already have individual receipts.
+        // Only the competitive keyword/ad experiments bypass those writers.
+        if (isset($campaign, $execution['mutation_started_at']) && str_starts_with($recommendation->type, 'COMPETITOR_')) {
+            $latest = $recommendation->fresh();
+            $status = match ($latest->status) {
+                'verified' => 'verified', 'failed' => empty($latest->execution['result']['resources']) ? 'rejected' : 'unverified',
+                default => 'unverified',
+            };
+            PlatformWrite::record($campaign, 'google', (string) $campaign->googleAdsResourceName(), $latest->type, $status,
+                ['recommendation_id' => $latest->id, 'resource_ids' => $latest->execution['result']['resources'] ?? [],
+                    'reason' => 'competitive_experiment']);
+        }
 
         return true;
     }
@@ -211,7 +225,15 @@ class CompetitiveRecommendationService
             return;
         }
         $state = $this->platform->state($campaign);
-        if ($this->platform->verified($recommendation->payload, $state)) {
+        $resource = $campaign->googleAdsResourceName();
+        $sameTarget = ($recommendation->execution['before']['campaign_resource'] ?? $resource) === $resource
+            && ($state['campaign_resource'] ?? $resource) === $resource;
+        $verified = $sameTarget && $this->platform->verified($recommendation->payload, $state);
+        app(AgentTrace::class)->step('platform_readback', $verified ? 'verified' : 'unverified', [
+            'recommendation_id' => $recommendation->id, 'platform' => 'google', 'resource_id' => $resource,
+            'action' => $recommendation->type, 'reason' => $sameTarget ? 'compare_requested_state' : 'campaign_target_changed',
+        ], $campaign->id);
+        if ($verified) {
             $execution = array_merge($recommendation->execution ?? [], ['after' => $state]);
             unset($execution['error']);
             $recommendation->update(['status' => 'verified', 'execution' => $execution, 'verified_at' => now(),
@@ -228,6 +250,10 @@ class CompetitiveRecommendationService
         $after = $this->metrics($recommendation->campaign_id, $start->toDateString(), $start->copy()->addDays(6)->toDateString());
         $before = $recommendation->execution['baseline'] ?? [];
         $enough = ($before['days'] ?? 0) >= 7 && $after['days'] >= 7 && ($before['clicks'] ?? 0) >= 30 && $after['clicks'] >= 30;
+        app(AgentTrace::class)->step('competitive_outcome', $enough ? 'measured' : 'insufficient_data', [
+            'recommendation_id' => $recommendation->id, 'comparison' => 'observational_campaign_comparison',
+            'before' => $before, 'after' => $after, 'period_days' => 7,
+        ], $recommendation->campaign_id);
         $recommendation->update([
             'status' => 'measured', 'measured_at' => now(), 'outcome' => [
                 'before' => $before, 'after' => $after, 'sufficient_data' => $enough,

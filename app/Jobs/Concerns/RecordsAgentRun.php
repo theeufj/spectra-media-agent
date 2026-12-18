@@ -3,6 +3,7 @@
 namespace App\Jobs\Concerns;
 
 use App\Models\AgentRun;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -21,6 +22,8 @@ trait RecordsAgentRun
 {
     protected function startRun(): float
     {
+        app(AgentTrace::class)->beginDirect($this);
+
         return microtime(true);
     }
 
@@ -59,6 +62,12 @@ trait RecordsAgentRun
         string $status, int $actions, int $errors, int $warnings,
         ?string $scope, ?string $note, array $details, ?int $durationMs
     ): void {
+        $trace = app(AgentTrace::class);
+        $trace->beginDirect($this);
+        $campaignId = $trace->current()['campaign_id'] ?? null;
+        if ($scope === null && $campaignId) {
+            $scope = 'Campaign '.$campaignId;
+        }
         try {
             AgentRun::create([
                 'job' => class_basename(static::class),
@@ -73,7 +82,10 @@ trait RecordsAgentRun
             ]);
         } catch (\Throwable $e) {
             // Observability must never break the job it observes.
-            Log::warning('RecordsAgentRun: failed to write run trace: '.$e->getMessage());
+            Log::warning('Agent run summary unavailable', ['type' => get_class($e), 'job' => static::class]);
+            $trace->step('summary_missing', 'failed', ['error_type' => class_basename($e)]);
+        } finally {
+            $trace->finish();
         }
     }
 }

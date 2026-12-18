@@ -68,6 +68,7 @@ class RunStrategicDiagnosis implements ShouldQueue
                 continue;
             }
 
+            app(\App\Services\Observatory\AgentTrace::class)->target($campaign);
             try {
                 if ($campaign->status === CampaignStatus::Paused) {
                     if (! $this->hasLiveMetaPlacement($campaign)) {
@@ -121,6 +122,7 @@ class RunStrategicDiagnosis implements ShouldQueue
                 Log::error('RunStrategicDiagnosis: Error on campaign '.$campaign->id.': '.$e->getMessage());
                 $errors++;
             } finally {
+                app(\App\Services\Observatory\AgentTrace::class)->target(null);
                 $lock->release();
             }
         }

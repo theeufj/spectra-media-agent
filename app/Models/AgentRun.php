@@ -5,6 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 
+/**
+ * @property int|null $campaign_id
+ * @property string|null $trace_id
+ * @property string|null $run_id
+ */
 class AgentRun extends Model
 {
     use Prunable;

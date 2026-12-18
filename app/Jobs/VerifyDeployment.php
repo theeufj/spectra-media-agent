@@ -56,7 +56,9 @@ class VerifyDeployment implements ShouldQueue
 
         $unverified = [];
 
+        $trace = app(\App\Services\Observatory\AgentTrace::class);
         foreach ($strategies as $strategy) {
+            $receipt = ['platform' => $strategy->platform, 'strategy_id' => $strategy->id, 'action' => 'deployment'];
             try {
                 // "Can't verify this platform" is not "unverified".
                 // ReconcileStuckDeployments checks supports() for exactly this
@@ -64,6 +66,7 @@ class VerifyDeployment implements ShouldQueue
                 // Microsoft/LinkedIn deploy to ⚠️ deploy_unverified 60 seconds
                 // after it went live.
                 if (! $this->verifier->supports($strategy->platform)) {
+                    $trace->step('platform_write', 'unverified', [...$receipt, 'reason' => 'verification_disabled_or_unsupported'], $this->campaign->id);
                     Log::info("VerifyDeployment: Strategy {$strategy->id} ({$strategy->platform}) has no verification path — leaving as deployed");
 
                     continue;
@@ -71,6 +74,7 @@ class VerifyDeployment implements ShouldQueue
 
                 $verified = $this->verifier->verify($strategy, $customer);
 
+                $trace->step('platform_write', $verified ? 'verified' : 'unverified', $receipt, $this->campaign->id);
                 $strategy->update([
                     'deployment_status' => $verified ? 'verified' : 'deploy_unverified',
                 ]);
@@ -82,6 +86,7 @@ class VerifyDeployment implements ShouldQueue
                 Log::info("VerifyDeployment: Strategy {$strategy->id} ({$strategy->platform}): ".($verified ? 'verified' : 'unverified'));
             } catch (\Throwable $e) {
                 // Surface in the admin exception dashboard; the batch continues.
+                $trace->step('deployment_check', 'failed', [...$receipt, 'error_type' => class_basename($e)], $this->campaign->id);
                 report($e);
                 Log::error("VerifyDeployment: Failed to verify strategy {$strategy->id}: ".$e->getMessage());
             }

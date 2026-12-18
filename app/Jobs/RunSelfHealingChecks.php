@@ -16,6 +16,7 @@ use App\Services\Agents\SelfHealingAgent;
 use App\Services\GoogleAds\CommonServices\CreateSitelinkAssets;
 use App\Services\GoogleAds\GoogleAdStrengthRepair;
 use App\Services\GoogleAds\PerformanceMaxServices\HealAssetGroupStrength;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -58,17 +59,28 @@ class RunSelfHealingChecks implements ShouldQueue
         $healed = 0;
         $errors = 0;
         $warnings = 0;
+        $skipped = 0;
+        $summary = [];
+        $trace = app(AgentTrace::class);
 
         foreach ($campaigns as $campaign) {
             $lock = Cache::lock("self_heal:campaign:{$campaign->id}", 3600);
             if (! $lock->get()) {
+                $skipped++;
+                $trace->step('self_healing', 'skipped', ['reason' => 'lock_busy'], $campaign->id);
+
                 continue;
             }
 
+            $start = [$healed, $warnings, $errors];
+            $results = $findings = [];
+            $heldReason = null;
+            app(\App\Services\Observatory\AgentTrace::class)->target($campaign);
             try {
                 // Pass 1: existing healing (disapproved ads, budget, delivery)
                 $results = $selfHealingAgent->heal($campaign);
-                $healed += count($results['actions_taken'] ?? []);
+                $repairs = SelfHealingAgent::verifiedRepairs($results);
+                $healed += count($repairs);
                 $errors += count($results['errors'] ?? []);
                 $warnings += count($results['warnings'] ?? []);
 
@@ -93,7 +105,8 @@ class RunSelfHealingChecks implements ShouldQueue
                 }
 
                 if ($campaign->linkedin_campaign_id) {
-                    $linkedInAgent->analyze($campaign);
+                    $linkedin = $linkedInAgent->analyze($campaign);
+                    $errors += count($linkedin['errors'] ?? []);
                 }
 
                 // Pass 3 (Google): heal POOR/AVERAGE PMax ad strength and extensions.
@@ -102,7 +115,9 @@ class RunSelfHealingChecks implements ShouldQueue
                     try {
                         $guard = app(GoogleAdStrengthRepair::class);
                         $strategy = $guard->strategyForCampaign($campaign);
+                        $blocked = null;
                         if (! $strategy || ($blocked = $guard->campaignMutationBlocked($campaign, $strategy))) {
+                            $heldReason = $blocked ?? 'strategy_not_approved';
                             Log::info('RunSelfHealingChecks: Google strength pass held', ['campaign_id' => $campaign->id, 'reason' => $blocked ?? 'strategy_not_approved']);
                             $warnings++;
                         } else {
@@ -201,14 +216,14 @@ class RunSelfHealingChecks implements ShouldQueue
                     }
                 }
 
-                if (! empty($results['actions_taken'])) {
+                if ($repairs !== []) {
                     AgentActivity::record(
                         'maintenance',
                         'self_healed',
-                        'Fixed '.count($results['actions_taken']).' issue(s) in "'.$campaign->name.'"',
+                        'Verified '.count($repairs).' platform change(s) in "'.$campaign->name.'"',
                         $campaign->customer_id,
                         $campaign->id,
-                        ['actions' => $results['actions_taken']]
+                        ['actions' => $repairs]
                     );
                 }
             } catch (\Throwable $e) {
@@ -216,7 +231,20 @@ class RunSelfHealingChecks implements ShouldQueue
                 Log::error('RunSelfHealingChecks: Error processing campaign '.$campaign->id.': '.$e->getMessage());
                 $errors++;
             } finally {
+                app(\App\Services\Observatory\AgentTrace::class)->target(null);
                 $lock->release();
+                $nErrors = $errors - $start[2];
+                $nWarnings = $warnings - $start[1];
+                $nActions = $healed - $start[0];
+                $summary[] = $evidence = [
+                    'campaign_id' => $campaign->id, 'actions_taken' => $nActions, 'errors' => $nErrors,
+                    'warnings' => $nWarnings, 'blocked_reason' => $heldReason,
+                    'finding_type' => array_values(array_unique(array_merge(array_column($findings, 'type'),
+                        array_column($results['warnings'] ?? [], 'type')))),
+                    'reason' => $results['read_only_reason'] ?? null,
+                ];
+                $trace->step('self_healing', $nErrors ? 'failed' : ($nWarnings ? 'attention' : ($nActions ? 'completed' : 'no_op')),
+                    $evidence, $campaign->id);
             }
         }
 
@@ -227,7 +255,8 @@ class RunSelfHealingChecks implements ShouldQueue
             'warnings' => $warnings,
         ]);
 
-        $this->finishRun($runStart, actions: $healed, errors: $errors, warnings: $warnings, scope: $campaigns->count().' campaigns');
+        $this->finishRun($runStart, actions: $healed, errors: $errors, warnings: $warnings, scope: $campaigns->count().' campaigns',
+            details: ['skipped' => $skipped, 'campaigns' => $summary]);
     }
 
     /**

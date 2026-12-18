@@ -6,6 +6,7 @@ use App\Models\AdCopy;
 use App\Models\Campaign;
 use App\Models\ImageCollateral;
 use App\Models\Strategy;
+use App\Services\Agents\PlatformWrite;
 use App\Services\Creative\CreativeRelease;
 use App\Services\GoogleAds\BaseGoogleAdsService;
 use App\Services\GoogleAds\DisplayServices\UploadImageAsset;
@@ -216,7 +217,7 @@ class HealAssetGroupStrength extends BaseGoogleAdsService
                     new MutateAssetGroupAssetsRequest(['validate_only' => $this->dryRun, 'customer_id' => $customerId, 'operations' => $ops])
                 );
 
-                return true;
+                break;
             } catch (\Throwable $e) {
                 if ($attempt < 3 && str_contains($e->getMessage(), 'CONCURRENT_MODIFICATION')) {
                     usleep(1_000_000 * $attempt); // 1s, then 2s backoff
@@ -228,7 +229,29 @@ class HealAssetGroupStrength extends BaseGoogleAdsService
             }
         }
 
-        return false;
+        if ($this->dryRun) {
+            return false;
+        }
+        // Never retry a successful mutation because a subsequent read timed out.
+        $group = $ops[0]->getCreate()->getAssetGroup();
+        $assets = array_map(static fn ($op) => $op->getCreate()->getAsset(), $ops);
+        $verified = false;
+        try {
+            $after = $this->existingAssets($customerId, (int) basename($group));
+            $verified = array_all($ops, static function ($operation) use ($after) {
+                $link = $operation->getCreate();
+
+                return isset($after['by_field'][$link->getFieldType()][$link->getAsset()]);
+            });
+        } finally {
+            PlatformWrite::record($campaign, 'google', $group, 'link_asset_group_assets', $verified ? 'verified' : 'unverified',
+                ['resource_ids' => $assets, 'reason' => 'restore_approved_assets', 'submitted' => true]);
+        }
+        if (! $verified) {
+            throw new \RuntimeException('Google did not confirm every approved asset link on the requested Performance Max group.');
+        }
+
+        return true;
     }
 
     private function requireMutationAllowed(Campaign $campaign, Strategy $approved): void
@@ -244,7 +267,7 @@ class HealAssetGroupStrength extends BaseGoogleAdsService
     }
 
     /**
-     * @return array{text: array<string, string[]>, media: array<string, int>, linked: array}
+     * @return array{text: array<string, string[]>, media: array<string, int>, linked: array, by_field: array}
      */
     private function existingAssets(string $customerId, int $assetGroupId): array
     {
@@ -252,12 +275,13 @@ class HealAssetGroupStrength extends BaseGoogleAdsService
         $media = ['LOGO' => 0, 'SQUARE_IMAGE' => 0, 'MARKETING_IMAGE' => 0, 'PORTRAIT_IMAGE' => 0, 'YOUTUBE_VIDEO' => 0];
 
         $fieldName = array_flip(self::FIELD_TYPES);
-        $linked = [];
+        $linked = $byField = [];
 
         $q = 'SELECT asset_group_asset.field_type, asset_group_asset.asset, asset.name, asset.text_asset.text FROM asset_group_asset '
             ."WHERE asset_group.id = {$assetGroupId} AND asset_group_asset.status = 'ENABLED'";
         foreach ($this->searchQuery($customerId, $q)->iterateAllElements() as $row) {
             $ft = $row->getAssetGroupAsset()->getFieldType();
+            $byField[$ft][$row->getAssetGroupAsset()->getAsset()] = true;
             $label = $fieldName[$ft] ?? null;
             if (! $label) {
                 continue;
@@ -274,7 +298,7 @@ class HealAssetGroupStrength extends BaseGoogleAdsService
             }
         }
 
-        return ['text' => $text, 'media' => $media, 'linked' => $linked];
+        return ['text' => $text, 'media' => $media, 'linked' => $linked, 'by_field' => $byField];
     }
 
     /** Preserve the requested shape of each video even when a different video is already linked. */

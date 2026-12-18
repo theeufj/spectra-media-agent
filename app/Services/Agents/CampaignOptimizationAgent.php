@@ -74,74 +74,64 @@ class CampaignOptimizationAgent
         }
         $prompt = OptimizationPrompt::generate($campaignData, $metrics, $historical, $sources);
 
-        try {
-            $response = $this->gemini->generateContent(
-                model: config('ai.models.pro'),
-                prompt: $prompt,
-                config: ['temperature' => 0.7, 'maxOutputTokens' => 4096],
-                enableThinking: true
-            );
+        // Only a true lack of data returns null. The batch handles model failures
+        // per resource and must leave the campaign due for another analysis.
+        $response = $this->gemini->generateContent(
+            model: config('ai.models.pro'),
+            prompt: $prompt,
+            config: ['temperature' => 0.7, 'maxOutputTokens' => 4096],
+            enableThinking: true
+        );
 
-            if (! $response || ! isset($response['text'])) {
-                Log::error("CampaignOptimizationAgent: Empty AI response for campaign {$campaign->id}");
-
-                return null;
-            }
-
-            if (preg_match('/\{.*\}/s', $response['text'], $matches)) {
-                $recommendations = json_decode($matches[0], true);
-
-                if ($recommendations) {
-                    $recommendations = $competitiveContext->attribute($recommendations, $sources, $metrics);
-                    if ($campaign->google_ads_campaign_id) {
-                        $accepted = [];
-                        foreach ($recommendations['recommendations'] ?? [] as $recommendation) {
-                            $reason = BiddingRecommendationGuard::rejectionReason($recommendation, $state);
-                            if ($reason !== null) {
-                                $recommendations['blocked_recommendations'][] = ['recommendation' => $recommendation, 'reason' => $reason];
-                            } else {
-                                $accepted[] = $recommendation;
-                            }
-                        }
-                        $recommendations['recommendations'] = $accepted;
-                        $recommendations['google_configuration'] = $state ?: ['source' => 'unavailable'];
-                    }
-                    $recommendations = $this->scorer->enhance($recommendations, $metrics, $historical, $dataQuality);
-                    $recommendations['categorized'] = $this->scorer->categorize($recommendations);
-                    if (CampaignSpendGuardrails::automaticChangesSuspended($campaign)) {
-                        foreach ($recommendations['recommendations'] as &$recommendation) {
-                            $recommendation['auto_apply_eligible'] = false;
-                            $recommendation['auto_apply_blocked_by'][] = 'Bounded restart trial or spending hold: monitor without automatic campaign changes.';
-                        }
-                        unset($recommendation);
-                        foreach ($recommendations['categorized']['auto_apply'] as $recommendation) {
-                            $recommendation['auto_apply_eligible'] = false;
-                            $recommendation['auto_apply_blocked_by'][] = 'Bounded restart trial: monitor without automatic campaign changes.';
-                            $recommendations['categorized']['recommended'][] = $recommendation;
-                        }
-                        $recommendations['categorized']['auto_apply'] = [];
-                    }
-
-                    $resource = $campaign->google_ads_campaign_id ?? $campaign->facebook_ads_campaign_id;
-                    if ($resource) {
-                        Cache::put("optimization:campaign:{$campaign->id}:{$resource}", $recommendations, now()->addHours($this->cacheTtlHours()));
-                    }
-                    Cache::put("optimization:campaign:{$campaign->id}", $recommendations, now()->addHours($this->cacheTtlHours()));
-
-                    return $recommendations;
-                }
-            }
-
-            Log::error("CampaignOptimizationAgent: Failed to parse AI response for campaign {$campaign->id}");
-
-            return null;
-
-        } catch (\Throwable $e) {
-            report($e);
-            Log::error("CampaignOptimizationAgent: Failed for campaign {$campaign->id}: ".$e->getMessage());
-
-            return null;
+        if (! $response || ! isset($response['text'])) {
+            throw new \RuntimeException("Empty optimisation response for campaign {$campaign->id}");
         }
+
+        if (preg_match('/\{.*\}/s', $response['text'], $matches)) {
+            $recommendations = json_decode($matches[0], true);
+
+            if ($recommendations) {
+                $recommendations = $competitiveContext->attribute($recommendations, $sources, $metrics);
+                if ($campaign->google_ads_campaign_id) {
+                    $accepted = [];
+                    foreach ($recommendations['recommendations'] ?? [] as $recommendation) {
+                        $reason = BiddingRecommendationGuard::rejectionReason($recommendation, $state);
+                        if ($reason !== null) {
+                            $recommendations['blocked_recommendations'][] = ['recommendation' => $recommendation, 'reason' => $reason];
+                        } else {
+                            $accepted[] = $recommendation;
+                        }
+                    }
+                    $recommendations['recommendations'] = $accepted;
+                    $recommendations['google_configuration'] = $state ?: ['source' => 'unavailable'];
+                }
+                $recommendations = $this->scorer->enhance($recommendations, $metrics, $historical, $dataQuality);
+                $recommendations['categorized'] = $this->scorer->categorize($recommendations);
+                if (CampaignSpendGuardrails::automaticChangesSuspended($campaign)) {
+                    foreach ($recommendations['recommendations'] as &$recommendation) {
+                        $recommendation['auto_apply_eligible'] = false;
+                        $recommendation['auto_apply_blocked_by'][] = 'Bounded restart trial or spending hold: monitor without automatic campaign changes.';
+                    }
+                    unset($recommendation);
+                    foreach ($recommendations['categorized']['auto_apply'] as $recommendation) {
+                        $recommendation['auto_apply_eligible'] = false;
+                        $recommendation['auto_apply_blocked_by'][] = 'Bounded restart trial: monitor without automatic campaign changes.';
+                        $recommendations['categorized']['recommended'][] = $recommendation;
+                    }
+                    $recommendations['categorized']['auto_apply'] = [];
+                }
+
+                $resource = $campaign->google_ads_campaign_id ?? $campaign->facebook_ads_campaign_id;
+                if ($resource) {
+                    Cache::put("optimization:campaign:{$campaign->id}:{$resource}", $recommendations, now()->addHours($this->cacheTtlHours()));
+                }
+                Cache::put("optimization:campaign:{$campaign->id}", $recommendations, now()->addHours($this->cacheTtlHours()));
+
+                return $recommendations;
+            }
+        }
+
+        throw new \RuntimeException("Invalid optimisation response for campaign {$campaign->id}");
     }
 
     public function cacheResourceAnalyses(int $campaignId, array $analysis): void

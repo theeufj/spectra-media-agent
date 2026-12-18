@@ -22,8 +22,8 @@ class GoogleSearchService
 
     public function __construct()
     {
-        $this->apiKey = config('services.google.search_api_key');
-        $this->searchEngineId = config('services.google.search_engine_id');
+        $this->apiKey = trim((string) config('services.google.search_api_key'));
+        $this->searchEngineId = trim((string) config('services.google.search_engine_id'));
     }
 
     /**
@@ -36,7 +36,7 @@ class GoogleSearchService
      */
     public function search(string $query, int $num = 10, int $start = 1): array
     {
-        if (empty($this->apiKey) || empty($this->searchEngineId)) {
+        if (! $this->isConfigured()) {
             Log::warning('GoogleSearchService: API key or Search Engine ID not configured');
 
             return ['error' => 'Search API not configured', 'items' => []];
@@ -67,22 +67,15 @@ class GoogleSearchService
                 ];
             }
 
-            Log::error('GoogleSearchService: Search failed', [
-                'query' => $query,
-                'status' => $response->status(),
-                'error' => $response->body(),
-            ]);
+            Log::error('GoogleSearchService: Search failed', ['status' => $response->status()]);
 
             return ['error' => 'Search request failed', 'items' => []];
 
         } catch (\Throwable $e) {
-            report($e);
-            Log::error('GoogleSearchService: Exception', [
-                'query' => $query,
-                'error' => $e->getMessage(),
-            ]);
+            // The request URL can contain the API key.
+            report(new \RuntimeException('Custom Search request failed ('.get_class($e).').'));
 
-            return ['error' => $e->getMessage(), 'items' => []];
+            return ['error' => 'Search request failed', 'items' => []];
         }
     }
 
@@ -112,6 +105,10 @@ class GoogleSearchService
 
         foreach ($queries as $query) {
             $results = $this->search($query, 5);
+            if (isset($results['error'])) {
+                // Stop on a provider error. The discovery agent can still use grounded search.
+                return ['competitors' => $allResults, 'error' => 'custom_search_unavailable'];
+            }
 
             foreach ($results['items'] ?? [] as $item) {
                 $domain = $this->extractDomain($item['link']);

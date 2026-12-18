@@ -2,11 +2,9 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\RecordsAgentRun;
 use App\Models\Customer;
-use App\Services\Agents\CompetitorAnalysisAgent;
-use App\Services\Agents\CompetitorDiscoveryAgent;
 use App\Services\Agents\CompetitorIntelligenceAgent;
-use App\Services\GeminiService;
 use App\Support\WorkStatus;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -32,9 +30,11 @@ class RunCompetitorIntelligence implements ShouldQueue
      */
     public $deleteWhenMissingModels = true;
 
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use Dispatchable, InteractsWithQueue, Queueable, RecordsAgentRun, SerializesModels;
 
     protected Customer $customer;
+
+    public ?int $customerId = null;
 
     protected bool $fullRefresh;
 
@@ -57,6 +57,7 @@ class RunCompetitorIntelligence implements ShouldQueue
     public function __construct(Customer $customer, bool $fullRefresh = false, protected ?string $workRunId = null)
     {
         $this->customer = $customer;
+        $this->customerId = $customer->id;
         $this->fullRefresh = $fullRefresh;
     }
 
@@ -65,6 +66,8 @@ class RunCompetitorIntelligence implements ShouldQueue
      */
     public function handle(): void
     {
+        $started = $this->startRun();
+        $scope = 'Customer '.$this->customer->id;
         WorkStatus::update($this->customer->id, 'competitors', $this->workRunId, 'running', 'Discovering and analysing competitors.');
         Log::info('RunCompetitorIntelligence: Starting job', [
             'customer_id' => $this->customer->id,
@@ -72,18 +75,7 @@ class RunCompetitorIntelligence implements ShouldQueue
         ]);
 
         try {
-            // Initialize services
-            $gemini = new GeminiService;
-            $discoveryAgent = new CompetitorDiscoveryAgent($gemini);
-            $analysisAgent = new CompetitorAnalysisAgent($gemini);
-            $intelligenceAgent = new CompetitorIntelligenceAgent(
-                $gemini,
-                $discoveryAgent,
-                $analysisAgent
-            );
-
-            // Run full analysis
-            $results = $intelligenceAgent->runFullAnalysis($this->customer);
+            $results = app(CompetitorIntelligenceAgent::class)->runFullAnalysis($this->customer);
             if (($results['counter_strategy']['status'] ?? null) === 'success') {
                 ReviewCompetitiveCampaigns::dispatch($this->customer->id, true);
             }
@@ -109,7 +101,36 @@ class RunCompetitorIntelligence implements ShouldQueue
                 $this->notifyUser($results);
             }
 
+            $saved = $results['discovery']['competitors_saved'] ?? 0;
+            $analysed = $results['analysis']['analyzed'] ?? 0;
+            $strategy = $results['counter_strategy']['status'] ?? 'skipped';
+            $warnings = $results['discovery']['warnings'] ?? [];
+            $failed = [];
+            foreach (['discovery', 'analysis', 'auction_insights'] as $stage) {
+                if (isset($results[$stage]['error']) || ! empty($results[$stage]['errors'])
+                    || ($stage !== 'auction_insights' && ! isset($results[$stage]))) {
+                    $failed[] = $stage;
+                }
+            }
+            if ($strategy === 'error') {
+                $failed[] = 'counter_strategy';
+            }
+            $reason = $results['errors'] ? (($failed[0] ?? 'competitor_research').'_failed') : ($warnings[0] ?? null);
+            $this->finishRun($started, actions: $saved + $analysed + (int) ($strategy === 'success'),
+                errors: count($results['errors']), warnings: count($warnings), scope: $scope,
+                note: $reason, details: [
+                    'customer_id' => $this->customer->id, 'reason' => $reason,
+                    'source' => $results['discovery']['discovery_methods'] ?? [],
+                    'issue_code' => $warnings, 'stage' => $failed,
+                    'result' => [
+                        ['operation' => 'competitors_saved', 'count' => $saved],
+                        ['operation' => 'competitors_analysed', 'count' => $analysed],
+                        ['operation' => 'counter_strategy', 'status' => $strategy],
+                    ],
+                ]);
         } catch (\Throwable $e) {
+            $this->finishRun($started, errors: 1, scope: $scope, note: 'competitor_research_failed',
+                details: ['customer_id' => $this->customer->id, 'reason' => 'competitor_research_failed', 'exception' => get_class($e)]);
             Log::error('RunCompetitorIntelligence: Job failed', [
                 'customer_id' => $this->customer->id,
                 'error' => $e->getMessage(),

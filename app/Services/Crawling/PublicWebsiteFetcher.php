@@ -40,7 +40,13 @@ class PublicWebsiteFetcher
             if ($remaining <= 0) {
                 throw new \RuntimeException('Destination check timed out while following redirects.');
             }
-            $response = Http::withHeaders(['User-Agent' => $userAgent, 'Accept-Encoding' => 'identity'])
+            $headers = ['User-Agent' => $userAgent, 'Accept-Encoding' => 'identity'];
+            // Inspecting our own markup must never create a visitor in the signup funnel.
+            // Re-evaluate the host on every redirect. A prefetch does not execute scripts.
+            if (in_array(strtolower($host), ['sitetospend.com', 'www.sitetospend.com'], true)) {
+                $headers['Purpose'] = 'prefetch';
+            }
+            $response = Http::withHeaders($headers)
                 ->timeout($remaining)->connectTimeout(min($connectTimeout, $remaining))->withOptions([
                     'allow_redirects' => false,
                     'proxy' => '',

@@ -4,10 +4,13 @@ namespace App\Services\Agents;
 
 use App\Models\Competitor;
 use App\Models\Customer;
+use App\Models\KnowledgeBase;
 use App\Prompts\CompetitorDiscoveryPrompt;
+use App\Services\Agents\Concerns\ParsesLlmJson;
+use App\Services\Crawling\PublicWebsiteFetcher;
 use App\Services\GeminiService;
 use App\Services\GoogleSearchService;
-use Illuminate\Support\Facades\Http;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -25,6 +28,8 @@ use Illuminate\Support\Facades\Log;
  */
 class CompetitorDiscoveryAgent
 {
+    use ParsesLlmJson;
+
     protected GeminiService $gemini;
 
     protected GoogleSearchService $searchService;
@@ -54,6 +59,7 @@ class CompetitorDiscoveryAgent
             'competitors_found' => [],
             'competitors_saved' => 0,
             'discovery_methods' => [],
+            'warnings' => [],
             'errors' => [],
         ];
 
@@ -74,7 +80,14 @@ class CompetitorDiscoveryAgent
 
             // Step 3: Try Google Custom Search API first (structured results)
             if ($this->searchService->isConfigured()) {
-                $searchResults = $this->discoverViaSearchAPI($customer, $existingCompetitors);
+                try {
+                    $searchResults = $this->discoverViaSearchAPI($customer, $existingCompetitors);
+                    $results['discovery_methods'][] = 'google_custom_search';
+                } catch (\Throwable $e) {
+                    report($e);
+                    $results['warnings'][] = 'custom_search_unavailable';
+                    $searchResults = [];
+                }
 
                 foreach ($searchResults as $competitorData) {
                     $saved = $this->saveCompetitor($customer, $competitorData);
@@ -83,8 +96,8 @@ class CompetitorDiscoveryAgent
                         $results['competitors_found'][] = $competitorData;
                     }
                 }
-
-                $results['discovery_methods'][] = 'google_custom_search';
+            } else {
+                $results['warnings'][] = 'custom_search_not_configured';
             }
 
             // Step 4: Use Gemini with Google Search grounding for AI-enhanced discovery
@@ -98,6 +111,11 @@ class CompetitorDiscoveryAgent
             }
 
             if (! empty($geminiContext)) {
+                app(AgentTrace::class)->step('competitor_discovery', $results['warnings'] ? 'degraded' : 'started', [
+                    'provider' => 'gemini_grounded_search', 'reason' => $results['warnings'][0] ?? 'enhance_custom_search',
+                    'source' => $knowledgeBaseContent ? 'customer_knowledge_base' : 'website_context',
+                ]);
+                $results['discovery_methods'][] = 'gemini_grounded_search';
                 $aiResults = $this->discoverViaGemini($customer, $geminiContext, $existingCompetitors);
 
                 foreach ($aiResults as $competitorData) {
@@ -108,10 +126,10 @@ class CompetitorDiscoveryAgent
                     }
                 }
 
-                $results['discovery_methods'][] = 'gemini_grounded_search';
             }
 
-            if (empty($results['competitors_found'])) {
+            // A refresh with no new discoveries can still analyse existing competitors.
+            if (empty($results['discovery_methods']) || (! $existingCompetitors && empty($results['competitors_found']))) {
                 $results['errors'][] = 'No competitors discovered through any method';
             }
 
@@ -124,13 +142,18 @@ class CompetitorDiscoveryAgent
 
         } catch (\Throwable $e) {
             report($e);
-            $results['errors'][] = 'Discovery failed: '.$e->getMessage();
+            $results['errors'][] = 'Discovery failed before all sources could be checked.';
             Log::error('CompetitorDiscoveryAgent: Exception', [
                 'customer_id' => $customer->id,
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
             ]);
         }
+
+        app(AgentTrace::class)->step('competitor_discovery', $results['errors'] ? 'failed' : 'completed', [
+            'source' => $results['discovery_methods'], 'added_count' => $results['competitors_saved'],
+            'reason' => $results['errors'] ? 'discovery_incomplete' : ($results['competitors_saved'] ? 'new_competitors' : 'no_new_competitors'),
+        ]);
 
         return $results;
     }
@@ -141,7 +164,7 @@ class CompetitorDiscoveryAgent
     protected function discoverViaSearchAPI(Customer $customer, array $existingCompetitors): array
     {
         $competitors = [];
-        $ourDomain = Competitor::extractDomain($customer->website);
+        $ourDomain = Competitor::extractDomain($customer->website ?? '');
 
         // Build search query based on business type/industry
         $businessType = $customer->business_type ?? $customer->industry ?? 'business';
@@ -150,6 +173,10 @@ class CompetitorDiscoveryAgent
             $businessType,
             $customer->country
         );
+
+        if (isset($searchResults['error'])) {
+            throw new \RuntimeException('Custom Search unavailable. Trying grounded search.');
+        }
 
         foreach ($searchResults['competitors'] ?? [] as $result) {
             $domain = $result['domain'] ?? '';
@@ -189,7 +216,7 @@ class CompetitorDiscoveryAgent
     protected function discoverViaGemini(Customer $customer, string $knowledgeBaseContent, array $existingCompetitors): array
     {
         $competitors = [];
-        $ourDomain = Competitor::extractDomain($customer->website);
+        $ourDomain = Competitor::extractDomain($customer->website ?? '');
 
         // Build the discovery prompt with sitemap context
         $prompt = CompetitorDiscoveryPrompt::build(
@@ -200,60 +227,37 @@ class CompetitorDiscoveryAgent
             $existingCompetitors
         );
 
-        try {
-            // Use Gemini with Google Search grounding enabled
-            $response = $this->gemini->generateContent(
-                $this->config['discovery_model'] ?? config('ai.models.default'),
-                $prompt,
-                [
-                    'temperature' => 0.3, // Lower temperature for more focused results
-                ],
-                null,  // systemInstruction
-                false, // enableThinking
-                true,  // enableGoogleSearch
-            );
+        $response = $this->gemini->generateContent(
+            $this->config['discovery_model'] ?? config('ai.models.default'),
+            $prompt,
+            ['temperature' => 0.3],
+            CompetitorDiscoveryPrompt::getSystemInstruction(),
+            enableGoogleSearch: true,
+            context: ['customer_id' => $customer->id, 'operation' => 'competitor_discovery', 'task_type' => 'research',
+                'require_search_grounding' => true],
+        );
+        if (empty($response['web_source_count'])) {
+            app(AgentTrace::class)->step('search_sources', 'unavailable', ['reason' => 'no_verified_search_response']);
+            throw new \RuntimeException('Grounded search did not supply web sources.');
+        }
+        app(AgentTrace::class)->step('search_sources', 'observed', ['count' => $response['web_source_count']]);
+        $parsed = $this->parseJson($response['text'] ?? '');
+        $candidates = $parsed['competitors'] ?? $parsed;
+        if (! $parsed || ! is_array($candidates) || ! array_is_list($candidates)) {
+            throw new \RuntimeException('Grounded search returned no usable discovery response.');
+        }
 
-            $responseText = $response['text'] ?? '';
-
-            if (empty($responseText)) {
-                Log::warning('CompetitorDiscoveryAgent: Empty Gemini response');
-
-                return [];
+        foreach (array_slice($candidates, 0, $this->config['max_competitors'] ?? 10) as $candidate) {
+            if (! is_array($candidate) || ! is_string($candidate['url'] ?? null)) {
+                continue;
             }
-
-            // Parse the JSON response
-            $parsedData = $this->parseResponse($responseText);
-            $discoveredCompetitors = $parsedData['competitors'] ?? $parsedData;
-
-            foreach ($discoveredCompetitors as $competitorData) {
-                $domain = Competitor::extractDomain($competitorData['url'] ?? '');
-
-                // Skip if it's our own domain or already tracked
-                if ($domain === $ourDomain || in_array($domain, $existingCompetitors)) {
-                    continue;
-                }
-
-                // Skip excluded domains
-                if ($this->isExcludedDomain($domain)) {
-                    continue;
-                }
-
-                $competitorData['domain'] = $domain;
-                $competitorData['discovery_source'] = 'gemini_grounded_search';
-                $competitors[] = $competitorData;
+            $domain = Competitor::extractDomain($candidate['url']);
+            if ($domain === $ourDomain || in_array($domain, $existingCompetitors, true) || $this->isExcludedDomain($domain)) {
+                continue;
             }
-
-            Log::info('CompetitorDiscoveryAgent: Gemini grounded search results', [
-                'customer_id' => $customer->id,
-                'competitors_found' => count($competitors),
-            ]);
-
-        } catch (\Throwable $e) {
-            report($e);
-            Log::error('CompetitorDiscoveryAgent: Gemini search failed', [
-                'customer_id' => $customer->id,
-                'error' => $e->getMessage(),
-            ]);
+            $candidate['domain'] = $domain;
+            $candidate['discovery_source'] = 'gemini_grounded_search';
+            $competitors[] = $candidate;
         }
 
         return $competitors;
@@ -264,15 +268,10 @@ class CompetitorDiscoveryAgent
      */
     protected function getKnowledgeBaseSummary(Customer $customer): string
     {
-        // Get the user's knowledge base content
-        $user = $customer->users()->first();
-
-        if (! $user) {
-            return '';
-        }
-
-        // Get key pages from knowledge base
-        $pages = $user->knowledgeBases()
+        // A user can manage multiple websites. Queue workers have no tenant scope.
+        $pages = KnowledgeBase::where('customer_id', $customer->id)
+            ->where('source_type', 'url')->where('processing_status', 'ready')
+            ->whereNull('excluded_at')->whereNotNull('content')
             ->take(10)
             ->get(['url', 'content']);
 
@@ -327,39 +326,6 @@ class CompetitorDiscoveryAgent
     }
 
     /**
-     * Parse the AI response JSON.
-     */
-    protected function parseResponse(string $responseText): array
-    {
-        // Clean the response
-        $cleaned = trim($responseText);
-
-        // Remove markdown code blocks if present
-        if (str_starts_with($cleaned, '```json')) {
-            $cleaned = substr($cleaned, 7);
-        }
-        if (str_starts_with($cleaned, '```')) {
-            $cleaned = substr($cleaned, 3);
-        }
-        if (str_ends_with($cleaned, '```')) {
-            $cleaned = substr($cleaned, 0, -3);
-        }
-
-        $data = json_decode(trim($cleaned), true);
-
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            Log::warning('CompetitorDiscoveryAgent: Failed to parse JSON response', [
-                'error' => json_last_error_msg(),
-                'response' => substr($responseText, 0, 500),
-            ]);
-
-            return [];
-        }
-
-        return $data;
-    }
-
-    /**
      * Get existing competitor domains for a customer.
      */
     protected function getExistingCompetitorDomains(Customer $customer): array
@@ -393,7 +359,7 @@ class CompetitorDiscoveryAgent
                 return false;
             }
 
-            // Validate URL is reachable (quick HEAD request)
+            // Only the public crawler may follow a URL supplied by a model.
             if (! $this->isUrlReachable($url)) {
                 Log::debug('CompetitorDiscoveryAgent: URL not reachable', ['url' => $url]);
 
@@ -406,7 +372,7 @@ class CompetitorDiscoveryAgent
                 'domain' => $domain,
                 'name' => $data['name'] ?? $domain,
                 'meta_description' => $data['description'] ?? null,
-                'discovery_source' => 'google_search',
+                'discovery_source' => $data['discovery_source'] ?? 'google_search',
                 'messaging_analysis' => [
                     'competition_type' => $data['competition_type'] ?? 'unknown',
                     'why_competitor' => $data['why_competitor'] ?? null,
@@ -433,21 +399,11 @@ class CompetitorDiscoveryAgent
     protected function isUrlReachable(string $url): bool
     {
         try {
-            $response = Http::timeout(5)->head($url);
-
-            return $response->successful() || $response->status() < 500;
+            return app(PublicWebsiteFetcher::class)->get($url)->successful();
         } catch (\Throwable $e) {
             report($e);
-            // Try GET as fallback (some servers don't support HEAD)
-            try {
-                $response = Http::timeout(5)->get($url);
 
-                return $response->successful() || $response->status() < 500;
-            } catch (\Throwable $e) {
-                report($e);
-
-                return false;
-            }
+            return false;
         }
     }
 }

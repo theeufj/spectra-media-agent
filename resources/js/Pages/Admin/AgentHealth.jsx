@@ -1,122 +1,176 @@
-import React from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import SideNav from './SideNav';
 
-const STATUS = {
-    completed:  { label: 'Ran · made changes', cls: 'bg-green-100 text-green-700', dot: 'bg-green-500' },
-    no_op:      { label: 'Ran · no changes',   cls: 'bg-amber-100 text-amber-700', dot: 'bg-amber-400' },
-    attention:  { label: 'Needs attention',    cls: 'bg-orange-100 text-orange-700', dot: 'bg-orange-500' },
-    partial:    { label: 'Ran · some errors',  cls: 'bg-orange-100 text-orange-700', dot: 'bg-orange-500' },
-    failed:     { label: 'Failed',             cls: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
-    never_run:  { label: 'Never ran',          cls: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
+const STATES = {
+    stale:     { label: 'Overdue',    color: 'text-rose-800 bg-rose-50', dot: 'bg-rose-500' },
+    failed:    { label: 'Failed',     color: 'text-red-800 bg-red-50', dot: 'bg-red-600' },
+    attention: { label: 'Attention',  color: 'text-orange-800 bg-orange-50', dot: 'bg-orange-500' },
+    idle:      { label: 'Idle',       color: 'text-amber-800 bg-amber-50', dot: 'bg-amber-400' },
+    waiting:   { label: 'Observing',  color: 'text-blue-800 bg-blue-50', dot: 'bg-blue-500' },
+    healthy:   { label: 'Healthy',    color: 'text-emerald-800 bg-emerald-50', dot: 'bg-emerald-500' },
+    standby:   { label: 'No work due', color: 'text-gray-600 bg-gray-100', dot: 'bg-gray-300' },
 };
 
-const badge = (s) => STATUS[s] || { label: s, cls: 'bg-gray-100 text-gray-600', dot: 'bg-gray-400' };
-
-const ago = (h) => {
-    if (h == null) return 'never';
-    if (h < 1) return `${Math.round(h * 60)}m ago`;
-    if (h < 48) return `${Math.round(h)}h ago`;
-    return `${Math.round(h / 24)}d ago`;
+const RECENT = { finished: 'healthy', completed: 'healthy', no_op: 'waiting', partial: 'attention', failed: 'failed', attention: 'attention' };
+const RESULT = {
+    finished: 'Finished', completed: 'Completed', no_op: 'No action', attention: 'Warning', partial: 'Partial',
+    failed: 'Failed', running: 'Started', no_recent_run: 'No recent result', standby: 'No eligible campaigns',
 };
 
-const Stat = ({ label, value, color }) => (
-    <div className="bg-white rounded-lg shadow p-5">
-        <p className="text-sm font-medium text-gray-500">{label}</p>
-        <p className={`text-3xl font-bold ${color}`}>{value}</p>
-    </div>
-);
+const ago = (hours) => {
+    if (hours == null) return '—';
+    if (hours < 1) return Math.round(hours * 60) + 'm ago';
+    if (hours < 48) return Math.round(hours) + 'h ago';
+    return Math.round(hours / 24) + 'd ago';
+};
+const time = (value) => value && new Date(value).toLocaleString();
+const traces = (row) => {
+    const filters = new URLSearchParams({ job: row.job, days: row.age_hours > 700 ? '90' : '30' });
+    if (row.campaign_id) filters.set('campaign_id', row.campaign_id);
+    if (row.run_id) filters.set('run', row.run_id);
+    if (row.legacy) filters.set('view', 'legacy');
+    return '/admin/agent-observatory?' + filters;
+};
+const badge = (state) => {
+    const style = STATES[state] || STATES.attention;
+    return <span className={'inline-block rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap ' + style.color}>{style.label}</span>;
+};
 
-export default function AgentHealth({ auth, jobs = [] }) {
-    const stale   = jobs.filter(j => j.is_stale).length;
-    const failing = jobs.filter(j => j.last_status === 'failed' || j.last_status === 'never_run').length;
-    const idle    = jobs.filter(j => j.no_op_streak >= 3 && !j.is_stale).length;
-    const healthy = jobs.filter(j => !j.is_stale && j.last_status !== 'failed' && j.last_status !== 'never_run').length;
+function issueText(row) {
+    if (row.incident === 'missing_outcome' || (row.is_stale && !row.expected_gap)) return row.note;
+    if (row.is_stale) return 'No check in the past ' + row.expected_gap + 'h';
+    const count = row.unresolved_streak;
+    return [row.note, count + (count === 1 ? ' affected run' : ' consecutive affected runs')].filter(Boolean).join(' · ');
+}
+
+export default function AgentHealth({ auth, jobs = [], issues = [], closed = [], last_scan, scan_late }) {
+    const [filter, setFilter] = useState('');
+    const visible = filter ? jobs.filter(j => j.health === filter) : jobs;
 
     return (
         <AuthenticatedLayout user={auth.user} contained={false}>
             <Head title="Automation Health — Admin" />
-            <div className="flex min-h-screen bg-gray-50">
+            <div className="flex min-h-screen flex-col bg-gray-50 lg:flex-row">
                 <SideNav />
-                <main className="min-w-0 flex-1 max-w-6xl p-6 lg:p-8">
-                    <div className="flex items-center justify-between mb-6">
+                <main className="w-full min-w-0 max-w-7xl space-y-5 px-4 py-7 lg:p-8">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                            <h1 className="text-2xl font-bold text-gray-900">Automation Health</h1>
-                            <p className="text-sm text-gray-500 mt-1">
-                                Every scheduled optimization job leaves a run trace. Stale or failing jobs surface here instead of failing silently.
+                            <h1 className="text-2xl font-bold text-gray-950">Automation Health</h1>
+                            <p role="status" className={'mt-1 text-sm ' + (scan_late ? 'font-semibold text-red-700' : 'text-gray-600')}>
+                                {scan_late && 'Watchdog check overdue or unavailable. '}
+                                {last_scan && 'Last scan ' + time(last_scan)}
                             </p>
                         </div>
-                        <button
-                            onClick={() => router.reload({ only: ['jobs'] })}
-                            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50"
-                        >
-                            ↻ Refresh
-                        </button>
+                        <div className="flex gap-2">
+                            <Link href="/admin/agent-observatory" className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-semibold text-white">Agent Observatory</Link>
+                            <button type="button" onClick={() => router.reload()} className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800">Refresh</button>
+                        </div>
                     </div>
 
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                        <Stat label="Healthy" value={healthy} color="text-green-600" />
-                        <Stat label="Stale (not running)" value={stale} color={stale ? 'text-red-600' : 'text-gray-900'} />
-                        <Stat label="Failing" value={failing} color={failing ? 'text-red-600' : 'text-gray-900'} />
-                        <Stat label="Idle (3+ no-op runs)" value={idle} color={idle ? 'text-amber-600' : 'text-gray-900'} />
-                    </div>
+                    <section aria-label="Job health" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+                        {Object.entries(STATES).map(([state, style]) => (
+                            <button key={state} type="button" aria-pressed={filter === state}
+                                aria-label={style.label + ' ' + jobs.filter(j => j.health === state).length}
+                                onClick={() => setFilter(filter === state ? '' : state)}
+                                className={'rounded-xl border border-gray-200 bg-white p-3 text-left shadow-sm hover:border-gray-400 ' + (filter === state ? 'ring-2 ring-brand-primary' : '')}>
+                                <span className="flex items-center gap-1.5 text-xs font-medium text-gray-600">
+                                    <span className={'h-2 w-2 rounded-full ' + style.dot} />{style.label}
+                                </span>
+                                <span className="mt-1 block text-2xl font-bold tabular-nums text-gray-950">{jobs.filter(j => j.health === state).length}</span>
+                            </button>
+                        ))}
+                    </section>
 
-                    <div className="bg-white rounded-lg shadow overflow-hidden">
+                    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                        <div className="px-5 py-4">
+                            <h2 className="font-semibold text-gray-950">Current issues ({issues.length})</h2>
+                            <p className="mt-1 text-sm text-gray-600">The watchdog requests one admin alert per overdue check, missing outcome or streak of three unresolved runs. Delivery depends on notification settings.</p>
+                        </div>
+                        {issues.length === 0 && <p className="px-5 pb-4 text-sm text-gray-600">No current warnings or missed checks detected.</p>}
+                        <ul className="max-h-96 overflow-y-auto">
+                            {issues.map(row => (
+                                <li key={row.job + row.scope} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-5 py-3 text-sm">
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {badge(row.health)}
+                                            <span className="break-all font-medium text-gray-900">{row.job}</span>
+                                            {row.scope && <span className="text-gray-600">{row.scope}</span>}
+                                        </div>
+                                        <p className="mt-1 text-gray-600">{issueText(row)}</p>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        <span title={time(row.escalated_at)} className="text-xs text-gray-600">
+                                            {row.escalated_at ? 'Escalation attempted' : row.escalate ? 'Due for escalation' : 'Monitoring'}
+                                        </span>
+                                        <Link href={traces(row)} className="font-semibold text-brand-primary hover:underline">Inspect traces</Link>
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                        {closed.length > 0 && (
+                            <details className="border-t border-gray-200 px-5 py-3 text-sm">
+                                <summary className="cursor-pointer font-semibold text-gray-800">Recently closed ({closed.length})</summary>
+                                <p className="mt-2 text-xs text-gray-500">An alert closes when the condition clears or the check no longer applies.</p>
+                                {closed.map(row => (
+                                    <div key={row.id} className="mt-2 flex flex-wrap justify-between gap-2">
+                                        <Link className="break-all text-brand-primary hover:underline" href={traces(row)}>
+                                            {row.job}{row.campaign_id ? ' · Campaign ' + row.campaign_id : ''} · {row.reason.replaceAll('_', ' ')}
+                                        </Link>
+                                        <span className="text-gray-500">{time(row.started)} – {time(row.closed)}</span>
+                                    </div>
+                                ))}
+                            </details>
+                        )}
+                    </section>
+
+                    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                        <div className="px-5 py-4">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <h2 className="font-semibold text-gray-950">Job types ({visible.length})</h2>
+                                {filter && <button type="button" className="text-sm text-brand-primary hover:underline" onClick={() => setFilter('')}>Show all jobs</button>}
+                            </div>
+                            <p className="mt-1 text-sm text-gray-600">Each job appears once, using its most serious current result. Idle means at least three no-action runs without a known wait. A completed check can simply mean that work was queued.</p>
+                        </div>
                         <div className="overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
-                                <thead className="bg-gray-50">
-                                    <tr>
-                                        {['Job', 'Last run', 'Status', 'Changes', 'Errors', 'Scope', 'Recent'].map((h, i) => (
-                                            <th key={h} className={`px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider ${i >= 3 && i <= 4 ? 'text-right' : 'text-left'}`}>{h}</th>
-                                        ))}
-                                    </tr>
+                            <table className="min-w-full divide-y divide-gray-200 text-left text-sm" aria-label="Job results">
+                                <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wide text-gray-600">
+                                    <tr>{['Job / scope', 'Health', 'Latest result', 'Warnings', 'Errors', 'Recent runs'].map(h => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
-                                    {jobs.length === 0 && (
-                                        <tr><td colSpan={7} className="px-4 py-8 text-center text-sm text-gray-500">No runs recorded yet — jobs will appear here after their next scheduled run.</td></tr>
-                                    )}
-                                    {jobs.map((j) => {
-                                        const b = badge(j.last_status);
-                                        return (
-                                            <tr key={j.job} className={j.is_stale ? 'bg-red-50' : ''}>
-                                                <td className="px-4 py-3">
-                                                    <div className="font-medium text-gray-900 text-sm">{j.job}</div>
-                                                    {j.note && <div className="text-xs text-gray-500 truncate max-w-xs">{j.note}</div>}
-                                                </td>
-                                                <td className="px-4 py-3 text-sm">
-                                                    <span className={j.is_stale ? 'text-red-600 font-medium' : 'text-gray-600'}>{ago(j.age_hours)}</span>
-                                                    {j.is_stale && j.expected_gap && (
-                                                        <div className="text-xs text-red-500">expected every ~{j.expected_gap}h</div>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${b.cls}`}>
-                                                        <span className={`w-1.5 h-1.5 rounded-full ${b.dot}`} />
-                                                        {b.label}
-                                                    </span>
-                                                    {j.no_op_streak >= 3 && j.last_status === 'no_op' && (
-                                                        <div className="text-xs text-amber-600 mt-1">{j.no_op_streak} runs with no changes</div>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3 text-right text-sm font-medium text-gray-900">{j.actions}</td>
-                                                <td className={`px-4 py-3 text-right text-sm font-medium ${j.errors > 0 ? 'text-red-600' : 'text-gray-500'}`}>{j.errors}</td>
-                                                <td className="px-4 py-3 text-sm text-gray-500">{j.scope || '—'}</td>
-                                                <td className="px-4 py-3">
-                                                    <div className="flex items-center gap-1">
-                                                        {(j.recent || []).slice().reverse().map((r, i) => (
-                                                            <span key={i} title={`${r.status} · ${r.actions} changes · ${r.errors} errors`}
-                                                                className={`w-2.5 h-2.5 rounded-sm ${badge(r.status).dot}`} />
-                                                        ))}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
+                                    {visible.map(j => (
+                                        <tr key={j.job}>
+                                            <td className="px-4 py-3">
+                                                <Link className="font-medium text-gray-900 hover:underline" href={traces(j)}>{j.job}</Link>
+                                                <div className="mt-1 text-xs text-gray-500">
+                                                    {[j.scope, j.campaign_count > 1 ? j.campaign_count + ' campaigns checked for health' : '',
+                                                        j.expected_gap ? 'Max gap ' + j.expected_gap + 'h' : j.health === 'standby' ? '' : 'No fixed deadline'].filter(Boolean).join(' · ')}
+                                                </div>
+                                            </td>
+                                            <td className="px-4 py-3">{badge(j.health)}
+                                                {j.note && <p className="mt-1 min-w-32 text-xs text-gray-600">{j.note}</p>}
+                                            </td>
+                                            <td className="px-4 py-3 text-gray-700" title={time(j.last_run_at)}>
+                                                {RESULT[j.last_status] || j.last_status}
+                                                <span className="block text-xs text-gray-500">{ago(j.age_hours)}</span>
+                                            </td>
+                                            <td className="px-4 py-3 tabular-nums">{j.warnings ?? '—'}</td>
+                                            <td className="px-4 py-3 tabular-nums">{j.errors ?? '—'}</td>
+                                            <td className="px-4 py-3">
+                                                <div className="flex gap-1">
+                                                    {[...(j.recent || [])].reverse().map((r, i) => (
+                                                        <span key={i} title={[time(r.at), RESULT[r.status] || r.status].join(' · ')}
+                                                            className={'h-3 w-2 rounded-sm ' + (STATES[RECENT[r.status]] || STATES.standby).dot} />
+                                                    ))}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
                                 </tbody>
                             </table>
                         </div>
-                    </div>
+                    </section>
                 </main>
             </div>
         </AuthenticatedLayout>

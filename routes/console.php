@@ -141,10 +141,9 @@ Schedule::job(new RunStrategicDiagnosis)->everySixHours()->withoutOverlapping()-
 // Performance anomaly detection — intra-day CTR/CPC/CVR/delivery alerts
 Schedule::job(new RunPerformanceAnomalyCheck)->everyFourHours()->withoutOverlapping()->onFailure(notifyAdminOnFailure('RunPerformanceAnomalyCheck'));
 
-// Automation health monitor — alerts admins when an optimization job goes stale or
-// starts failing (reads the agent_runs trace). Backstop against silent failures.
+// Launch evidence and the per-campaign watchdog. Dispatch only, with checks performed on workers.
 Schedule::job(new \App\Jobs\MonitorLaunchEvidence)->hourly()->withoutOverlapping();
-Schedule::job(new \App\Jobs\MonitorAgentHealth)->everySixHours()->withoutOverlapping()->onFailure(notifyAdminOnFailure('MonitorAgentHealth'));
+Schedule::job(new \App\Jobs\MonitorAgentHealth)->everyFifteenMinutes()->withoutOverlapping()->onFailure(notifyAdminOnFailure('MonitorAgentHealth'));
 
 // Auto-start A/B tests — create headline split tests for live strategies with no active test
 Schedule::job(new AutoStartABTests)->dailyAt('05:30')->withoutOverlapping()->onFailure(notifyAdminOnFailure('AutoStartABTests'));
@@ -331,6 +330,7 @@ Schedule::command('model:prune', [
     '--model' => [
         \App\Models\ExceptionLog::class,
         \App\Models\AgentRun::class,
+        \App\Models\AgentExecution::class,
         \App\Models\AgentActivity::class,
         \App\Models\FeatureUsageDaily::class,
         \App\Models\SignupFunnelJourney::class,
