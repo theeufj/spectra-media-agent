@@ -8,9 +8,11 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\Strategy;
 use App\Services\Analytics\AccountReadiness;
+use App\Services\Analytics\StrategyFailureReview;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class AccountReadinessTest extends TestCase
@@ -248,7 +250,7 @@ class AccountReadinessTest extends TestCase
 
         (new AccountReadiness)->report();
 
-        // Four aggregate queries regardless of account count. Fifteen accounts
+        // A fixed number of queries regardless of account count. Fifteen accounts
         // would forgive an N+1; the point of measuring adoption is that the
         // number grows.
         $this->assertLessThanOrEqual(6, $queries, "the report scales per account ({$queries} queries for 20)");
@@ -279,5 +281,126 @@ class AccountReadinessTest extends TestCase
         $facts = DB::table('agent_steps')->where('campaign_id', $draft->id)->where('event', 'strategy_generation')->sole();
         $this->assertSame('draft', json_decode($facts->evidence, true)['status']);
         $this->assertStringNotContainsString('private error', $facts->evidence);
+    }
+
+    private function expiredDraft(Customer $customer, array $overrides = []): Campaign
+    {
+        return Campaign::factory()->create([
+            'customer_id' => $customer->id,
+            'status' => 'draft',
+            'created_at' => now()->subDays(40),
+            'updated_at' => now()->subDays(30),
+            'start_date' => now()->subDays(40),
+            'end_date' => now()->subDays(4),
+            'strategy_generation_error' => 'private provider error',
+            ...$overrides,
+        ]);
+    }
+
+    private function servingCampaign(Customer $customer): Campaign
+    {
+        $live = Campaign::factory()->create([
+            'customer_id' => $customer->id,
+            'created_at' => now()->subDays(20),
+            'status' => 'active',
+            'platform_status' => 'ENABLED',
+            'primary_status' => 'ELIGIBLE',
+            'last_checked_at' => now(),
+            'placement_statuses' => ['checked_at' => now()->subHour()->toIso8601String()],
+        ]);
+        Strategy::factory()->create(['campaign_id' => $live->id, 'deployment_status' => 'active']);
+
+        return $live;
+    }
+
+    public function test_an_expired_untouched_failed_draft_is_retained_and_traced_without_stalling_a_newer_serving_account(): void
+    {
+        $customer = $this->readyish();
+        $draft = $this->expiredDraft($customer);
+        $live = $this->servingCampaign($customer);
+        $original = $draft->fresh()->getRawOriginal();
+
+        $report = (new AccountReadiness)->report();
+        $this->assertSame(1, $report['summary']['ready']);
+        $this->assertSame($customer->uuid, $report['accounts'][0]['uuid']);
+        $this->assertSame([], $report['blocker_counts']);
+        $this->assertStringNotContainsString('private provider error', json_encode($report));
+
+        (new MonitorAccountReadiness)->handle(new AccountReadiness);
+        $run = AgentRun::where('job', 'MonitorAccountReadiness')->sole();
+        $this->assertSame(0, $run->warnings);
+        $this->assertSame(1, $run->details['strategy_failures']['historical']);
+        $this->assertSame(0, $run->details['strategy_failures']['outstanding']);
+        $step = DB::table('agent_steps')->where('campaign_id', $draft->id)->where('event', 'strategy_generation')->sole();
+        $evidence = json_decode($step->evidence, true);
+        $this->assertSame('historical', $step->status);
+        $this->assertSame('expired_draft_newer_campaign_serving', $evidence['reason']);
+        $this->assertSame('exclude_from_account_blockers', $evidence['action']);
+        $this->assertSame($live->id, $evidence['observed']['campaign_id']);
+        $this->assertSame('ELIGIBLE', $evidence['observed']['status']);
+        $this->assertSame($live->placement_statuses['checked_at'], $evidence['observed']['checked_at']);
+        $this->assertStringNotContainsString('private provider error', $step->evidence);
+        $this->assertDatabaseMissing('agent_steps', ['event' => 'strategy_generation', 'campaign_id' => $live->id]);
+        $this->assertSame($original, $draft->fresh()->getRawOriginal());
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_joint_review_keeps_actionable_failures_and_only_traces_the_requested_customer(): void
+    {
+        // The 18th has ended in UTC but remains the local day in Los Angeles.
+        $this->travelTo('2026-12-19 01:30:00 UTC');
+        $customer = $this->readyish(['timezone' => 'America/Los_Angeles']);
+        $other = $this->expiredDraft($this->readyish());
+        $historical = $this->expiredDraft($customer);
+        $live = $this->servingCampaign($customer);
+        $failures = [];
+        foreach ([
+            ['updated_at' => now()->subDay()],
+            ['status' => 'active'],
+            ['pending_admin_deployment_at' => now()->subMonth()],
+            ['google_ads_campaign_id' => '12345'],
+            ['end_date' => '2026-12-18'],
+            ['updated_at' => $live->created_at],
+        ] as $attributes) {
+            $failures[] = $this->expiredDraft($customer, $attributes);
+        }
+        $partial = $this->expiredDraft($customer);
+        Strategy::factory()->create(['campaign_id' => $partial->id]);
+        $failures[] = $partial;
+
+        $report = (new AccountReadiness)->report();
+        $account = collect($report['accounts'])->firstWhere('id', $customer->id);
+        $this->assertSame('stalled', $account['severity']);
+        $this->assertSame('7 campaign(s)', collect($account['blockers'])->firstWhere('key', 'strategy_failed')['detail']);
+        $this->assertSame(['historical' => 1, 'outstanding' => 7], app(StrategyFailureReview::class)->reviewCustomer($customer->id));
+        $this->assertDatabaseHas('agent_steps', ['campaign_id' => $historical->id, 'status' => 'historical']);
+        foreach ($failures as $campaign) {
+            $this->assertDatabaseHas('agent_steps', ['campaign_id' => $campaign->id, 'status' => 'attention']);
+        }
+        $this->assertDatabaseMissing('agent_steps', ['campaign_id' => $other->id, 'event' => 'strategy_generation']);
+        $this->assertContains('strategy_failed', $this->blockerKeys($other->customer_id));
+    }
+
+    public function test_automatic_recheck_requires_current_delivery_evidence_and_reopens_if_it_lapses(): void
+    {
+        $customer = $this->readyish();
+        $this->expiredDraft($customer);
+        $live = $this->servingCampaign($customer);
+        $review = app(StrategyFailureReview::class);
+        $this->assertSame(1, $review->reviewCustomer($customer->id)['historical']);
+
+        $live->forceFill(['placement_statuses' => ['checked_at' => 'now']])->save();
+        $this->assertContains('strategy_failed', $this->blockerKeys($customer->id));
+        $live->forceFill(['placement_statuses' => ['checked_at' => now()->subHours(4)->toIso8601String()]])->save();
+        $this->assertContains('strategy_failed', $this->blockerKeys($customer->id));
+        $live->forceFill(['placement_statuses' => ['checked_at' => now()->toIso8601String()], 'primary_status' => 'PENDING'])->save();
+        $this->assertSame(1, $review->reviewCustomer($customer->id)['outstanding']);
+        $live->update(['primary_status' => 'ELIGIBLE', 'spend_safety_hold' => ['reason' => 'uncertain_budget']]);
+        $this->assertSame(1, $review->reviewCustomer($customer->id)['outstanding']);
+        $live->update(['spend_safety_hold' => null]);
+        $live->strategies()->update(['deployment_error' => 'deployment problem']);
+        $this->assertContains('strategy_failed', $this->blockerKeys($customer->id));
+        $this->assertContains('deploy_failed', $this->blockerKeys($customer->id));
     }
 }

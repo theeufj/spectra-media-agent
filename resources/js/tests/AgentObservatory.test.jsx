@@ -27,3 +27,22 @@ it('shows evidence, origin and explicit unconfirmed impact, with read-only filte
     expect(router.get).toHaveBeenCalledWith('/admin.agent-observatory',{ days:1,view:'writes' },expect.any(Object));
     vi.unstubAllGlobals();
 });
+
+it('shows staged choices, a separate draft and the measured Google rating without suggesting publication', () => {
+    vi.stubGlobal('route', name => '/' + name);
+    const focus = { run_id:'def', job:'ReviewCampaignFindings', status:'attention', attempt:1, origin:'schedule', campaign_id:15, started_at:'2026-12-18 13:00:00' };
+    const metrics = { runs:1, statuses:{}, writes:{verified:0,recorded:0,scheduled_verified:0}, incidents:{active_in_window:0,resolved:0,overdue:0}, trials:{measured:0}, open:[], ai:{calls:0,scoped:0,linked:0}, by_agent:[] };
+    const timeline = [
+        { id:1, event:'strategy_generation', status:'historical', campaign_id:1, evidence:{until:'2026-12-10',observed:{campaign_id:15}} },
+        { id:2, event:'search_copy_suggestions', status:'staged', evidence:{source:'reviewed_draft'}, suggestions:{headlines:['Preview an ad']} },
+        { id:3, event:'strength_follow_up', status:'observed', evidence:{reason:'original_copy_unchanged',before:'POOR',observed:'POOR',review_run:'review'} },
+    ];
+    render(<AgentObservatory filters={{days:1, view:'all'}} period={{until:'2026-12-18T13:02:00Z'}} jobs={[focus.job]} metrics={metrics} runs={[focus]} focus={focus} timeline={timeline} related={[]} />);
+    expect(screen.getByText(/Campaign #15 is serving/)).toBeVisible();
+    expect(screen.getByText('Preview an ad')).toBeVisible();
+    expect(screen.getByText(/existing ad remains unchanged/)).toBeVisible();
+    expect(screen.getByText(/This check found POOR/)).toBeVisible();
+    fireEvent.click(screen.getByText('Open original review'));
+    expect(router.get).toHaveBeenCalledWith('/admin.agent-observatory',expect.objectContaining({run:'review'}),expect.any(Object));
+    vi.unstubAllGlobals();
+});

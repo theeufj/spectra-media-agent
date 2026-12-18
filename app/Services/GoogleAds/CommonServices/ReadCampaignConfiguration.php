@@ -126,6 +126,21 @@ class ReadCampaignConfiguration extends BaseGoogleAdsService
         return $this->rows($customerId, "SELECT campaign.id, campaign_asset.asset, asset.final_urls, asset.sitelink_asset.link_text FROM campaign_asset WHERE campaign_asset.campaign = '{$campaign}' AND campaign_asset.field_type = 'SITELINK' AND campaign_asset.status = 'ENABLED'");
     }
 
+    /** Include paused and unreviewed links to avoid proposing duplicates, even at zero impressions. */
+    public function campaignTextAssets(string $account, string $resource): array
+    {
+        if ($this->customer?->cleanGoogleCustomerId() !== $account || ! ctype_digit($account)
+            || ! preg_match('#^customers/'.$account.'/campaigns/\d+$#D', $resource)) {
+            throw new \InvalidArgumentException('Invalid Google campaign resource or account scope.');
+        }
+
+        return $this->rows($account, "SELECT campaign.resource_name, campaign_asset.field_type, campaign_asset.status,
+            campaign_asset.primary_status, asset.callout_asset.callout_text,
+            asset.structured_snippet_asset.header
+            FROM campaign_asset WHERE campaign.resource_name = '{$resource}'
+            AND campaign_asset.field_type IN ('CALLOUT', 'STRUCTURED_SNIPPET') AND campaign_asset.status != 'REMOVED'");
+    }
+
     public function read(string $customerId, string $campaign): array
     {
         if (! preg_match('#^customers/'.preg_quote($customerId, '#').'/campaigns/\d+$#', $campaign)) {

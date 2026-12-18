@@ -3,6 +3,7 @@
 namespace App\Services\Analytics;
 
 use App\Models\Campaign;
+use App\Models\Strategy;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -50,7 +51,7 @@ class AccountReadiness
             ->whereNull('deleted_at')
             ->where('is_sandbox', false)
             ->select([
-                'id', 'name', 'created_at',
+                'id', 'uuid', 'name', 'created_at',
                 'google_ads_customer_id', 'facebook_ads_account_id',
                 'microsoft_ads_customer_id', 'linkedin_ads_account_id',
                 'google_ads_link_status', 'google_ads_link_requested_at',
@@ -62,6 +63,7 @@ class AccountReadiness
         $ids = $customers->pluck('id')->all();
 
         $campaigns = $this->campaignFacts($ids);
+        $failures = app(StrategyFailureReview::class)->forCustomers($ids);
         $credits = $this->creditFacts($ids);
         $seats = $this->seatCounts($ids);
 
@@ -71,10 +73,14 @@ class AccountReadiness
             $facts = $campaigns[$customer->id] ?? null;
             $credit = $credits[$customer->id] ?? null;
 
-            $blockers = $this->blockersFor($customer, $facts, $credit);
+            $strategyFailures = $failures[$customer->id] ?? [];
+            $outstanding = count(array_filter($strategyFailures, static fn ($failure) => $failure['observed'] === null));
+            $blockers = $this->blockersFor($customer, $facts, $credit, $outstanding);
 
             $accounts[] = [
                 'id' => $customer->id,
+                'uuid' => $customer->uuid,
+                'strategy_failures' => $strategyFailures,
                 'name' => $customer->name,
                 'signed_up' => (string) $customer->created_at,
                 'age_days' => (int) now()->diffInDays($customer->created_at),
@@ -98,7 +104,7 @@ class AccountReadiness
     /**
      * @return list<array{key: string, label: string, severity: string, detail: ?string}>
      */
-    private function blockersFor(object $customer, ?object $facts, ?object $credit): array
+    private function blockersFor(object $customer, ?object $facts, ?object $credit, int $outstanding): array
     {
         $blockers = [];
 
@@ -147,10 +153,10 @@ class AccountReadiness
         if ($total === 0) {
             $blockers[] = $this->blocker('no_campaigns', 'No campaign ever created', self::SEVERITY_STALLED);
         } else {
-            if ((int) ($facts->strategy_failed ?? 0) > 0) {
+            if ($outstanding > 0) {
                 $blockers[] = $this->blocker(
                     'strategy_failed', 'Strategy generation failed', self::SEVERITY_STALLED,
-                    "{$facts->strategy_failed} campaign(s)",
+                    "{$outstanding} campaign(s)",
                 );
             }
 
@@ -227,6 +233,7 @@ class AccountReadiness
 
         $serving = Campaign::SERVING_PRIMARY_STATUSES;
         $placeholders = implode(',', array_fill(0, count($serving), '?'));
+        $deployed = implode(',', array_fill(0, count(Strategy::DEPLOYED_STATUSES), '?'));
         $idList = implode(',', array_map('intval', $ids));
         $stuckBefore = now()->subHours(self::STRATEGY_STUCK_HOURS)->toDateTimeString();
 
@@ -236,7 +243,6 @@ class AccountReadiness
                 ca.customer_id,
                 COUNT(*)                                                         AS total,
                 COUNT(*) FILTER (WHERE ca.primary_status IN ({$placeholders}))   AS serving,
-                COUNT(*) FILTER (WHERE ca.strategy_generation_error IS NOT NULL) AS strategy_failed,
                 COUNT(*) FILTER (
                     WHERE ca.strategy_generation_started_at IS NOT NULL
                       AND ca.strategy_generation_completed_at IS NULL
@@ -247,7 +253,7 @@ class AccountReadiness
                                                                                  AS active_unreconciled,
                 COUNT(*) FILTER (WHERE EXISTS (
                     SELECT 1 FROM strategies s
-                    WHERE s.campaign_id = ca.id AND s.deployment_status IN ('deployed','verified')
+                    WHERE s.campaign_id = ca.id AND s.deployment_status IN ({$deployed})
                 ))                                                               AS deployed,
                 COUNT(*) FILTER (WHERE EXISTS (
                     SELECT 1 FROM strategies s
@@ -257,7 +263,7 @@ class AccountReadiness
             WHERE ca.customer_id IN ({$idList})
             GROUP BY ca.customer_id
             SQL,
-            [...$serving, $stuckBefore],
+            [...$serving, $stuckBefore, ...Strategy::DEPLOYED_STATUSES],
         ))->keyBy('customer_id');
     }
 

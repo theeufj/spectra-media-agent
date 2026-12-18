@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AgentActivity;
+use App\Services\GoogleAds\GoogleFindingReview;
 use App\Services\Observatory\AgentEffectiveness;
 use App\Services\Observatory\Evidence;
 use Carbon\CarbonImmutable;
@@ -50,7 +52,7 @@ final class AgentObservatoryController extends Controller
                     DB::table('agent_steps')->select('run_id')
                         ->when($campaign, fn ($q) => $q->where('campaign_id', $campaign))
                         ->whereIn('event', $view === 'writes' ? ['write_intent', 'platform_write', 'deployment_submission', 'platform_readback'] :
-                            ['trial_outcome', 'reach_recovery_verified', 'bounded_expansion_rolled_back', 'creative_comparison', 'competitive_outcome'])));
+                            ['strength_follow_up', 'sitelink_policy', 'strategy_generation', 'trial_outcome', 'reach_recovery_verified', 'bounded_expansion_rolled_back', 'creative_comparison', 'competitive_outcome'])));
         }
         $jobs = (clone $query)->select('job')->distinct()->orderBy('job')->pluck('job');
         $rows = $query->when($filters['job'] ?? null, fn ($q, $job) => $q->where('job', $job))
@@ -88,6 +90,27 @@ final class AgentObservatoryController extends Controller
 
                     return $step;
                 });
+            // Fetch staged public-facing text separately, only for the selected run and receipt.
+            // Never add copy, generation prompts or raw provider responses to the trace evidence.
+            $proposals = $timeline->whereIn('event', [GoogleFindingReview::COPY, GoogleFindingReview::EXTENSIONS])
+                ->where('status', 'staged');
+            if ($proposals->isNotEmpty()) {
+                $receipts = AgentActivity::where('run_id', $selected)->where('status', 'staged')
+                    ->whereIn('id', $proposals->pluck('evidence.receipt_id')->filter(fn ($id) => is_int($id)))
+                    ->get()->keyBy('id');
+                foreach ($proposals as $step) {
+                    $receipt = $receipts->get($step->evidence['receipt_id'] ?? null);
+                    if ($receipt && $receipt->campaign_id === $step->campaign_id && $receipt->action === $step->event) {
+                        $draft = $receipt->details['draft_assets'] ?? [];
+                        $snippet = $draft['structured_snippet'] ?? [];
+                        $step->suggestions = collect([
+                            'headlines' => $draft['headlines'] ?? [], 'descriptions' => $draft['descriptions'] ?? [],
+                            'callouts' => $draft['callouts'] ?? [], 'snippet' => [$snippet['header'] ?? null, ...($snippet['values'] ?? [])],
+                        ])->map(fn ($items) => array_values(array_filter($items, fn ($v) => is_string($v) && mb_strlen($v) <= 90)))
+                            ->filter()->all();
+                    }
+                }
+            }
             // Hourly checks are separate scheduled roots. The immutable trial start and campaign
             // identify follow-up observations without claiming these were children of the first job.
             $trial = $timeline->first(fn ($step) => ! empty($step->evidence['trial_id']) && $step->campaign_id);
