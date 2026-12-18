@@ -268,4 +268,16 @@ class AccountReadinessTest extends TestCase
         $this->assertSame(1, $run->details['summary']['blocked']);
         $this->assertNotEmpty($run->details['blocked_accounts']);
     }
+
+    public function test_an_unresolved_draft_only_marks_the_affected_campaign(): void
+    {
+        $account = $this->readyish();
+        $draft = Campaign::factory()->create(['customer_id' => $account->id, 'status' => 'draft', 'strategy_generation_error' => 'private error']);
+        $active = Campaign::factory()->create(['customer_id' => $account->id, 'status' => 'active', 'strategy_generation_error' => null]);
+        (new MonitorAccountReadiness)->handle(new AccountReadiness);
+        $this->assertDatabaseMissing('agent_steps', ['event' => 'strategy_generation', 'campaign_id' => $active->id]);
+        $facts = DB::table('agent_steps')->where('campaign_id', $draft->id)->where('event', 'strategy_generation')->sole();
+        $this->assertSame('draft', json_decode($facts->evidence, true)['status']);
+        $this->assertStringNotContainsString('private error', $facts->evidence);
+    }
 }

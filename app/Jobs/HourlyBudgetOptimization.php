@@ -98,7 +98,7 @@ class HourlyBudgetOptimization implements ShouldQueue
 
                 app(\App\Services\Observatory\AgentTrace::class)->step('budget_review', $budgetErrors ? 'failed' : ($adjustments ? 'completed' : 'no_op'),
                     ['actions_taken' => count($adjustments), 'errors' => count($budgetErrors),
-                        'reason' => $results['reason'] ?? $results['skipped_reason'] ?? null], $campaign->id);
+                        'reason' => $results['read_only_reason'] ?? $results['reason'] ?? $results['skipped_reason'] ?? ($budgetErrors ? 'budget_review_failed' : ($adjustments ? 'budget_change_confirmed' : 'no_adjustment_proposed'))], $campaign->id);
                 $summary['campaigns_processed']++;
             } catch (\Throwable $e) {
                 // Surface in the admin exception dashboard; the batch continues.

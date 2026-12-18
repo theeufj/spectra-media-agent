@@ -19,6 +19,7 @@ use App\Services\Deployment\DeploymentVerifier;
 use App\Services\GoogleAds\ReconcileCampaignConversionGoals;
 use App\Services\GoogleAds\ReconcileSearchAudienceObservation;
 use App\Services\Notifications\GoogleReadinessAlertEligibility;
+use App\Services\Observatory\AgentTrace;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -66,8 +67,10 @@ class CheckGoogleCampaignReadiness implements ShouldBeUniqueUntilProcessing, Sho
 
     public function handle(QualityScoreImprovementAgent $strengthAgent, DeploymentVerifier $verifier): void
     {
+        $trace = app(AgentTrace::class);
         $lock = Cache::lock('google-readiness:campaign:'.$this->campaignId, 650);
         if (! $lock->get()) {
+            $trace->step('google_readiness', 'skipped', ['reason' => 'campaign_lock_busy'], $this->campaignId);
             if ($this->afterActivation && $this->attempts() < $this->tries) {
                 $this->release($this->attempts() === 1 ? 60 : 300);
             }
@@ -80,6 +83,8 @@ class CheckGoogleCampaignReadiness implements ShouldBeUniqueUntilProcessing, Sho
             // Resolve after acquiring the lock: queued eligibility can be stale.
             $campaign = Campaign::with(['customer', 'strategies'])->find($this->campaignId);
             if (! $campaign || ! $campaign->customer) {
+                $trace->step('google_readiness', 'skipped', ['reason' => 'campaign_or_account_missing'], $this->campaignId);
+
                 return;
             }
             foreach ($campaign->strategies->sortBy('id') as $strategy) {
@@ -93,6 +98,18 @@ class CheckGoogleCampaignReadiness implements ShouldBeUniqueUntilProcessing, Sho
                 try {
                     $snapshot = $this->checkStrategy($campaign, $strategy, $resource, $strengthAgent, $verifier);
                     $this->persist($strategy, $snapshot);
+                    // Preserve the findings even when the identical customer alert is deduplicated.
+                    $codes = array_values(array_unique(array_column([...$snapshot['errors'], ...$snapshot['issues']], 'code')));
+                    $trace->step('google_readiness', $snapshot['status'], [
+                        'strategy_id' => $strategy->id, 'resource_id' => $snapshot['campaign_resource'] ?? null,
+                        'reason' => $codes[0] ?? $snapshot['skip_reason'] ?? $snapshot['status'],
+                        'issue_code' => $codes, 'blocked_reason' => $snapshot['skip_reason'] ?? null,
+                        'result' => [
+                            ['operation' => 'conversion_goals', 'status' => $snapshot['conversion_goals']['status'] ?? 'unknown'],
+                            ['operation' => 'audience_observation', 'status' => $snapshot['audience_observation']['status'] ?? 'unknown'],
+                            ['operation' => 'ad_strength', 'verified' => $snapshot['ad_strength']['verified'] ?? false],
+                        ],
+                    ], $campaign->id);
                     $actions += count($snapshot['conversion_goals']['actions'] ?? []) + count($snapshot['audience_observation']['actions'] ?? []) + count($snapshot['ad_strength']['actions'] ?? []);
                     $errors += count($snapshot['errors']);
                     $warnings += $snapshot['status'] === 'needs_review' ? 1 : 0;

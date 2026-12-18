@@ -6,6 +6,7 @@ namespace App\Services\Observatory;
 final class Evidence
 {
     private const FIELDS = [
+        'blocker_counts', 'key', 'accounts', 'summary', 'total', 'blocked', 'stalled', 'serving', 'never_launched',
         'by_resource', 'coverage', 'reporting_lag_possible', 'granularity', 'time_zone', 'from', 'until', 'improvement', 'days', 'ctr', 'cpc_micros', 'conversion_value', 'spend_micros',
         'submitted', 'budget_cents', 'criterion', 'cpc', 'modifier', 'role', 'network', 'target_search_network', 'target_content_network',
         'test_id', 'lift_pct', 'warning_count', 'skipped', 'resource_ids', 'resources', 'verified_platform_status',

@@ -148,6 +148,13 @@ class GoogleCampaignReadinessTest extends TestCase
         $this->assertFalse($state['ready']);
         $this->assertTrue($state['ad_strength']['verified']);
         $this->assertSame('conversion_readiness_unavailable', $state['errors'][0]['code']);
+        $step = \Illuminate\Support\Facades\DB::table('agent_steps')->where('campaign_id', $campaign->id)
+            ->where('event', 'google_readiness')->sole();
+        $evidence = json_decode($step->evidence, true);
+        $this->assertContains('conversion_readiness_unavailable', $evidence['issue_code']);
+        $this->assertSame('ad_strength', $evidence['result'][2]['operation']);
+        $this->assertTrue($evidence['result'][2]['verified']);
+        $this->assertStringNotContainsString('goals offline', $step->evidence);
         $execution = $strategy->fresh()->execution_result;
         $this->assertSame(['campaign' => 'customers/1234567890/campaigns/61'], $execution['platform_ids']);
         $this->assertSame(['approved_budget' => 50], $execution['metadata']['search_campaign_baseline']);

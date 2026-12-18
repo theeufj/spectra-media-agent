@@ -18,6 +18,8 @@ final class AgentEffectiveness
 
     public function between(CarbonImmutable $from, CarbonImmutable $until, ?int $campaignId = null): array
     {
+        // Today ends in the future. An attempt gets a full hour to finish from its actual start.
+        $observedThrough = $until->min(CarbonImmutable::now('UTC'));
         $firstTrace = DB::table('agent_executions')->where('started_at', '<', $until)->min('started_at');
         $period = static fn (Builder $query, string $field) => $query->where($field, '>=', $from)->where($field, '<', $until);
         $runs = $period(DB::table('agent_executions as a'), 'a.started_at');
@@ -64,7 +66,7 @@ final class AgentEffectiveness
         return [
             'from' => $from->toIso8601String(), 'until' => $until->toIso8601String(), 'campaign_id' => $campaignId,
             'coverage' => ['first_recorded_at' => $firstTrace, 'started_during_window' => $firstTrace && CarbonImmutable::parse($firstTrace, 'UTC')->gt($from),
-                'missing_finish' => (clone $runs)->whereNull('finished_at')->where('started_at', '<', $until->subHour())->count()],
+                'missing_finish' => (clone $runs)->whereNull('finished_at')->where('started_at', '<', $observedThrough->subHour())->count()],
             'runs' => $runCounts->sum(), 'statuses' => $runCounts, 'without_steps' => $noEvidence,
             'writes' => $writes, 'trials' => $outcomes, 'incidents' => $issues, 'open' => $unresolved, 'ai' => $ai,
             'by_agent' => (clone $runs)->selectRaw("job,count(*) AS runs,count(*) filter (where status in ('attention','failed','partial')) as flagged,
