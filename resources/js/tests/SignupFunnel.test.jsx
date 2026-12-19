@@ -66,7 +66,7 @@ afterEach(() => {
 
 function fillPreview() {
     fireEvent.change(screen.getByLabelText('Your website URL'), { target: { value: website } });
-    return screen.getByRole('form', { name: 'Preview my ads' });
+    return screen.getByRole('form', { name: 'Free ad preview' });
 }
 
 describe('owned first-party signup funnel', () => {
@@ -134,7 +134,7 @@ describe('owned first-party signup funnel', () => {
         const page = render(<WebsiteAdPreview measureFunnel />);
         expect(screen.queryByRole('button', { name: 'Request a follow-up' })).toBeNull();
         fireEvent.change(screen.getByLabelText('Your website URL'), { target: { value: url } });
-        fireEvent.submit(screen.getByRole('form', { name: 'Preview my ads' }));
+        fireEvent.submit(screen.getByRole('form', { name: 'Free ad preview' }));
         const request = await screen.findByRole('button', { name: 'Request a follow-up' });
         expect(preview).toHaveBeenCalledExactlyOnceWith({ url });
         expect(screen.queryByLabelText('Your email address')).toBeNull();
@@ -198,7 +198,7 @@ describe('owned first-party signup funnel', () => {
         preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const button = screen.getByRole('button', { name: 'Preview my ads' });
+        const button = screen.getByRole('button', { name: 'Get my free preview' });
 
         fireEvent.click(button);
         expect(screen.getByRole('alert')).toHaveTextContent('Enter your website address');
@@ -237,7 +237,7 @@ describe('owned first-party signup funnel', () => {
         preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const form = screen.getByRole('form', { name: 'Preview my ads' });
+        const form = screen.getByRole('form', { name: 'Free ad preview' });
 
         fireEvent.change(input, { target: { value: 'not a website' } });
         fireEvent.submit(form);
@@ -256,7 +256,7 @@ describe('owned first-party signup funnel', () => {
         preview.mockResolvedValue(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const form = screen.getByRole('form', { name: 'Preview my ads' });
+        const form = screen.getByRole('form', { name: 'Free ad preview' });
 
         fireEvent.submit(form);
         expect(input).toHaveFocus();
@@ -272,7 +272,7 @@ describe('owned first-party signup funnel', () => {
         const input = screen.getByLabelText('Your website URL');
         const pasted = website + '?ref=' + 'a'.repeat(255);
         fireEvent.change(input, { target: { value: pasted } });
-        fireEvent.submit(screen.getByRole('form', { name: 'Preview my ads' }));
+        fireEvent.submit(screen.getByRole('form', { name: 'Free ad preview' }));
 
         expect(screen.getByRole('alert')).toHaveTextContent('Try entering just your domain');
         expect(input).toHaveValue(pasted);
@@ -289,7 +289,7 @@ describe('owned first-party signup funnel', () => {
         )).mockResolvedValueOnce(new globalThis.Response(JSON.stringify(completed)));
         render(<WebsiteAdPreview measureFunnel />);
         const input = screen.getByLabelText('Your website URL');
-        const button = screen.getByRole('button', { name: 'Preview my ads' });
+        const button = screen.getByRole('button', { name: 'Get my free preview' });
 
         fireEvent.change(input, { target: { value: 'typo.example' } });
         fireEvent.click(button);

@@ -21,7 +21,7 @@
                 <a href="/features">Features</a>
                 <a href="/pricing">Pricing</a>
                 <a href="/blog">Blog</a>
-                @if($previewEntry)<a href="{{ $previewHomepage ? '#build-my-ads' : '/#build-my-ads' }}">{{ $publicType === 'service' ? 'Build my ads' : 'Preview my ads' }}</a>@else<a href="/register">Get started</a>@endif
+                @if($previewEntry)<a href="{{ $previewHomepage ? '#build-my-ads' : '/#build-my-ads' }}">{{ $previewHomepage ? 'Free ad preview' : ($publicType === 'service' ? 'Build my ads' : 'Preview my ads') }}</a>@else<a href="/register">Get started</a>@endif
             </div>
         </nav>
     </header>
@@ -107,12 +107,12 @@
             @php($marketing = data_get($publicProps, 'publicContent', []))
             @if(!empty($marketing['eyebrow']))<p class="mb-4 text-sm font-semibold uppercase tracking-wider">{{ $marketing['eyebrow'] }}</p>@endif
             <h1 class="text-3xl font-extrabold sm:text-4xl">{{ $marketing['headline'] }}</h1>
-            @if($previewHomepage && $marketing['managementPrice'])
-                <p class="mt-4 text-xl font-semibold">Managed for {{ $marketing['managementPrice'] }} a month. Ad spend is separate.</p>
-            @endif
             <p class="mt-5 text-lg leading-relaxed text-gray-600">{{ $marketing['intro'] }}</p>
-            @if($previewHomepage)<noscript><p id="build-my-ads" class="mt-5">Enable JavaScript to enter your website and generate your ad preview.</p></noscript>@endif
             @if($previewHomepage)
+                <noscript><p id="build-my-ads" class="mt-5">Enable JavaScript to enter your website and generate your ad preview.</p></noscript>
+                @if($marketing['managementPrice'])
+                    <p class="mt-4 text-sm text-gray-600">Optional Google Ads management costs <strong>{{ $marketing['managementPrice'] }}/month</strong>. Ad spend is separate.</p>
+                @endif
                 <section id="sample-report" aria-labelledby="sample-report-title" class="mt-8 rounded-2xl border border-gray-200 p-6 sm:p-8">
                     <h2 id="sample-report-title" class="text-2xl font-bold">What did the ads buy?</h2>
                     <p class="mt-3 font-semibold">Example report · Fictional campaign</p>

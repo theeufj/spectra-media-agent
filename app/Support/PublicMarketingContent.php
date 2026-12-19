@@ -23,9 +23,9 @@ class PublicMarketingContent
         $pages = [
             'Landing' => [
                 'eyebrow' => 'Free Google Ads generator',
-                'headline' => 'Your website. Your Google Ads.',
+                'headline' => 'Preview your Google ad for free.',
                 'managementPrice' => $plan ? 'US$'.number_format($plan->price_cents / 100, $plan->price_cents % 100 ? 2 : 0) : null,
-                'intro' => 'Enter your website to preview a Google Search ad for free. Read the headlines and descriptions before you sign up to save it.',
+                'intro' => 'Enter your website to see a draft ad for your business. Sign up only if you want to save it.',
             ],
             'Features' => [
                 'eyebrow' => 'Platform features',

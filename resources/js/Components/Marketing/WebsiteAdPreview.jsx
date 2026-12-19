@@ -8,7 +8,7 @@ import { brandTint, CTA_PRIMARY, CTA_SIZE_COMPACT } from '@/Components/Marketing
 import { trackConversion } from '@/utils/conversions';
 import { fetchJson, HttpError } from '@/utils/http';
 
-export const previewCta = { href: '#build-my-ads', label: 'Preview my ads' };
+export const previewCta = { href: '#build-my-ads', label: 'Free ad preview' };
 
 function previewFailureReason(error) {
     if (error.name === 'AbortError') return 'timeout';
@@ -33,7 +33,7 @@ function websiteAddress(value) {
     }
 }
 
-export default function WebsiteAdPreview({ content = {}, measureFunnel = false }) {
+export default function WebsiteAdPreview({ content = {}, measureFunnel = false, onDraftChange }) {
     const [previousWebsite, setPreviousWebsite] = useState('');
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
@@ -115,12 +115,13 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false }
             if (demoRequest.current !== controller) return;
             if (data?.success !== true || !data.url || !hasUsableAd(data.ad_copy)) {
                 recordStage('preview_failed', 'unavailable');
-                setError({ message: 'We could not create a complete ad from this page. Try the page that describes your product or service.' });
+                setError({ allowSignup: true, message: 'We could not create a complete ad from this page. Try the page that describes your product or service.' });
                 return;
             }
             setRecoveredFrom(correctedFrom);
             setPreviousWebsite(value);
             setResult(data);
+            onDraftChange?.(true);
             trackConversion('try_now');
         } catch (err) {
             if (demoRequest.current !== controller) return;
@@ -130,7 +131,7 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false }
             const addressMessage = err instanceof HttpError ? err.body?.errors?.url?.[0] : null;
             const message = err.status === 429 ? 'Too many previews were requested. Please wait a minute and retry.'
                 : addressMessage || (err.name === 'AbortError' ? 'The preview took longer than expected. Please retry.' : 'We could not finish your preview. Please retry.');
-            setError({ message, field: reason === 'validation' });
+            setError({ message, allowSignup: true, field: reason === 'validation' });
         } finally {
             clearTimeout(timeout);
             if (demoRequest.current === controller) {
@@ -150,6 +151,7 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false }
                     lastRejectedWebsite.current = null;
                     setRecoveredFrom(null);
                     setResult(null);
+                    onDraftChange?.(false);
                     requestAnimationFrame(() => websiteInput.current?.select());
                 }}
                 onSaveClick={() => recordStage('save_clicked')}
@@ -161,7 +163,7 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false }
         <section className="overflow-hidden border-b border-gray-200 bg-white"
             style={{ backgroundImage: `radial-gradient(ellipse at 82% 55%, ${brandTint(18)}, transparent 56%), linear-gradient(to bottom, white, ${brandTint(3)})` }}>
             <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 py-8 sm:gap-10 sm:px-6 sm:py-16 lg:grid-cols-[1.08fr_1fr] lg:gap-14 lg:px-8 lg:py-20">
-                <div className="mx-auto w-full max-w-xl lg:ml-0">
+                <div ref={previewCard} id="build-my-ads" className="mx-auto w-full max-w-xl scroll-mt-20 lg:ml-0">
                     <p className="flex items-center gap-3 text-xs font-bold uppercase tracking-[0.12em] text-brand-darker sm:text-sm">
                         <span className="h-0.5 w-7 shrink-0 bg-brand-primary" aria-hidden="true" />
                         {content.eyebrow}
@@ -169,17 +171,9 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false }
                     <h1 className="mt-5 max-w-[8.5em] text-balance text-[clamp(2.25rem,11.4vw,4.5rem)] font-extrabold leading-[1.03] tracking-[-0.05em] text-gray-900 lg:text-[clamp(3.5rem,5.6vw,4.5rem)]">
                         {content.headline}
                     </h1>
-                    {content.managementPrice && (
-                        <div className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                            <p className="text-xl font-semibold tracking-tight text-gray-900 sm:text-2xl">
-                                Managed for <span className="font-extrabold text-brand-dark">{content.managementPrice}</span> a month.
-                            </p>
-                            <p className="text-sm text-gray-600">Ad spend separate.</p>
-                        </div>
-                    )}
-                    <div ref={previewCard} id="build-my-ads" className="mt-5 scroll-mt-20">
+                    <div className="mt-5">
                         <p className="max-w-lg text-base leading-relaxed text-gray-600 sm:text-lg">{content.intro}</p>
-                        <form aria-label={previewCta.label} aria-busy={loading} noValidate onSubmit={handleDemoSubmit}
+                        <form aria-label={previewCta.label} aria-describedby="preview-note" aria-busy={loading} noValidate onSubmit={handleDemoSubmit}
                             className="mt-5 flex flex-col gap-2 sm:mt-7 sm:flex-row sm:rounded-xl sm:border sm:border-gray-300 sm:bg-white sm:p-1.5 sm:shadow-md sm:shadow-gray-900/5 sm:focus-within:border-brand-dark sm:focus-within:ring-1 sm:focus-within:ring-brand-dark">
                             <label htmlFor="demo-url" className="relative flex min-w-0 flex-1 items-center">
                                 <span className="sr-only">Your website URL</span>
@@ -201,27 +195,34 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false }
                             </label>
                             <button type="submit" disabled={loading}
                                 className={`${CTA_PRIMARY} ${CTA_SIZE_COMPACT} whitespace-nowrap disabled:cursor-wait disabled:bg-gray-200 disabled:text-gray-700`}>
-                                {loading ? 'Building your preview…' : previewCta.label}
+                                {loading ? 'Building your preview…' : 'Get my free preview'}
                                 {!loading && <ArrowRightIcon className="h-4 w-4" aria-hidden="true" />}
                             </button>
                         </form>
                         {error?.field && <p id="demo-url-error" role="alert" className="mt-2 text-sm text-red-700">{error.message}</p>}
                         {error && !error.field && <p role="alert" className="mt-2 text-sm text-red-700">{error.message}</p>}
-                        <p id="demo-url-hint" className="mt-2 text-sm text-gray-600">Paste a full link or enter a domain like yourbusiness.com.</p>
+                        <p id="demo-url-hint" className="mt-2 text-sm text-gray-600">Paste a link or enter a domain.</p>
                         {loading && (
                             <p role="status" className="mt-3 text-sm font-medium text-brand-darker">Reading your site and preparing an ad preview. This can take a few minutes.</p>
                         )}
                         <p id="preview-note" className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-gray-600">
-                            {['No email required', 'No credit card'].map(note => (
+                            {['No signup required', 'No credit card'].map(note => (
                                 <span key={note} className="inline-flex items-center gap-1.5">
                                     <CheckIcon className="h-4 w-4 text-brand-dark" strokeWidth={2.5} aria-hidden="true" /> {note}
                                 </span>
                             ))}
                         </p>
-                        <Link href="/register" className="mt-1 inline-block py-2 text-sm font-medium text-brand-darker underline underline-offset-2">
-                            Create a free account without a preview
-                        </Link>
+                        {error?.allowSignup && (
+                            <Link href="/register" className="mt-1 inline-block py-3 text-sm font-medium text-brand-darker underline underline-offset-2">
+                                Create a free account without a preview
+                            </Link>
+                        )}
                     </div>
+                    {content.managementPrice && (
+                        <p className="mt-6 border-t border-gray-200 pt-4 text-sm leading-relaxed text-gray-600">
+                            Optional Google Ads management costs <strong className="whitespace-nowrap font-semibold text-gray-900">{content.managementPrice}/month</strong>. Ad spend is separate.
+                        </p>
+                    )}
                 </div>
                 <SampleSearchAd />
             </div>
