@@ -236,7 +236,8 @@ class PublicContentHtmlTest extends TestCase
         $this->get('https://sitetospend.com/google-ads-setup?gclid=sample')->assertStatus(301)
             ->assertRedirect('https://sitetospend.com/google-ads-management?gclid=sample');
         $this->get('https://sitetospend.com/')->assertOk()
-            ->assertSeeText('Your website. Your Google Ads.')
+            ->assertSeeText('Preview your Google ad for free.')
+            ->assertSeeText('Sign up only if you want to save it.')
             ->assertSee('id="build-my-ads"', false)
             ->assertSee('id="sample-report"', false)
             ->assertSee('Example report · Fictional campaign');

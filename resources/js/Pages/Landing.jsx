@@ -1,4 +1,5 @@
 import { isFunnelGuest } from '@/hooks/useSignupFunnel';
+import { useState } from 'react';
 import { Link } from '@inertiajs/react';
 import { AdjustmentsHorizontalIcon, ChartBarIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import PageTitle from '@/Components/PageTitle';
@@ -12,7 +13,7 @@ import FaqAccordion from '@/Components/Marketing/FaqAccordion';
 
 const serviceIcons = [MagnifyingGlassIcon, AdjustmentsHorizontalIcon, ChartBarIcon];
 
-function ManagementOverview({ sections, starter }) {
+function ManagementOverview({ sections, starter, showSignup }) {
     return (
         <section className="border-y border-gray-200 bg-gray-50">
             <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:px-6 lg:grid-cols-[2fr_3fr] lg:gap-16 lg:px-8 lg:py-20">
@@ -27,6 +28,14 @@ function ManagementOverview({ sections, starter }) {
                                 See pricing and billing details
                             </Link>
                         </>
+                    )}
+                    {showSignup && (
+                        <p className="mt-3 text-sm text-gray-600">
+                            Prefer to skip the preview?{' '}
+                            <Link href="/register" className="inline-block py-2 font-medium text-brand-darker underline underline-offset-2">
+                                Create a free account
+                            </Link>
+                        </p>
                     )}
                 </div>
                 <div className="space-y-7">
@@ -49,15 +58,18 @@ function ManagementOverview({ sections, starter }) {
 }
 
 export default function Landing({ tenant, auth, publicContent, plans = [], faqs = [] }) {
+    const [hasDraft, setHasDraft] = useState(false);
+    const cta = hasDraft ? { ...previewCta, label: 'View my draft' } : previewCta;
+
     return (
         <>
             <PageTitle />
             <div className="min-h-screen bg-white">
-                <Header auth={auth} guestCta={previewCta} />
+                <Header auth={auth} guestCta={cta} />
                 <main>
-                    <WebsiteAdPreview content={publicContent} measureFunnel={isFunnelGuest(tenant, auth)} />
+                    <WebsiteAdPreview content={publicContent} measureFunnel={isFunnelGuest(tenant, auth)} onDraftChange={setHasDraft} />
                     <SampleCampaignReport />
-                    <ManagementOverview sections={publicContent.sections} starter={plans.find(plan => plan.slug === 'starter')} />
+                    <ManagementOverview showSignup={!auth?.user && !hasDraft} sections={publicContent.sections} starter={plans.find(plan => plan.slug === 'starter')} />
                     <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
                         {faqs.length > 0 && (
                             <section>
@@ -71,12 +83,12 @@ export default function Landing({ tenant, auth, publicContent, plans = [], faqs 
                     </div>
                     <div className="bg-brand-tint-10 px-4 py-10">
                         <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-5 text-center sm:flex-row sm:text-left">
-                            <h2 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">What would your Google ad look like?</h2>
-                            <a href={previewCta.href} className={`${CTA_PRIMARY} ${CTA_SIZE_COMPACT} shrink-0`}>{previewCta.label}</a>
+                            <h2 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">{hasDraft ? 'Your Google ad draft is ready' : 'What would your Google ad look like?'}</h2>
+                            <a href={cta.href} className={`${CTA_PRIMARY} ${CTA_SIZE_COMPACT} shrink-0`}>{cta.label}</a>
                         </div>
                     </div>
                 </main>
-                <Footer guestCta={previewCta} />
+                <Footer guestCta={cta} />
             </div>
         </>
     );

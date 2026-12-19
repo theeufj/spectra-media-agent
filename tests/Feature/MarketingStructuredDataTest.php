@@ -82,7 +82,10 @@ class MarketingStructuredDataTest extends TestCase
         ]);
         $this->makePlan('Test Growth', 18_300);
 
-        $home = $this->get('/')->assertOk()->assertSeeText('Managed for US$99 a month.');
+        $home = $this->get('/')->assertOk()->assertSeeTextInOrder([
+            'Free ad preview', 'Preview your Google ad for free.', 'Sign up only if you want to save it.',
+            'Optional Google Ads management costs US$99/month.', 'Ad spend is separate.',
+        ]);
         $this->assertSame('US$99', $home->viewData('page')['props']['publicContent']['managementPrice']);
         $graph = $this->schemaBlocks($home->getContent())[0]['@graph'];
         $offer = collect($graph)->firstWhere('@type', 'SoftwareApplication')['offers'];
@@ -109,7 +112,7 @@ class MarketingStructuredDataTest extends TestCase
             ->assertSee('Paid signup is currently unavailable')
             ->assertSee('first 3 paid months')
             ->assertDontSee('After one paid month');
-        $home = $this->get('/')->assertOk()->assertSeeText('Preview my ads')->assertDontSeeText('Managed for US$');
+        $home = $this->get('/')->assertOk()->assertSeeText('Free ad preview')->assertDontSeeText('Optional Google Ads management costs');
         $this->assertNull($home->viewData('page')['props']['publicContent']['managementPrice']);
         $graph = $this->schemaBlocks($home->getContent())[0]['@graph'];
         $this->assertArrayNotHasKey('offers', collect($graph)->firstWhere('@type', 'SoftwareApplication'));
