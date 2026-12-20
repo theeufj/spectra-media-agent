@@ -189,18 +189,24 @@ class PartnerAdEvidenceTest extends TestCase
         Http::fake(['https://tpc.googlesyndication.com/*' => Http::response($image)]);
         $gemini = $this->createMock(GeminiService::class);
         $this->instance(GeminiService::class, $gemini);
-        $gemini->expects($this->exactly(4))->method('generateContent')->willReturn(
+        $gemini->expects($this->exactly(7))->method('generateContent')->willReturn(
             ['text' => 'DIRECT | Try a mattress.'],
             ['text' => 'UNCLEAR | A bedroom offer.'],
             ['text' => 'OTHER | Try a mattress.'],
             ['text' => 'Unknown'],
+            ['text' => 'UNCLEAR | Google shows an error message about too many requests being sent recently.'],
+            ['text' => 'OTHER | Too many requests.'],
+            ['text' => 'DIRECT | This ad is unavailable.'],
         );
         $reader = app(AdMessage::class);
         $this->assertSame('direct', $reader->read('123', 'Mattresses')['offer_match']);
         $this->assertSame('unclear', $reader->read('123', 'mattresses')['offer_match']);
         $this->assertSame('other', $reader->read('123', 'Pillows')['offer_match']);
         $this->assertNull($reader->read('456', 'Pillows'));
-        Http::assertSentCount(4);
+        foreach (['457', '458', '459'] as $asset) {
+            $this->assertNull($reader->read($asset, 'AI sales agent for Outlook'));
+        }
+        Http::assertSentCount(7);
         $this->assertFalse(Cache::has('v2:ad-match:123:'.hash('sha256', 'mattresses')));
     }
 }
