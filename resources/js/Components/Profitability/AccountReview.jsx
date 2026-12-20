@@ -132,7 +132,10 @@ export default function AccountReview({ mode }) {
         setSubmitted(true);
         const invalid = Object.keys(errors)[0];
         if (invalid) {
-            document.getElementById('review-' + invalid)?.focus();
+            const input = document.getElementById('review-' + invalid);
+            const details = input?.closest('details');
+            if (details) details.open = true;
+            input?.focus();
             return;
         }
         setReport(accountReview(mode, form, file, values));
@@ -155,6 +158,14 @@ export default function AccountReview({ mode }) {
                 inputMode={reviewFields[key] ? (countFields.includes(key) ? 'numeric' : 'decimal') : undefined}
                 readOnly={!!fromFile} placeholder={key === 'business' ? 'Your business or campaign' : fromFile ? 'Unavailable' : required ? 'Required' : 'Optional'} />}
             {invalid && <p id={id + '-error'} className="opinion-error">{invalid}</p>}
+        </div>;
+    }
+    function detail(key, label, example, className) {
+        const id = 'review-' + key;
+        return <div className={className}>
+            <label htmlFor={id}>{label}</label>
+            <input id={id} type="text" autoComplete="off" maxLength={160} placeholder={example}
+                value={form[key] ?? ''} onChange={update(key)} />
         </div>;
     }
     if (report) return <AccountReport review={report} onEdit={() => {
@@ -184,7 +195,7 @@ export default function AccountReview({ mode }) {
             <details className="opinion-help">
                 <summary>Which file should I use?</summary>
                 <p>From Google Ads, download the campaign table for the dates you want to review as an English CSV. Include Day, Campaign, Impressions, Clicks, Cost, Currency code and Conversions. For a closer look, use a keyword or search term report instead.</p>
-                <p>{sourceNote} Importing replaces your figures. Remove personal details before sharing a report.</p>
+                <p>{sourceNote} Importing replaces your figures and review details. Remove personal details before sharing a report.</p>
             </details>
             <fieldset disabled={busy}>
                 <legend>{file ? 'Check the imported figures' : 'Or enter your totals'}</legend>
@@ -218,6 +229,48 @@ export default function AccountReview({ mode }) {
                     {field('change', 'Latest campaign change', 'text', ['Bids', 'Budget', 'Keywords', 'Ads or sitelinks', 'Targeting', 'Conversion tracking', 'No changes'])}
                     {field('approval', 'Change approval', 'text', ['Within approval', 'Owner requested', 'Outside approval', 'Awaiting evidence'])}
                 </div>
+            </fieldset>
+            <fieldset disabled={busy}>
+                <legend>What makes a good customer for you?</legend>
+                <p className="opinion-note">Optional. Help the AI reviewer judge whether your ads reach the right buyers. These details stay out of the agency brief.</p>
+                <div className="opinion-grid max-sm:!grid-cols-1">
+                    <div>
+                        <label htmlFor="review-model">Business model</label>
+                        <select id="review-model" value={form.model ?? ''} onChange={update('model')}>
+                            <option value="">Choose if relevant</option>
+                            <option value="subscription">Subscription</option>
+                            <option value="service">Service business</option>
+                            <option value="store">Online store</option>
+                            <option value="other">Other</option>
+                        </select>
+                    </div>
+                    {detail('offer', 'What did you advertise?', 'Rooftop solar installation')}
+                    {detail('market', 'Target market', 'Homeowners in Brisbane')}
+                    {detail('win', 'What counts as a win?', 'A signed quote and paid deposit')}
+                </div>
+                {file?.kind === 'keyword' && <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#edf6ef] p-4 text-sm">
+                    <input type="checkbox" id="review-includeKeywords" className="mt-1 rounded text-brand-dark" checked={!!form.includeKeywords}
+                        onChange={e => setForm({ ...form, includeKeywords: e.target.checked })} />
+                    <span>Include up to 5 keyword names from this export in the AI review file. Check them for personal details before sharing.</span>
+                </label>}
+                <details id="review-details" className="opinion-help mt-2">
+                    <summary>Add timing, payback, sitelink cost and notes</summary>
+                    <p>Enter 0 days if the first payment needs to cover your acquisition cost. Sitelink costs are part of your total ad spend.</p>
+                    <div className="opinion-grid max-sm:!grid-cols-1">
+                        {detail('timezone', 'Google Ads time zone', 'Australia/Brisbane')}
+                        {field('changeDate', 'Date of latest change', 'date')}
+                        {detail('expected', 'Expected result of the change', 'Two more qualified enquiries per week', 'col-span-full')}
+                        {field('payback')}{field('sitelinkSpend')}
+                        <div className="col-span-full">
+                            <label htmlFor="review-notes">Other results or destinations</label>
+                            <textarea id="review-notes" autoComplete="off" maxLength={500} rows={3}
+                                className="w-full rounded-[10px] border-[#d1cfc9] text-base focus:border-[#c33c04] focus:ring-[#c33c04]"
+                                placeholder="The quote page got 12 enquiries. Four became site visits and two are waiting on quotes."
+                                value={form.notes ?? ''} onChange={update('notes')} aria-describedby="review-notes-hint" />
+                            <p id="review-notes-hint">Use totals only. Leave out names, contact details and tracking IDs.</p>
+                        </div>
+                    </div>
+                </details>
             </fieldset>
             <div className="opinion-note flex items-center gap-2"><ShieldCheckIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
                 Your file and figures stay on this device. No ad account access or changes.</div>
