@@ -68,7 +68,8 @@ class PartnerCompetitorAgent
 
         $verified = $others = $candidates = [];
         $platform = RivalDiscovery::inboxPlatform($offer);
-        $failures = $checked = $matched = $lookups = 0;
+        $failures = $checked = $matched = $lookups = $skipped = 0;
+        $cooldown = null;
         foreach (array_slice($rivals, 0, 6) as $rival) {
             $remaining = 22 - (microtime(true) - $start);
             if (count($verified) === 2 || $lookups >= 4 || $remaining < 1) {
@@ -93,9 +94,18 @@ class PartnerCompetitorAgent
 
                     continue;
                 }
+            } catch (AdLibraryCooldown $e) {
+                if ($e->getCode()) {
+                    $cooldown = $e->getCode();
+                    $failures++;
+                } else {
+                    $cooldown ??= 0;
+                    $skipped++;
+                    $lookups--;
+                }
             } catch (\Throwable $e) {
                 $failures++;
-                if ($failures === 1 && ! Cache::has('v2:ads-cooldown')) {
+                if ($failures === 1) {
                     report($e);
                 }
             }
@@ -103,16 +113,24 @@ class PartnerCompetitorAgent
             if ($rival['website_terms']) {
                 $others[] = [...$rival, 'ad' => null];
             }
-            if ($failures && count($others) + count($verified) >= 2) {
+            if (($failures || $skipped) && count($others) + count($verified) >= 2) {
                 break;
             }
         }
         $this->trace->step('competitor_websites', $matched ? 'found' : 'unconfirmed', [
             'total' => $matched, 'requested' => $checked,
         ]);
-        $adStatus = $verified ? 'verified' : ($failures ? 'unavailable' : 'no_match');
-        $this->trace->step('google_text_ads', $lookups ? $adStatus : 'skipped',
-            ['total' => count($verified), 'requested' => $lookups, 'errors' => $failures, 'target' => $country]);
+        $partial = $failures > 0 || $skipped > 0;
+        $adStatus = match (true) {
+            $partial => $verified ? 'partial' : 'unavailable',
+            ! $lookups => 'skipped',
+            default => $verified ? 'verified' : 'no_match',
+        };
+        $this->trace->step('google_text_ads', $adStatus, [
+            'total' => count($verified), 'requested' => $lookups, 'errors' => $failures,
+            'skipped' => $skipped, 'target' => $country, 'code' => $cooldown ?: null,
+            'reason' => $cooldown !== null ? 'provider_cooldown' : null,
+        ]);
         if (! $verified && ! $others) {
             return ['reason' => 'unavailable'];
         }
@@ -148,7 +166,7 @@ class PartnerCompetitorAgent
 
         return [
             'country' => $country, 'checked_on' => now('UTC')->toDateString(),
-            'partial' => $failures > 0,
+            'partial' => $partial,
             'competitors' => array_slice([...$verified, ...$others], 0, 2),
         ];
     }

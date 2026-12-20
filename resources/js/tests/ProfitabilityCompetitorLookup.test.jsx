@@ -150,6 +150,50 @@ describe('On-demand competitor research', () => {
         expect(document.querySelector('#competitor-retry')).toBeEnabled();
     });
 
+    it('offers a country and domain search only for a website match during an incomplete lookup', async () => {
+        const result = { ...withRecord(null), partial: true };
+        result.competitors[0].website_terms = ['Roof', 'repairs'];
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        const link = screen.getByRole('link', { name: 'Search Google’s ad library' });
+        expect(link.href).toBe('https://adstransparency.google.com/?region=AU&domain=roofing.com.au');
+        expect(link.rel).toBe('noopener noreferrer');
+        expect(link.target).toBe('_blank');
+        expect(output).toHaveTextContent('Ad lookup incomplete. The search covers all dates and formats. No specific ad was verified.');
+        expect(output).not.toHaveTextContent(/View Google ad|AI interpretation|Google text ad|What to test against/);
+        expect(button('Retry research')).toBeEnabled();
+    });
+
+    it('keeps verified ads distinct from manual searches on a mixed report', async () => {
+        const result = { ...withRecord(observed), partial: true, country: 'NZ' };
+        result.competitors.push({
+            name: 'Repairs', domain: 'repairs.example', fit: 'Roof repairs', website_terms: ['Roof'], ad: null,
+        });
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        const links = document.querySelectorAll('#profitability-report a');
+        expect(links).toHaveLength(2);
+        expect(links[0]).toHaveTextContent('View Google ad');
+        expect(links[0].href).toContain('/creative/' + observed.creative_id + '?region=NZ');
+        expect(links[1].href).toBe('https://adstransparency.google.com/?region=NZ&domain=repairs.example');
+        expect(links[1].closest('.report-block')).not.toHaveTextContent('AI interpretation');
+    });
+
+    it.each([
+        [{ partial: false }, {}], [{ partial: 'true' }, {}], [{ country: 'AU&domain=other' }, {}],
+        [{ country: ['AU'] }, {}], [{}, { domain: 'invalid..example' }], [{}, { domain: '-bad.example' }],
+        [{}, { domain: 'roofing.com.au?tracking=secret' }], [{}, { domain: 'user@roofing.com.au' }],
+        [{}, { website_terms: [] }], [{}, { website_terms: ['Roof', 'https://tracking.example'] }],
+        [{}, { ad: undefined }], [{}, { ad: { ...observed, creative_id: 'invalid' } }],
+    ])('does not generate a search link from unsupported or invalid evidence %o %o', async (report, row) => {
+        const result = { ...withRecord(null), partial: true, ...report };
+        Object.assign(result.competitors[0], { website_terms: ['Roof'], search: 'https://tracking.example', ...row });
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        expect(document.querySelector('#profitability-report a')).toBeNull();
+    });
+
     it('sends only the hostname, confirmed offer and market to its signed endpoint on request', async () => {
         fetch.mockResolvedValueOnce(response(scan)).mockResolvedValueOnce(response(planner)).mockResolvedValueOnce(response(competitors));
         render(<ProfitabilityLanding {...partnerLookups('/website', '/keywords', endpoint)} />);
