@@ -15,14 +15,20 @@ class GoogleTextAds
 {
     private const SEARCH = 'https://adstransparency.google.com/anji/_/rpc/SearchService/SearchCreatives';
 
-    public function latest(string $domain, string $country): ?array
+    public function recent(string $domain, string $country): array
     {
         $region = GeoTargets::idFor($country);
         if (! $region || RivalDiscovery::domain($domain) !== $domain) {
-            return null;
+            return [];
         }
 
-        $rows = Cache::remember("v2:text-creative:$region:$domain", now()->addDay(), function () use ($domain, $region) {
+        // The listing timestamp can differ from the country's detail page.
+        // Apply both filters in Google itself, with an exclusive end date.
+        $today = now('UTC')->startOfDay();
+        $from = (int) $today->copy()->subDays(29)->format('Ymd');
+        $until = (int) $today->copy()->addDay()->format('Ymd');
+
+        return Cache::remember("v2:ads-window:$from:$region:$domain", $today->copy()->addDay(), function () use ($domain, $region, $from, $until) {
             if (Cache::has('v2:ads-cooldown')) {
                 throw new \RuntimeException('Google text ad lookup cooling down');
             }
@@ -30,7 +36,7 @@ class GoogleTextAds
             // One bounded page, a single explicit country, text format only.
             $response = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(4)
                 ->post(self::SEARCH, ['f.req' => json_encode([
-                    2 => 6, 3 => [4 => 1, 8 => [$region], 12 => [1 => $domain, 2 => true]], 7 => [1 => 1],
+                    2 => 6, 3 => [4 => 1, 6 => $from, 7 => $until, 8 => [$region], 12 => [1 => $domain, 2 => true]], 7 => [1 => 1],
                 ], JSON_THROW_ON_ERROR)]);
             if (! $response->ok() || strlen($response->body()) > 500000 || ! is_array($response->json())) {
                 if ($response->redirect() || in_array($response->status(), [403, 429], true)) {
@@ -43,19 +49,15 @@ class GoogleTextAds
             $items = $response->json()[1] ?? [];
             foreach (is_array($items) ? array_slice($items, 0, 6) : [] as $item) {
                 $ad = is_array($item) ? $this->parse($item, $domain) : null;
-                if ($ad) {
+                if ($ad && (int) str_replace('-', '', $ad['last_shown']) >= $from) {
                     $matches[] = $ad;
                 }
             }
-            // Prefer a readable image on the most recent date, never an older campaign to fill a gap.
-            usort($matches, fn ($a, $b) => [$b['last_shown'], isset($b['asset_id'])] <=> [$a['last_shown'], isset($a['asset_id'])]);
+            // Two distinct readable candidates at most, from the same bounded request.
+            usort($matches, fn ($a, $b) => [isset($b['asset_id']), $b['last_shown']] <=> [isset($a['asset_id']), $a['last_shown']]);
 
-            return array_slice($matches, 0, 1);
+            return collect($matches)->unique('creative_id')->unique('asset_id')->take(2)->values()->all();
         });
-
-        $row = $rows[0] ?? null;
-
-        return $row && $row['last_shown'] >= now('UTC')->subDays(29)->toDateString() ? $row : null;
     }
 
     private function parse(array $item, string $domain): ?array

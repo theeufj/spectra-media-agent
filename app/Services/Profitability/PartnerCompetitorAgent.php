@@ -25,7 +25,7 @@ class PartnerCompetitorAgent
             return ['reason' => 'location'];
         }
 
-        $key = 'v2:rivals-and-ads:'.hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
+        $key = 'v2:rivals-and-ads:'.now('UTC')->toDateString().':'.hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
         $this->trace->begin(self::class, ['origin' => app()->runningInConsole() ? 'console' : 'request']);
         try {
             if ($cached = Cache::get($key)) {
@@ -75,16 +75,17 @@ class PartnerCompetitorAgent
             return ['reason' => 'unavailable'];
         }
 
-        $verified = $others = [];
+        $verified = $others = $candidates = [];
         $failures = 0;
         foreach ($rivals as $rival) {
             if (count($verified) === 2 || microtime(true) - $start > 24) {
                 break;
             }
             try {
-                $ad = $this->library->latest($rival['domain'], $country);
-                if ($ad) {
-                    $verified[] = [...$rival, 'ad' => $ad];
+                $ads = $this->library->recent($rival['domain'], $country);
+                if ($ads) {
+                    $candidates[count($verified)] = $ads;
+                    $verified[] = [...$rival, 'ad' => $this->publicAd($ads[0])];
 
                     continue;
                 }
@@ -102,25 +103,34 @@ class PartnerCompetitorAgent
 
         $this->trace->step('google_text_ads', $verified ? 'verified' : ($failures ? 'unavailable' : 'no_match'),
             ['total' => count($verified), 'errors' => $failures, 'target' => $country]);
-        $read = 0;
-        foreach ($verified as $i => $row) {
-            unset($verified[$i]['ad']['asset_id']);
-            $verified[$i]['ad']['summary'] = null;
-            if (microtime(true) - $start > 29) {
-                continue;
-            }
-            try {
-                $summary = $this->messages->read($row['ad']['asset_id']);
-                if ($summary) {
-                    $verified[$i]['ad']['summary'] = $summary;
-                    $read++;
+        // First try one ad per competitor, then check one alternate for weak matches.
+        // Keep the original Google record whenever the copy cannot be read.
+        $rank = ['other' => 1, 'unclear' => 2, 'direct' => 3];
+        foreach ([0, 1] as $pass) {
+            foreach ($candidates as $i => $ads) {
+                if (microtime(true) - $start > 29) {
+                    break 2;
                 }
-            } catch (\Throwable $e) {
-                report($e);
+                $asset = $ads[$pass]['asset_id'] ?? null;
+                $match = $verified[$i]['ad']['offer_match'];
+                if (! $asset || $match === 'direct') {
+                    continue;
+                }
+                try {
+                    $message = $this->messages->read($asset, $offer);
+                    if ($message && $rank[$message['offer_match']] > ($rank[$match] ?? 0)) {
+                        $verified[$i]['ad'] = $this->publicAd($ads[$pass], $message);
+                    }
+                } catch (\Throwable $e) {
+                    report($e);
+                }
             }
         }
         if ($verified) {
+            $matches = array_count_values(array_filter(array_column(array_column($verified, 'ad'), 'offer_match')));
+            $read = array_sum($matches);
             $this->trace->step('ad_message', $read === count($verified) ? 'read' : 'partial', ['total' => $read]);
+            $this->trace->step('offer_match', isset($matches['direct']) ? 'found' : 'unconfirmed', ['total' => $matches['direct'] ?? 0]);
         }
 
         return [
@@ -128,5 +138,12 @@ class PartnerCompetitorAgent
             'partial' => $failures > 0,
             'competitors' => array_slice([...$verified, ...$others], 0, 2),
         ];
+    }
+
+    private function publicAd(array $ad, ?array $message = null): array
+    {
+        unset($ad['asset_id']);
+
+        return [...$ad, 'summary' => $message['summary'] ?? null, 'offer_match' => $message['offer_match'] ?? null];
     }
 }
