@@ -28,36 +28,34 @@ class GoogleTextAds
         $from = (int) $today->copy()->subDays(29)->format('Ymd');
         $until = (int) $today->copy()->addDay()->format('Ymd');
 
-        return Cache::remember("v2:ads-window:$from:$region:$domain", $today->copy()->addDay(), function () use ($domain, $region, $from, $until) {
-            if (Cache::has('v2:ads-cooldown')) {
-                throw new \RuntimeException('Google text ad lookup cooling down');
-            }
+        if (Cache::has('v2:ads-cooldown')) {
+            throw new \RuntimeException('Google text ad lookup cooling down');
+        }
 
-            // One bounded page, a single explicit country, text format only.
-            $response = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(4)
-                ->post(self::SEARCH, ['f.req' => json_encode([
-                    2 => 6, 3 => [4 => 1, 6 => $from, 7 => $until, 8 => [$region], 12 => [1 => $domain, 2 => true]], 7 => [1 => 1],
-                ], JSON_THROW_ON_ERROR)]);
-            if (! $response->ok() || strlen($response->body()) > 500000 || ! is_array($response->json())) {
-                if ($response->redirect() || in_array($response->status(), [403, 429], true)) {
-                    Cache::put('v2:ads-cooldown', true, now()->addMinutes(10));
-                }
-                throw new \RuntimeException('Google text ad lookup unavailable');
+        // One bounded page, a single explicit country, text format only.
+        $response = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(4)
+            ->post(self::SEARCH, ['f.req' => json_encode([
+                2 => 6, 3 => [4 => 1, 6 => $from, 7 => $until, 8 => [$region], 12 => [1 => $domain, 2 => true]], 7 => [1 => 1],
+            ], JSON_THROW_ON_ERROR)]);
+        if (! $response->ok() || strlen($response->body()) > 500000 || ! is_array($response->json())) {
+            if ($response->redirect() || in_array($response->status(), [403, 429], true)) {
+                Cache::put('v2:ads-cooldown', true, now()->addMinutes(10));
             }
+            throw new \RuntimeException('Google text ad lookup unavailable');
+        }
 
-            $matches = [];
-            $items = $response->json()[1] ?? [];
-            foreach (is_array($items) ? array_slice($items, 0, 6) : [] as $item) {
-                $ad = is_array($item) ? $this->parse($item, $domain) : null;
-                if ($ad && (int) str_replace('-', '', $ad['last_shown']) >= $from) {
-                    $matches[] = $ad;
-                }
+        $matches = [];
+        $items = $response->json()[1] ?? [];
+        foreach (is_array($items) ? array_slice($items, 0, 6) : [] as $item) {
+            $ad = is_array($item) ? $this->parse($item, $domain) : null;
+            if ($ad && (int) str_replace('-', '', $ad['last_shown']) >= $from) {
+                $matches[] = $ad;
             }
-            // Two distinct readable candidates at most, from the same bounded request.
-            usort($matches, fn ($a, $b) => [isset($b['asset_id']), $b['last_shown']] <=> [isset($a['asset_id']), $a['last_shown']]);
+        }
+        // Two distinct readable candidates at most, from the same bounded request.
+        usort($matches, fn ($a, $b) => [isset($b['asset_id']), $b['last_shown']] <=> [isset($a['asset_id']), $a['last_shown']]);
 
-            return collect($matches)->unique('creative_id')->unique('asset_id')->take(2)->values()->all();
-        });
+        return collect($matches)->unique('creative_id')->unique('asset_id')->take(2)->values()->all();
     }
 
     private function parse(array $item, string $domain): ?array

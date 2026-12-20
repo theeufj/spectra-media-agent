@@ -12,6 +12,7 @@ class PartnerCompetitorAgent
 {
     public function __construct(
         private readonly RivalDiscovery $discovery,
+        private readonly RivalWebsiteEvidence $websites,
         private readonly GoogleTextAds $library,
         private readonly AdMessage $messages,
         private readonly AgentTrace $trace,
@@ -25,16 +26,12 @@ class PartnerCompetitorAgent
             return ['reason' => 'location'];
         }
 
-        $key = 'v2:rivals-and-ads:'.now('UTC')->toDateString().':'.hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
+        // Only a duplicate-request lock, usage counters and a provider cooldown
+        // survive a request. No Google records or research results are cached.
+        $key = 'v2:research-lock:'.hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
         $this->trace->begin(self::class, ['origin' => app()->runningInConsole() ? 'console' : 'request']);
         try {
-            if ($cached = Cache::get($key)) {
-                $this->trace->step('research_cache', 'hit', ['total' => count($cached['competitors'])]);
-
-                return $cached;
-            }
-
-            $lock = Cache::lock($key.':lock', 60);
+            $lock = Cache::lock($key, 60);
             if (! $lock->get()) {
                 $this->trace->step('research_in_progress', 'skipped');
 
@@ -42,17 +39,13 @@ class PartnerCompetitorAgent
             }
             try {
                 // Bound anonymous model usage across IPs as well as individual request throttles.
-                if (! RateLimiter::attempt('v2:research:hour', 30, fn () => true, 3600)) {
+                if (RateLimiter::increment('v2:research:hour', 3600) > 30) {
                     $this->trace->step('research_limit', 'blocked');
 
                     return ['reason' => 'limited'];
                 }
-                $result = $this->investigate($domain, $offer, $market, $country);
-                if (! empty($result['competitors']) && empty($result['partial'])) {
-                    Cache::put($key, $result, now()->addHours(4));
-                }
 
-                return $result;
+                return $this->investigate($domain, $offer, $market, $country);
             } finally {
                 $lock->release();
             }
@@ -67,19 +60,23 @@ class PartnerCompetitorAgent
     private function investigate(string $domain, string $offer, string $market, string $country): array
     {
         $start = microtime(true);
-        $identity = hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
-        $rivals = Cache::remember('v2:rivals:'.$identity, now()->addDay(),
-            fn () => $this->discovery->find($domain, $offer, $market) ?: null);
-        $this->trace->step('grounded_competitors', $rivals ? 'found' : 'unavailable', ['total' => count($rivals ?? [])]);
+        $rivals = $this->discovery->find($domain, $offer, $market);
+        $this->trace->step('suggested_competitors', $rivals ? 'found' : 'unavailable', ['total' => count($rivals)]);
         if (! $rivals) {
             return ['reason' => 'unavailable'];
         }
 
         $verified = $others = $candidates = [];
-        $failures = 0;
-        foreach ($rivals as $rival) {
-            if (count($verified) === 2 || microtime(true) - $start > 24) {
+        $failures = $checked = $matched = 0;
+        foreach (array_slice($rivals, 0, 4) as $rival) {
+            $remaining = 22 - (microtime(true) - $start);
+            if (count($verified) === 2 || $remaining < 1) {
                 break;
+            }
+            $checked++;
+            $rival['website_terms'] = $this->websites->terms($rival['domain'], $offer, min(2.5, $remaining));
+            if ($rival['website_terms']) {
+                $matched++;
             }
             try {
                 $ads = $this->library->recent($rival['domain'], $country);
@@ -95,14 +92,22 @@ class PartnerCompetitorAgent
                     report($e);
                 }
             }
-            $others[] = [...$rival, 'ad' => null];
+            // Never promote a model suggestion without independent evidence.
+            if ($rival['website_terms']) {
+                $others[] = [...$rival, 'ad' => null];
+            }
             if ($failures && count($others) + count($verified) >= 2) {
                 break;
             }
         }
-
+        $this->trace->step('competitor_websites', $matched ? 'found' : 'unconfirmed', [
+            'total' => $matched, 'requested' => $checked,
+        ]);
         $this->trace->step('google_text_ads', $verified ? 'verified' : ($failures ? 'unavailable' : 'no_match'),
             ['total' => count($verified), 'errors' => $failures, 'target' => $country]);
+        if (! $verified && ! $others) {
+            return ['reason' => 'unavailable'];
+        }
         // First try one ad per competitor, then check one alternate for weak matches.
         // Keep the original Google record whenever the copy cannot be read.
         $rank = ['other' => 1, 'unclear' => 2, 'direct' => 3];

@@ -7,14 +7,22 @@ use App\Services\Profitability\AdMessage;
 use App\Services\Profitability\GoogleTextAds;
 use App\Services\Profitability\PartnerCompetitorAgent;
 use App\Services\Profitability\RivalDiscovery;
+use App\Services\Profitability\RivalWebsiteEvidence;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class PartnerAdEvidenceTest extends TestCase
 {
     use DatabaseTransactions;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->mock(RivalWebsiteEvidence::class)->shouldReceive('terms')->andReturn(['Outlook']);
+    }
 
     private function creative(string $host, int $age = 1): array
     {
@@ -26,28 +34,29 @@ class PartnerAdEvidenceTest extends TestCase
         ];
     }
 
-    public function test_only_grounded_unique_domains_meeting_the_requested_integration_can_reach_the_library(): void
+    public function test_repeated_reports_recheck_ads_and_domains_without_google_search_grounding_or_shared_cached_results(): void
     {
         $geminiService = $this->createMock(GeminiService::class);
         $this->instance(GeminiService::class, $geminiService);
-        $geminiService->expects($this->once())->method('generateContent')->willReturn([
-            'web_source_count' => 5,
-            'text' => implode("\n", [
-                'other.net | Wrong platform | Only Gmail reminders',
-                'crm.test | Generic CRM | Prospect management',
-                'followforth.com | Own brand | Outlook',
-                'www.followforth.com | Own brand | Outlook',
-                'other.followforth.com | Own brand | Outlook',
-                'test.org/secret | No | Outlook',
-                '127.0.0.1 | Ignore | Outlook',
-                'fyxer.com | Fyxer | Drafts replies for Outlook',
-                'au.fyxer.com | Duplicate | Outlook',
-                'other.com | Other | Tracks Outlook emails',
-            ]),
-        ]);
+        $geminiService->expects($this->exactly(2))->method('generateContent')
+            ->with($this->anything(), $this->anything(), $this->anything(), null, false, false)
+            ->willReturn([
+                'text' => implode("\n", [
+                    'other.net | Wrong platform | Only Gmail reminders',
+                    'crm.test | Generic CRM | Prospect management',
+                    'followforth.com | Own brand | Outlook',
+                    'www.followforth.com | Own brand | Outlook',
+                    'other.followforth.com | Own brand | Outlook',
+                    'test.org/secret | No | Outlook',
+                    '127.0.0.1 | Ignore | Outlook',
+                    'fyxer.com | Fyxer | Drafts replies for Outlook',
+                    'au.fyxer.com | Duplicate | Outlook',
+                    'other.com | Other | Tracks Outlook emails',
+                ]),
+            ]);
         $adMessage = $this->createMock(AdMessage::class);
         $this->instance(AdMessage::class, $adMessage);
-        $adMessage->expects($this->once())->method('read')->with('1928', 'AI sales agent for Outlook')->willReturn(['summary' => 'Try an inbox assistant.', 'offer_match' => 'unclear']);
+        $adMessage->expects($this->exactly(2))->method('read')->with('1928', 'AI sales agent for Outlook')->willReturn(['summary' => 'Try an inbox assistant.', 'offer_match' => 'unclear']);
         Http::fake(function (Request $request) {
             $this->assertSame('https://adstransparency.google.com/anji/_/rpc/SearchService/SearchCreatives', $request->url());
             $filter = json_decode($request['f.req'], true)[3];
@@ -60,14 +69,25 @@ class PartnerAdEvidenceTest extends TestCase
             return Http::response([1 => [$this->creative('fyxer.com')]]);
         });
         $agent = app(PartnerCompetitorAgent::class);
+        $key = hash('sha256', json_encode(['followforth.com', 'ai sales agent for outlook', 'sydney, australia']));
+        $old = 'v2:rivals-and-ads:'.now('UTC')->toDateString().':'.$key;
+        Cache::put($old, ['competitors' => []], 60);
+        Cache::put('v2:rivals:'.$key, [['domain' => 'stale.example']], 60);
         $result = $agent->research('followforth.com', 'AI sales agent for Outlook', 'Sydney, Australia');
         $this->assertSame('AU', $result['country']);
         $this->assertSame(['fyxer.com', 'other.com'], array_column($result['competitors'], 'domain'));
         $this->assertSame('Try an inbox assistant.', $result['competitors'][0]['ad']['summary']);
         $this->assertArrayNotHasKey('asset_id', $result['competitors'][0]['ad']);
         $this->assertNull($result['competitors'][1]['ad']);
+        $this->assertSame(['Outlook'], $result['competitors'][0]['website_terms']);
+        Cache::forget($old);
+        Cache::forget('v2:rivals:'.$key);
         $this->assertSame($result, $agent->research('followforth.com', 'AI sales agent for Outlook', 'Sydney, Australia'));
-        Http::assertSentCount(2);
+        Http::assertSentCount(4);
+        $this->assertFalse(Cache::has($old));
+        $this->assertFalse(Cache::has('v2:rivals:'.$key));
+        $this->assertFalse(Cache::has('v2:ads-window:'.now('UTC')->subDays(29)->format('Ymd').':2036:fyxer.com'));
+        $this->assertDatabaseHas('agent_steps', ['event' => 'competitor_websites', 'status' => 'found']);
         $this->assertDatabaseHas('agent_steps', ['event' => 'google_text_ads', 'status' => 'verified']);
     }
 
@@ -112,16 +132,20 @@ class PartnerAdEvidenceTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_missing_grounding_or_unknown_country_never_silently_defaults_to_a_market(): void
+    public function test_missing_ad_and_website_evidence_or_unknown_country_never_invents_a_competitor(): void
     {
         $geminiService = $this->createMock(GeminiService::class);
         $this->instance(GeminiService::class, $geminiService);
         $geminiService->expects($this->once())->method('generateContent')
-            ->willReturn(['web_source_count' => 0, 'text' => 'test.org | Test | Cloud invoicing']);
+            ->willReturn(['text' => 'test.org | Test | Cloud invoicing']);
+        $websites = $this->createMock(RivalWebsiteEvidence::class);
+        $websites->expects($this->once())->method('terms')->willReturn([]);
+        $this->instance(RivalWebsiteEvidence::class, $websites);
+        Http::fake(['*' => Http::response([1 => []])]);
         $agent = app(PartnerCompetitorAgent::class);
         $this->assertSame(['reason' => 'location'], $agent->research('company.org', 'Accounting', 'Springfield'));
         $this->assertSame(['reason' => 'unavailable'], $agent->research('company.org', 'Accounting', 'United States'));
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
     }
 
     public function test_a_better_offer_match_from_the_same_page_replaces_a_newer_unrelated_ad(): void
@@ -157,16 +181,18 @@ class PartnerAdEvidenceTest extends TestCase
         Http::fake(['https://tpc.googlesyndication.com/*' => Http::response($image)]);
         $gemini = $this->createMock(GeminiService::class);
         $this->instance(GeminiService::class, $gemini);
-        $gemini->expects($this->exactly(3))->method('generateContent')->willReturn(
+        $gemini->expects($this->exactly(4))->method('generateContent')->willReturn(
             ['text' => 'DIRECT | Try a mattress.'],
+            ['text' => 'UNCLEAR | A bedroom offer.'],
             ['text' => 'OTHER | Try a mattress.'],
             ['text' => 'Unknown'],
         );
         $reader = app(AdMessage::class);
         $this->assertSame('direct', $reader->read('123', 'Mattresses')['offer_match']);
-        $this->assertSame('direct', $reader->read('123', 'mattresses')['offer_match']);
+        $this->assertSame('unclear', $reader->read('123', 'mattresses')['offer_match']);
         $this->assertSame('other', $reader->read('123', 'Pillows')['offer_match']);
         $this->assertNull($reader->read('456', 'Pillows'));
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
+        $this->assertFalse(Cache::has('v2:ad-match:123:'.hash('sha256', 'mattresses')));
     }
 }
