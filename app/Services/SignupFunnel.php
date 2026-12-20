@@ -192,7 +192,10 @@ class SignupFunnel
                     'entry_guide' => is_string($slug) ? (HelpArticles::find($slug)['slug'] ?? null) : null,
                     'started_at' => now()->toIso8601String(),
                 ]);
-                $this->write($id, $stage);
+                // Only label the first landing. Never store arbitrary utm_content or click IDs.
+                $sitelink = $stage === 'landing_view' && $source === 'google' && $campaign !== null
+                    && $request->query('utm_content') === 'sitelink';
+                $this->write($id, $stage, $sitelink ? 'sitelink' : null);
                 $request->session()->put(self::SESSION_KEY, $id);
 
                 return;

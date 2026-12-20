@@ -200,7 +200,7 @@ class AdExtensionAgent
                     break;
                 }
                 $creator = app(CreateSitelinkAsset::class, ['customer' => $customer]);
-                $asset = ($creator)($customerId, $link['text'], $link['desc1'], $link['desc2'], $link['url']);
+                $asset = ($creator)($customerId, $link['text'], $link['desc1'], $link['desc2'], $link['url'], $strategy);
                 if ($blocked = $guard->campaignMutationBlocked($campaign, $strategy, $reader)) {
                     $result['unresolved'][] = $blocked;
                     break;

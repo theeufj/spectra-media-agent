@@ -4,9 +4,33 @@ namespace App\Services\Campaigns;
 
 use App\Models\Campaign;
 use App\Models\Strategy;
+use App\Services\DeploymentService;
 
 class CampaignTrackingUrl
 {
+    /** Keep the verified destination intact. Google appends the suffix when the sitelink is clicked. */
+    public static function googleSearchSitelinkSuffix(string $url, Strategy $strategy): ?string
+    {
+        if ($strategy->campaign_type !== 'search' || (int) $strategy->campaign_id < 1
+            || DeploymentService::normalizePlatform((string) $strategy->platform) !== 'google') {
+            return null;
+        }
+
+        $tracking = [
+            'utm_source' => 'google',
+            'utm_medium' => 'search',
+            'utm_campaign' => 'spectra_'.$strategy->campaign_id,
+            'utm_content' => 'sitelink',
+        ];
+        // Existing query parameters belong to the destination owner. Never add a second value.
+        foreach (explode('&', (string) parse_url($url, PHP_URL_QUERY)) as $parameter) {
+            $key = strtolower(urldecode(explode('=', $parameter, 2)[0]));
+            unset($tracking[$key]);
+        }
+
+        return $tracking === [] ? null : http_build_query($tracking);
+    }
+
     public static function forStrategy(string $url, Campaign $campaign, Strategy $strategy, string $platform, ?string $offer = null): string
     {
         [$url, $fragment] = array_pad(explode('#', $url, 2), 2, null);

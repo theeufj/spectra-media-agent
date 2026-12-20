@@ -193,6 +193,49 @@ class SignupFunnelCaptureTest extends TestCase
         $this->assertDatabaseHas('signup_funnel_journeys', ['id' => $this->currentJourneyId(), 'entry_guide' => null]);
     }
 
+    public static function sitelinkPages(): array
+    {
+        return [
+            ['/google-ads-management', 'google_ads_service', null],
+            ['/blog/how-conversion-tracking-works', 'guides', 'how-conversion-tracking-works'],
+            ['/blog/what-is-smart-bidding', 'guides', 'what-is-smart-bidding'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('sitelinkPages')]
+    public function test_search_sitelinks_keep_the_original_destination_through_a_later_homepage_preview(string $path, string $surface, ?string $guide): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-20T23:59:58+11:00'));
+        $this->visit($path.'?utm_source=google&utm_medium=search&utm_campaign=spectra_15&utm_content=sitelink&gclid=private')->assertOk();
+        $id = $this->currentJourneyId();
+        $this->stage('landing_visible')->assertNoContent();
+        $this->travel(5)->seconds();
+        $this->visit('/')->assertOk();
+        foreach (['home_preview_ready', 'preview_started', 'preview_submitted', 'preview_succeeded'] as $event) {
+            $this->stage($event)->assertNoContent();
+        }
+        $this->assertSame($id, $this->currentJourneyId());
+        $this->assertDatabaseHas('signup_funnel_journeys', [
+            'id' => $id, 'source' => 'google', 'campaign_key' => 'spectra_15', 'entry_surface' => $surface, 'entry_guide' => $guide,
+        ]);
+        $daily = app(\App\Services\Analytics\DailySignupFunnel::class)->forDate('2026-12-20');
+        $this->assertSame([], $daily['paid_home_deliveries']['by_source']);
+        $this->assertSame(['spectra_15' => [[
+            'entry_surface' => $surface, 'entry_guide' => $guide, 'served' => 1, 'visible_same_day' => 1,
+            'visible' => 1, 'ready' => 1, 'submitted' => 1, 'displayed' => 1,
+        ]]], $daily['paid_sitelink_deliveries']['by_campaign']);
+        $this->assertSame(0, $daily['by_source']['google']['submitted']);
+        $this->assertStringNotContainsString('private', json_encode($daily, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_a_later_sitelink_or_invalid_content_cannot_relabel_a_main_ad_click(): void
+    {
+        $base = '?utm_source=google&utm_medium=search&utm_campaign=spectra_15&utm_content=';
+        $this->visit('/'.$base.'sitelink_untrusted')->assertOk();
+        $this->visit('/google-ads-management'.$base.'sitelink')->assertOk();
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $this->currentJourneyId(), 'stage' => 'landing_view', 'reason' => null]);
+    }
+
     public function test_campaign_survives_navigation_and_reloads_and_no_untrusted_dimensions_are_retained(): void
     {
         $this->visit(self::PAID.'&utm_term=someone%40private.example')->assertOk();
