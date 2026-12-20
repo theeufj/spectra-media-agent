@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="description" content="Enter your website to explore Google Ads keywords, historical click costs and your break-even point.">
+    <link rel="icon" href="data:,">
+    <title>Free Google Ads Profitability Calculator | Site to Spend</title>
+    @vite('resources/js/landingPageV2.jsx')
+</head>
+<body class="font-sans antialiased">
+    <div id="calculator-preview" data-website="{{ $websiteUrl }}" data-keywords="{{ $keywordsUrl }}"></div>
+    <noscript>Turn on JavaScript to check your website and calculate Google Ads profitability.</noscript>
+</body>
+</html>
