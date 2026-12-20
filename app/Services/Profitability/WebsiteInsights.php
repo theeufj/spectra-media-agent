@@ -12,6 +12,9 @@ final class WebsiteInsights
 {
     private const EMPTY = ['business' => null, 'products' => [], 'services' => [], 'locations' => []];
 
+    private const SKIP = '[hidden],[aria-hidden="true"],template,blockquote,dialog,form,[id*="example" i],[class*="example" i],'
+        .'[id*="sample" i],[class*="sample" i],[class*="testimonial" i],[id*="demo" i],[class~="demo" i]';
+
     private const GROUPS = [
         'products' => 'products?|collections?|shop',
         'services' => 'services?|solutions?|what we do',
@@ -124,7 +127,46 @@ final class WebsiteInsights
             $result[$group] = array_slice(array_values($unique), 0, 8);
         }
 
+        // Only enrich a descriptive title used in place of the brand. Named
+        // applications and catalogues with several products keep their labels.
+        if (count($apps) === 1 && $headline && $result['products'] === [$headline]
+            && ($this->label($apps[0]['name'] ?? null) ?? $business) === $business
+            && preg_match('/\b(?:agent|assistant|copilot)\b/iu', $headline)
+            && ! preg_match('/\b(?:AI|artificial intelligence)\b/iu', $headline)
+            && $this->hasAiEvidence($page, $apps[0], $headline)) {
+            $noun = preg_match('/^[A-Z][a-z]/', $headline) ? lcfirst($headline) : $headline;
+            $result['products'][0] = $this->label('AI '.$noun) ?? $headline;
+        }
+
         return $result;
+    }
+
+    private function hasAiEvidence(HTMLDocument $page, array $app, string $headline): bool
+    {
+        $description = is_string($app['description'] ?? null) ? mb_substr($app['description'], 0, 500) : '';
+        if (preg_match('/\bAI(?:[- ]powered)?\s+'.preg_quote($headline, '/').'\b/iu', $description)) {
+            return true;
+        }
+
+        // A navigation label such as "AI scheduling software" must describe
+        // the same capability as the main heading or application description.
+        $heading = $page->querySelector('h1');
+        $hero = $heading && ! $heading->closest(self::SKIP) ? $this->label($heading->textContent) : null;
+        foreach ($page->querySelectorAll('nav a[href^="/"]') as $index => $link) {
+            if ($index >= 100) {
+                break;
+            }
+            if ($link->closest(self::SKIP) || str_starts_with((string) $link->getAttribute('href'), '//')) {
+                continue;
+            }
+            $label = $this->label($link->textContent);
+            if ($label && preg_match('/^AI(?:[- ]powered)? ([\pL-]{4,}(?: [\pL-]+){0,2}) (?:software|app|assistant|agent|tool)$/iu', $label, $match)
+                && preg_match('/\b'.preg_quote($match[1], '/').'\b/iu', $hero.' '.$description)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Follow commercial relationships, not reviews, FAQ examples or blog authors. */
@@ -189,13 +231,11 @@ final class WebsiteInsights
         $group = null;
         $section = null;
         $selector = 'h1,h2,h3,h4,a[href],li,p,[itemprop="name"],[itemprop="addressLocality"],[itemprop="areaServed"]';
-        $skip = '[hidden],[aria-hidden="true"],template,blockquote,dialog,form,[id*="example" i],[class*="example" i],'
-            .'[id*="sample" i],[class*="sample" i],[class*="testimonial" i],[id*="demo" i],[class~="demo" i]';
         foreach ($page->querySelectorAll($selector) as $index => $element) {
             if ($index >= 900) {
                 break;
             }
-            if ($element->closest($skip)) {
+            if ($element->closest(self::SKIP)) {
                 continue;
             }
 

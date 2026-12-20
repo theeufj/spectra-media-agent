@@ -48,7 +48,7 @@ function EstimateFields({ state, values, update, reset }) {
     );
 }
 
-function Result({ state }) {
+function Result({ state, comparison }) {
     const { result, inputs, valid } = state;
     const money = (value, precision) => formatMoney(inputs.currency, value, precision);
     if (!result) return (
@@ -69,6 +69,7 @@ function Result({ state }) {
                 <h2 className="text-base font-medium text-white">Monthly profit after ads</h2>
                 <span>Scenario · {inputs.currency}</span>
             </div>
+            {comparison && <p className="mt-3 text-sm text-amber-100">Uses related searches for the same {comparison === 'platform' ? 'platform' : 'category'}. The actual cost for your offer is unknown.</p>}
             <p className={'mt-2 break-words font-semibold leading-none tracking-[-0.055em] tabular-nums ' + colour +
                 (profit.length < 9 ? ' text-6xl sm:text-7xl' : ' text-4xl sm:text-5xl')}>
                 {profit}
@@ -120,7 +121,7 @@ export default function EstimatePanel(props) {
             <div className="grid overflow-hidden rounded-[24px] border border-stone-200 bg-white shadow-[0_12px_45px_-20px_rgba(49,33,11,0.2)] lg:grid-cols-2">
                 <EstimateFields {...props} />
                 <section id="results" aria-label="Estimated monthly results" aria-live="polite" className="scroll-mt-4 bg-[#1c2523] p-6 text-white sm:p-9">
-                    <Result state={state} />
+                    <Result state={state} comparison={props.comparison} />
                 </section>
             </div>
             <details className="mt-4 rounded-2xl border border-stone-200 bg-white px-5 text-sm sm:px-7">

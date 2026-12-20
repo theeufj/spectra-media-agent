@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ArrowDownTrayIcon, PrinterIcon } from '@heroicons/react/24/outline';
+import { breakEvenRequirements } from './calculate';
+import { comparisonGroup, fitLabels } from './KeywordEstimates';
 import { formatMoney } from './estimate';
 import reportStyles from './report.css?inline';
 
@@ -7,26 +9,51 @@ const number = value => value.toLocaleString('en-US', { maximumFractionDigits: 2
 
 function costSource({ selected, data }, currency) {
     if (!selected || !data?.cpc_cents || data.currency !== currency) return 'Manually entered click cost';
-    if (selected === 'median') return 'Median of the priced Google Ads keywords';
+    if (selected === 'median') {
+        if (data.basis === 'direct') return 'Median of full-offer searches';
+        const count = data.keywords.filter(row => row.fit === data.basis && row.cpc_cents).length;
+        return 'Comparison only · Median of ' + count + ' ' + (data.basis === 'platform' ? 'same-platform' : 'same-category') + (count === 1 ? ' price' : ' prices');
+    }
     return 'Google Ads average for “' + selected + '”';
 }
 
-function verdict(result) {
+function verdict(result, comparison) {
     if (result.net_profit_cents < 0) return 'Hold off at this click price';
     if (result.net_profit_cents === 0) return 'No margin for higher costs';
+    if (comparison) return 'Verify the click price before spending';
     if (result.sales < 1) return 'Check the budget before testing';
     if (result.scenarios[2].net_profit_cents <= 0) return 'A small test needs a tight limit';
     return 'Consider a limited test';
 }
 
-function MonthlyEstimate({ plan, inputs, result, money }) {
+function BreakEvenTargets({ inputs, money }) {
+    const minimum = breakEvenRequirements(inputs);
+    const percent = rate => rate > 10000 ? 'Over 100% (impossible)' : number(rate / 100) + '%';
+    return <section>
+        <h3>What would cover the ad spend?</h3>
+        <p className="report-note">Each row changes just one assumption at {money(inputs.cpc_cents)} per click. Compare the minimum with your actual sales records.</p>
+        <table aria-label="Break-even requirements">
+            <thead><tr><th>Business metric</th><th>Assumed</th><th>Minimum</th></tr></thead>
+            <tbody>{[
+                ['Gross profit per sale', 'profit_cents', money],
+                ['Clicks to leads', 'lead_rate_bps', percent],
+                ['Leads to sales', 'close_rate_bps', percent],
+            ].map(([label, field, format]) => (
+                <tr key={field}><td>{label}</td><td>{format(inputs[field])}</td><td>{format(minimum[field])}</td></tr>
+            ))}</tbody>
+        </table>
+    </section>;
+}
+
+function MonthlyEstimate({ plan, inputs, result, money, comparison }) {
     const { budget_cents: budget, profit_cents: gross, lead_rate_bps: lead, close_rate_bps: close } = inputs;
     const breakEvenSales = Math.ceil(budget / gross);
     return <>
         <div className="report-verdict">
-            <h3>{verdict(result)}</h3>
+            <h3>{verdict(result, comparison)}</h3>
+            {comparison && <p><strong>Comparison only.</strong> This search group omits {comparison === 'platform' ? 'the specific role' : 'the platform'} in “{plan.brief.service}”. Your actual price is unknown.</p>}
             <p>At {money(inputs.cpc_cents)} per click, each sale would cost an estimated {money(result.cost_per_sale_cents)} in ads.
-                {' '}You keep {money(gross)} per sale before advertising. You need {number(breakEvenSales)} {breakEvenSales === 1 ? 'sale' : 'sales'} to cover the full {money(budget)} budget.</p>
+                {' '}Your assumed gross profit is {money(gross)} per sale. You need {number(breakEvenSales)} {breakEvenSales === 1 ? 'sale' : 'sales'} to cover the full {money(budget)} budget.</p>
         </div>
         <dl className="report-metrics">
             {[
@@ -40,11 +67,12 @@ function MonthlyEstimate({ plan, inputs, result, money }) {
             <p>{money(budget)} per month at {money(inputs.cpc_cents)} per click · {costSource(plan, inputs.currency)}</p>
             <p>Of {number(result.clicks)} clicks, {lead / 100}% become leads and {close / 100}% of leads buy.
                 {' '}That works out to {number(result.leads)} leads at {money(result.cost_per_lead_cents)} each and {number(result.sales)} sales per month on average.</p>
-            <p className="report-note">The calculator starts with example figures for budget, conversion rates and gross profit. Check them against your records before spending.</p>
+            <p className="report-note">Budget, conversion rates and profit start as examples. For subscriptions, use gross profit over a payback period you can afford, after service costs and cancellations.</p>
         </section>
+        <BreakEvenTargets inputs={inputs} money={money} />
         <section>
             <h3>If click costs change</h3>
-            <p className="report-note">The middle row uses your click price. The other rows model a 20% change in either direction, rounded to the nearest cent.</p>
+            <p className="report-note">The middle row is your scenario. Other rows vary the click cost by 20%.</p>
             <table aria-label="Profit scenarios">
                 <thead><tr><th>Per click</th><th>Leads</th><th>Sales</th><th>Profit after ads</th></tr></thead>
                 <tbody>{result.scenarios.map((row, i) => (
@@ -59,59 +87,74 @@ function MonthlyEstimate({ plan, inputs, result, money }) {
     </>;
 }
 
-function SearchReview({ plan: { data, brief }, inputs, result, money }) {
+function SearchReview({ plan: { data, brief, selected }, inputs, result, money }) {
     if (!data?.keywords.length) return <section>
         <h3>Check search demand</h3>
         <p>We have no keyword data for this offer and location. The estimate uses your own click cost. Check search volume and prices for “{brief.service}” in {brief.market} before committing a budget.</p>
     </section>;
 
     const prices = data.keywords.filter(row => row.cpc_cents !== null).sort((a, b) => a.cpc_cents - b.cpc_cents);
-    const lowest = prices[0];
-    const limit = result.break_even_cpc_cents;
     const comparable = inputs.currency === data.currency;
-    const within = comparable ? prices.filter(row => row.cpc_cents <= limit) : [];
-    // Flag an obvious wording mismatch without claiming to classify search intent.
-    const terms = brief.service.match(/[\p{L}\p{N}]{4,}/gu) || [];
-    const overlap = data.keywords.some(row => terms.some(word => row.keyword.toLowerCase().includes(word.toLowerCase())));
+    const lowest = prices.find(row => row.fit === data.basis);
+    const used = prices.filter(row => comparable && (selected === 'median' ? row.fit === data.basis : row.keyword === selected));
+    const searches = used.reduce((sum, row) => sum + row.monthly_searches, 0);
+    const clicks = Math.ceil(inputs.budget_cents / inputs.cpc_cents);
+    const limit = result.break_even_cpc_cents;
+    const direct = data.basis === 'direct';
 
     return <section>
         <h3>Searches in {data.location}</h3>
-        <p className="report-note">Google Ads Keyword Planner · English · {data.currency}. Monthly searches are 12-month averages. Historical click costs can differ from live prices.</p>
+        <p className="report-note">Google Ads Keyword Planner · English · {data.currency}. Monthly searches are 12-month averages. Click prices are historical.</p>
+        {prices.length > 0 && !direct && <p><strong>No price for the full offer.</strong> Google supplied no usable click cost for “{brief.service}”. Use these related searches only as price comparisons.</p>}
         <table aria-label="Historical keyword prices">
-            <thead><tr><th>Keyword</th><th>Monthly searches</th><th>Avg. click cost</th></tr></thead>
-            <tbody>{data.keywords.map(row => <tr key={row.keyword}>
-                <td>{row.keyword}</td><td>{number(row.monthly_searches)}</td>
-                <td>{row.cpc_cents === null ? 'Unavailable' : formatMoney(data.currency, row.cpc_cents, true)}</td>
-            </tr>)}</tbody>
+            <thead><tr><th>Keyword and fit</th><th>Monthly searches</th><th>Avg. click cost</th></tr></thead>
+            <tbody>{data.keywords.map(row => {
+                const included = used.includes(row);
+                return <tr key={row.keyword} className={included ? 'report-current' : ''}>
+                    <td>{row.keyword}<small>{fitLabels[row.fit]}{included ? ' · Used in estimate' : ''}</small></td>
+                    <td>{number(row.monthly_searches)}</td>
+                    <td>{row.cpc_cents === null ? 'Unavailable' : formatMoney(data.currency, row.cpc_cents, true)}</td>
+                </tr>;
+            })}</tbody>
         </table>
-        <p>{!lowest ? 'Google supplied search volumes only. Verify prices before budgeting.'
-            : !comparable ? 'Keyword prices are in ' + data.currency + '. Your estimate uses ' + inputs.currency + '. No currency conversion or price comparison was made.'
-            : within.length ? <>Google shows {within.length} of {prices.length} priced searches at or below your {money(limit)} break-even limit. The lowest is “{lowest.keyword}” at {money(lowest.cpc_cents)}.</>
-            : <>Even the cheapest search with a price, “{lowest.keyword}” at {money(lowest.cpc_cents)}, is {money(lowest.cpc_cents - limit)} above your break-even click cost.</>}</p>
-        {!!terms.length && !overlap && <p><strong>Check the match.</strong> None of these searches mentions “{terms.at(-1)}”. Try a more specific description of “{brief.service}” and check whether the searcher wants your product.</p>}
+        {searches > 0 && <div className="report-demand">
+            <strong>Could you spend {money(inputs.budget_cents)} a month?</strong>
+            <p>At {money(inputs.cpc_cents)} per click, you’d need about {number(clicks)} {clicks === 1 ? 'click' : 'clicks'}.
+                {' '}The highlighted {used.length === 1 ? 'term has' : 'terms total'} about {number(searches)} searches per month before overlap.
+                {' '}{inputs.budget_cents * 2 >= searches * inputs.cpc_cents
+                    ? 'Spending the full budget would require clicks from at least half of these searches. Verify demand first.'
+                    : 'Check what share of those searches actually turns into clicks before relying on the full budget.'}</p>
+        </div>}
+        {!lowest ? <p>Google supplied search volumes only. Verify prices before budgeting.</p>
+            : !comparable ? <p>Keyword prices are in {data.currency}. Your estimate uses {inputs.currency}. No currency conversion or price comparison was made.</p>
+            : <p><strong>{direct ? 'Lowest full-offer price' : 'Cheapest comparison in the closest group'}</strong> · “{lowest.keyword}” at {money(lowest.cpc_cents)} per click.
+                {' '}At your conversion rates, that requires {money(breakEvenRequirements(inputs, lowest.cpc_cents).profit_cents)} gross profit per sale
+                {lowest.cpc_cents > limit ? <>, with clicks {money(lowest.cpc_cents - limit)} above your break-even limit.</> : <> and leaves {money(limit - lowest.cpc_cents)} per click before you hit break-even.</>}</p>}
     </section>;
 }
 
-function SpendingRule({ inputs, result, money }) {
-    if (result.net_profit_cents <= 0) {
+function SpendingRule({ inputs, result, money, comparison }) {
+    if (result.net_profit_cents <= 0 || comparison || result.sales < 1) {
         return <><strong>Hold spending.</strong> {result.break_even_cpc_cents > 0
-            ? <>Look for relevant clicks below {money(result.break_even_cpc_cents)} or verify a higher gross profit per sale. Recalculate before testing. A larger budget alone won’t improve the return per click.</>
+            ? <>Verify that relevant clicks can cost less than {money(result.break_even_cpc_cents)} and that leads can cost less than {money(result.break_even_cpl_cents)}. If either fails, revisit the offer or margins before raising the budget.</>
             : 'At these rates, even a one-cent click costs more than you earn. Verify the margin and conversion rates first.'}</>;
-    }
-    if (result.sales < 1) {
-        return <><strong>Check volume.</strong> Your budget buys less than one expected sale per month. Verify demand and test a lower click cost before committing to a longer trial.</>;
     }
     const checkpoint = Math.min(inputs.budget_cents, result.cost_per_sale_cents);
     return <><strong>Set a checkpoint.</strong> If you test, review the first {money(checkpoint)} of spend. Pause if it produces no paid sales after your usual sales cycle or if leads cost more than {money(result.break_even_cpl_cents)} each.</>;
 }
 
-function NextSteps({ plan: { brief }, inputs, result, money }) {
+function NextSteps({ plan: { brief, data, task }, ...details }) {
+    const hasRelated = data?.keywords.some(row => row.fit !== 'direct');
+    const primary = data?.keywords.find(row => row.fit === 'direct' && row.cpc_cents);
     return <section>
-        <h3>What to do next</h3>
+        <h3>What to do before buying traffic</h3>
         <ol>
-            <li><strong>Check intent.</strong> Keep searches from buyers looking for “{brief.service}” in {brief.market}. Remove unrelated searches even when the clicks are cheap.</li>
-            <li><strong>Verify the conversion path.</strong> Make the offer easy to find on {brief.website}. Submit a test enquiry on mobile and confirm it appears once. Track which enquiries turn into paying customers.</li>
-            <li><SpendingRule inputs={inputs} result={result} money={money} /></li>
+            <li><strong>Check buyer intent.</strong> Start with “{primary?.keyword ?? brief.service}” in {brief.market}.
+                {hasRelated ? ' Require both the role and the integration in your first test. Exclude login, support and job searches where irrelevant.' : ' Check the actual search terms for other services, jobs and training requests.'}</li>
+            <li><strong>Test the page.</strong> On {brief.website}, lead with “{brief.service}”. {task
+                ? <>Show a short demo of “{task}” beneath that heading. Measure how many viewers become paying customers.</>
+                : 'Make the next step obvious on mobile. Follow one test enquiry through to a recorded sale.'}</li>
+            <li><SpendingRule {...details} /></li>
         </ol>
     </section>;
 }
@@ -137,7 +180,8 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
     const { website, service, market } = plan.brief;
     const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const money = cents => formatMoney(inputs.currency, cents, true);
-    const details = { plan, inputs, result, money };
+    const comparison = comparisonGroup(plan);
+    const details = { plan, inputs, result, money, comparison };
     useEffect(() => {
         content.current.focus({ preventScroll: true });
         content.current.parentElement.scrollIntoView?.({ block: 'start' });

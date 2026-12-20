@@ -145,7 +145,12 @@ export default function ReportBrief({ website, setWebsite, lookupWebsite, onConf
         const brief = { website: address, market: market.trim(), service: service.trim() };
         if (confirmed) return;
         change({ ...brief, confirmed: true });
-        onConfirm(brief);
+        // A feature can illustrate a demo in the report. It must never
+        // become its own keyword seed, or carry over to an edited offer.
+        const task = findings?.products?.length === 1 && findings.products[0] === brief.service
+            ? findings.services?.filter(text => /^(track|draft|prepare|schedule|manage|automate|create|send|generate) /i.test(text))
+                .sort((a, b) => a.length - b.length)[0] : undefined;
+        onConfirm(brief, task);
     }
 
     return (
