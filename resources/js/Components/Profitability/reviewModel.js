@@ -4,13 +4,17 @@ const number = n => n.toLocaleString('en-US', { maximumFractionDigits: 6 });
 const metric = (label, value, source) => ({ label, value, source });
 const today = () => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export function planReview({ plan, inputs, result, policy, keywords, comparison }, costSource) {
+export function planReview({ plan, inputs, result, policy, keywords, comparison, profile }, costSource) {
     const currency = inputs.currency;
     const money = cents => formatMoney(currency, cents, true);
     const { website, service, market } = plan.brief;
     const source = 'Scenario input';
     return {
         mode: 'plan', business: website, period: 'Monthly scenario', currency, date: today(),
+        context: {
+            offer: service, market, task: plan.task, cta: plan.page?.cta,
+            inputs, policy, keywords, comparison, profile,
+        },
         scope: service + ' · ' + market + '. Planning only. Confirm the example inputs before using these figures.',
         verdict: policy.cap ? 'Consider a limited test' : 'Hold spending until the assumptions check out',
         reason: (policy.reason || 'Check lead quality and tracking before launching') + '. ' +
@@ -41,9 +45,10 @@ export const reviewFields = {
     leads: 'Qualified leads', sales: 'New paying customers', profit: 'Gross profit per customer', fees: 'Management or tool fees',
     cap: 'Approved spend for this period', limit: 'Agreed cost per click',
     sitelinks: 'Sitelink clicks', visits: 'Visible visits from ads',
+    payback: 'Payback window (days)', sitelinkSpend: 'Total cost of direct sitelink clicks',
 };
 
-export const countFields = ['clicks', 'leads', 'sales', 'impressions', 'visits', 'sitelinks'];
+export const countFields = ['clicks', 'leads', 'sales', 'impressions', 'visits', 'sitelinks', 'payback'];
 export const platformFields = ['spend', 'clicks', 'impressions', 'conversions'];
 
 // A blank remains unknown. An explicit zero is meaningful for both fees and outcomes.
@@ -77,6 +82,8 @@ export function reviewInputs(form, file) {
     if (form.start && form.end && form.start > form.end) errors.end = 'Use an end date on or after the start date.';
     if (Boolean(form.start) !== Boolean(form.end)) errors[form.start ? 'end' : 'start'] = 'Include both dates or leave both blank.';
     if (values.sitelinks !== null && values.sitelinks > values.clicks) errors.sitelinks = 'Sitelink clicks cannot exceed the total clicks for these rows.';
+    if (values.sitelinkSpend > 0 && (values.sitelinks === 0 || values.clicks === 0)) errors.sitelinkSpend = 'Check the sitelink cost. You entered zero clicks.';
+    if (values.sitelinkSpend !== null && values.spend !== null && values.sitelinkSpend > values.spend) errors.sitelinkSpend = 'Sitelink cost cannot exceed ad spend for these rows.';
     if (values.profit !== null && values.sales !== null && !Number.isSafeInteger(values.sales * values.profit)) {
         errors.profit = 'Check the customer count and profit. The total is too large.';
     }
@@ -102,7 +109,7 @@ function decision({ spend, clicks, sales, profit, fees, cap }, contribution, mon
 }
 
 // All monetary inputs and outputs are integer minor units. Compare totals before rounding ratios.
-export function accountReview(mode, form, file, values) {
+export function accountReview(mode, form, file, { payback, ...values }) {
     const { spend, clicks, impressions, conversions, leads, sales, profit, fees, cap, limit } = values;
     const { currency, change, approval, goal, tracking } = form;
     const money = n => n === null ? 'Unknown' : formatMoney(currency, n, true);
@@ -187,11 +194,18 @@ export function accountReview(mode, form, file, values) {
         ['Days 15–21', 'Separate brand and non-brand searches. Match qualified leads to payments, allowing time for open leads to close.'],
         ['Days 22–30', 'Review cost per paying customer including fees. Approve one measured test only if the evidence supports it. Agree a spend limit and a stop rule first.'],
     ];
+    const detail = key => form[key]?.trim() ?? '';
+    const context = {
+        model: detail('model'), offer: detail('offer'), market: detail('market'), win: detail('win'),
+        timezone: detail('timezone'), changeDate: detail('changeDate'), expected: detail('expected'), payback, notes: detail('notes'),
+        includeKeywords: file?.kind === 'keyword' && form.includeKeywords === true,
+        goal: detail('goal'), tracking: detail('tracking'), change: detail('change'), approval: detail('approval'), values,
+    };
     return {
         mode, business: form.business.trim() || 'Google Ads', date: today(), period, currency, scope, verdict, reason,
         metrics: metrics.filter(m => m.value !== 'Unknown' || ['Paying customers', 'Google Ads conversions'].includes(m.label)),
         unitCosts: unitCosts.filter(([, media, all]) => media !== 'Unknown' || all !== 'Unknown'),
-        evidence, questions, next, findings, missing, partial,
+        evidence, questions, next, findings, missing, partial, context,
         clickRate: impressions ? (100 * clicks / impressions).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%' : null,
         impressions: count(impressions), items: file?.items ?? [], kind: file?.kind,
     };

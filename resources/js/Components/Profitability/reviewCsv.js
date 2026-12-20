@@ -210,6 +210,9 @@ export function parseReviewCsv(text) {
         group.spend = add(group.spend, spend);
         group.clicks = add(group.clicks, clicks);
         group.conversions = add(group.conversions, conversions);
+        if (fields.kind === 'keyword') {
+            group.impressions = add(group.impressions === undefined ? 0 : group.impressions, impressions);
+        }
         groups.set(label, group);
     }
     if (!fields) throw new Error('Export a Google Ads report with Clicks and Cost columns in English.');
