@@ -29,7 +29,7 @@ class GoogleTextAds
         $until = (int) $today->copy()->addDay()->format('Ymd');
 
         if (Cache::has('v2:ads-cooldown')) {
-            throw new \RuntimeException('Google text ad lookup cooling down');
+            throw new AdLibraryCooldown('Google text ad lookup cooling down');
         }
 
         // One bounded page, a single explicit country, text format only.
@@ -40,6 +40,7 @@ class GoogleTextAds
         if (! $response->ok() || strlen($response->body()) > 500000 || ! is_array($response->json())) {
             if ($response->redirect() || in_array($response->status(), [403, 429], true)) {
                 Cache::put('v2:ads-cooldown', true, now()->addMinutes(10));
+                throw new AdLibraryCooldown('Google text ad lookup paused', $response->status());
             }
             throw new \RuntimeException('Google text ad lookup unavailable');
         }

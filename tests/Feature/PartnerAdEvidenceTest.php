@@ -11,6 +11,7 @@ use App\Services\Profitability\RivalWebsiteEvidence;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -130,6 +131,13 @@ class PartnerAdEvidenceTest extends TestCase
         $this->assertTrue($result['partial']);
         $this->assertNull($result['competitors'][0]['ad']);
         Http::assertSentCount(1);
+        $step = DB::table('agent_steps')->where('event', 'google_text_ads')->latest('id')->firstOrFail();
+        $evidence = json_decode($step->evidence, true);
+        $this->assertSame('unavailable', $step->status);
+        $this->assertSame('provider_cooldown', $evidence['reason']);
+        $this->assertSame(302, $evidence['code']);
+        $this->assertSame(1, $evidence['requested']);
+        $this->assertSame(1, $evidence['skipped']);
     }
 
     public function test_missing_ad_and_website_evidence_or_unknown_country_never_invents_a_competitor(): void

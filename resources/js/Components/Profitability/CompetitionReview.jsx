@@ -56,7 +56,7 @@ const dateLabel = value => new Date(day(value)).toLocaleDateString('en-GB', {
 });
 const text = value => typeof value === 'string' && value.trim().length && value.length <= 190;
 
-// Construct source links from validated public record IDs only. A model or a
+// Construct creative links from validated public record IDs only. A model or a
 // website can never supply an href, including in the offline HTML or PDF.
 function creativeLink(ad, country, checked) {
     const age = day(checked) - day(ad?.last_shown);
@@ -73,12 +73,19 @@ function websiteTerms(value) {
 
 function GoogleExamples({ research, profile, brief, task }) {
     const { country, checked_on: checked, competitors, partial } = research?.data ?? {};
+    const validCountry = typeof country === 'string' && /^[A-Z]{2}$/.test(country);
+    const host = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
     const rows = (Array.isArray(competitors) ? competitors : [])
-        .filter(row => text(row?.name) && text(row.domain) && text(row.fit) && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(row.domain))
-        .slice(0, 2).map(row => ({
-            ...row, url: creativeLink(row.ad, country, checked), terms: websiteTerms(row.website_terms),
-        }));
-    if (!rows.length || !Number.isFinite(day(checked)) || !/^[A-Z]{2}$/.test(country)) {
+        .filter(row => text(row?.name) && text(row.domain) && text(row.fit) && host.test(row.domain))
+        .slice(0, 2).map(row => {
+            const terms = websiteTerms(row.website_terms);
+            // A country/domain search is a manual fallback, never a creative record.
+            const search = partial === true && row.ad === null && validCountry
+                && terms.length > 0 && terms.length === row.website_terms.length
+                ? 'https://adstransparency.google.com/?region=' + country + '&domain=' + row.domain : null;
+            return { ...row, url: creativeLink(row.ad, country, checked), terms, search };
+        });
+    if (!rows.length || !Number.isFinite(day(checked)) || !validCountry) {
         const states = {
             loading: 'Checking potential competitors and recent Google ads…',
             location: 'Add a country to the target location to research Google ads.',
@@ -92,10 +99,11 @@ function GoogleExamples({ research, profile, brief, task }) {
         <p className="report-note">Site to Spend research · Google Ads Transparency Center · {country} · 30 days ending {dateLabel(checked)}.
             {' '}Open each Google record for dates in this country. Current status, keywords and results are unknown.
             {' '}Shared words alone don’t confirm the same offer.</p>
-        {rows.map(({ name, fit, domain, ad, url, terms }) => <div key={domain} className="report-block">
+        {rows.map(({ name, fit, domain, ad, url, terms, search }) => <div key={domain} className="report-block">
             <div className="report-line">
                 <strong>{name} · {domain}</strong>
                 {url && <a href={url} target="_blank" rel="noopener noreferrer">View Google ad ↗</a>}
+                {search && <a href={search} target="_blank" rel="noopener noreferrer">Search Google’s ad library</a>}
             </div>
             <p><strong>AI suggestion</strong> · {fit}</p>
             <p className="report-note">{terms.length ? 'Website terms matched · ' + terms.join(', ')
@@ -105,7 +113,8 @@ function GoogleExamples({ research, profile, brief, task }) {
                 {text(ad.summary) ? <p><strong>AI interpretation · {ad.offer_match === 'direct' ? 'Same offer'
                     : ad.offer_match === 'other' ? 'Different offer' : 'Offer match unclear'}</strong> · {ad.summary}</p>
                     : <p>Open Google’s record to inspect the ad. We couldn’t reliably read its wording.</p>}
-            </> : <p className="report-note">{partial ? 'Ad lookup incomplete. Try again later.' : 'No Google text ad verified in this country during this period.'}</p>}
+            </> : <p className="report-note">{search ? 'Ad lookup incomplete. The search covers all dates and formats. No specific ad was verified.'
+                : partial ? 'Ad lookup incomplete. Try again later.' : 'No Google text ad verified in this country during this period.'}</p>}
         </div>)}
         <div className="report-demand">
             <strong>{direct ? 'What to test against ' + direct.name : 'What to test on your page'}</strong>
