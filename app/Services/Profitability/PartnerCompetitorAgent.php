@@ -67,18 +67,25 @@ class PartnerCompetitorAgent
         }
 
         $verified = $others = $candidates = [];
-        $failures = $checked = $matched = 0;
-        foreach (array_slice($rivals, 0, 4) as $rival) {
+        $platform = RivalDiscovery::inboxPlatform($offer);
+        $failures = $checked = $matched = $lookups = 0;
+        foreach (array_slice($rivals, 0, 6) as $rival) {
             $remaining = 22 - (microtime(true) - $start);
-            if (count($verified) === 2 || $remaining < 1) {
+            if (count($verified) === 2 || $lookups >= 4 || $remaining < 1) {
                 break;
             }
             $checked++;
-            $rival['website_terms'] = $this->websites->terms($rival['domain'], $offer, min(2.5, $remaining));
+            $terms = $this->websites->terms($rival['domain'], $offer, min(2.5, $remaining));
+            // An ad for a different product at the same company cannot establish inbox support.
+            if ($platform && ! in_array(strtolower($platform), array_map('strtolower', $terms), true)) {
+                continue;
+            }
+            $rival['website_terms'] = RivalWebsiteEvidence::specificTerms($terms);
             if ($rival['website_terms']) {
                 $matched++;
             }
             try {
+                $lookups++;
                 $ads = $this->library->recent($rival['domain'], $country);
                 if ($ads) {
                     $candidates[count($verified)] = $ads;
@@ -103,8 +110,9 @@ class PartnerCompetitorAgent
         $this->trace->step('competitor_websites', $matched ? 'found' : 'unconfirmed', [
             'total' => $matched, 'requested' => $checked,
         ]);
-        $this->trace->step('google_text_ads', $verified ? 'verified' : ($failures ? 'unavailable' : 'no_match'),
-            ['total' => count($verified), 'errors' => $failures, 'target' => $country]);
+        $adStatus = $verified ? 'verified' : ($failures ? 'unavailable' : 'no_match');
+        $this->trace->step('google_text_ads', $lookups ? $adStatus : 'skipped',
+            ['total' => count($verified), 'requested' => $lookups, 'errors' => $failures, 'target' => $country]);
         if (! $verified && ! $others) {
             return ['reason' => 'unavailable'];
         }

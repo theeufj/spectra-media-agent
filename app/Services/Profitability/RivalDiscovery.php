@@ -29,15 +29,27 @@ class RivalDiscovery
         return mb_strimwidth(trim($value), 0, $limit, '…');
     }
 
+    public static function inboxPlatform(string $offer): ?string
+    {
+        if (preg_match('/\b(outlook|gmail)\b/i', $offer, $mail)
+            && preg_match('/\b(?:sales|email|inbox)\b/i', $offer)
+            && preg_match('/\b(?:assistant|agent|copilot)s?\b/i', $offer)) {
+            return $mail[1];
+        }
+
+        return null;
+    }
+
     public function find(string $domain, string $offer, string $market): array
     {
-        $integration = null;
-        if (preg_match('/\b(outlook|gmail)\b/i', $offer, $mail) && preg_match('/\bsales\b/i', $offer)
-            && preg_match('/\b(?:assistant|agent|copilot)\b/i', $offer)) {
-            $integration = $mail[1];
+        $integration = self::inboxPlatform($offer);
+        $focus = '';
+        if ($integration) {
             $offer = 'AI email assistants inside '.$integration.' that automatically draft replies and remind the user to follow up on emails';
+            $focus = 'Only dedicated inbox assistants, not outbound sales, CRM or prospecting tools. '
+                .'Consider specialists such as Fyxer (fyxer.com), Lindy (lindy.ai) and Mailbutler (mailbutler.io) alongside other alternatives. '
+                .'Only include qualifying products. Explicitly name '.$integration.' in each supported feature description.';
         }
-        $focus = $integration ? 'Only dedicated inbox assistants, not outbound sales, CRM or prospecting tools. Explicitly name '.$integration.' in each supported feature description.' : '';
         $result = $this->gemini->generateContent(
             config('ai.models.lite'),
             'Suggest up to 6 well-established potential '.json_encode($offer, JSON_THROW_ON_ERROR)
@@ -63,8 +75,8 @@ class RivalDiscovery
                 continue;
             }
             $host = self::domain(preg_replace('/^\d+[.)]\s*/', '', trim($parts[0])));
-            if ($integration && (! str_contains(strtolower($parts[2]), strtolower($integration))
-                || in_array($host, ['microsoft.com', 'google.com'], true))) {
+            if ($integration && (! $host || ! preg_match('/\b'.$integration.'\b/i', $parts[2])
+                || $this->overlaps($host, ['microsoft.com', 'google.com']))) {
                 continue;
             }
             $name = self::label($parts[1], 50);

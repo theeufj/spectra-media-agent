@@ -8,12 +8,27 @@ use Dom\HTMLDocument;
 /** Corroborate offer words on a candidate's own site. Never return page text or links. */
 class RivalWebsiteEvidence
 {
+    private const GENERIC = ['ai', 'app', 'software', 'platform', 'service', 'product', 'tool', 'solution', 'agent'];
+
     private const SKIP = 'script,style,noscript,template,svg,iframe,form,dialog,blockquote,nav,aside,footer,time,'
         .'[role="navigation"],[role="contentinfo"],[hidden],[aria-hidden="true" i],[inert],.hidden,.sr-only,.visually-hidden,'
         .'[style*="display:none" i],[style*="display: none" i],[style*="visibility:hidden" i],[style*="visibility: hidden" i],'
         .'[class*="footer" i],[id*="footer" i],[class*="testimonial" i],[class*="cookie" i]';
 
     public function __construct(private readonly PublicWebsiteFetcher $fetcher) {}
+
+    /** A generic category word alone cannot corroborate an offer. */
+    public static function specificTerms(array $terms): array
+    {
+        foreach ($terms as $term) {
+            $key = mb_strtolower($term);
+            if (! in_array(rtrim($key, 's'), self::GENERIC, true)) {
+                return $terms;
+            }
+        }
+
+        return [];
+    }
 
     /** @return list<string> */
     public function terms(string $domain, string $offer, float $seconds): array
@@ -79,8 +94,7 @@ class RivalWebsiteEvidence
         }
         $priority = static fn ($key) => match ($key) {
             'outlook', 'gmail', 'shopify', 'slack', 'salesforce', 'hubspot', 'zendesk' => 0,
-            'ai', 'app', 'software', 'platform', 'service', 'product', 'tool', 'solution', 'agent' => 2,
-            default => 1,
+            default => in_array($key, self::GENERIC, true) ? 2 : 1,
         };
         uksort($matches, fn ($a, $b) => $priority($a) <=> $priority($b));
 
