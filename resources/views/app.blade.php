@@ -99,17 +99,30 @@
         ) !!}</script>
         @endif
 
-        <!-- Fonts -->
+        @php
+            $funnel = app(\App\Services\SignupFunnel::class);
+            $previewHome = request()->routeIs('landing') && data_get($page, 'props.publicContent') && $funnel->ownHost(request());
+            $fontStyles = 'https://fonts.bunny.net/css?family=figtree:400,500,600&display=swap';
+        @endphp
         <link rel="preconnect" href="https://fonts.bunny.net">
-        <link href="https://fonts.bunny.net/css?family=figtree:400,500,600&display=swap" rel="stylesheet" />
+        @if($previewHome)
+            {{-- A stalled font provider must not hold up HTML parsing or the interactive form. --}}
+            <link href="{{ $fontStyles }}" rel="stylesheet" media="print" onload="this.media='all'" />
+            <noscript><link href="{{ $fontStyles }}" rel="stylesheet" /></noscript>
+        @else
+            <link href="{{ $fontStyles }}" rel="stylesheet" />
+        @endif
 
         <!-- Scripts -->
         @routes
         @viteReactRefresh
+        @if($previewHome && $funnel->canMeasurePage(request()))
+            @vite('resources/js/visibleHomepage.js')
+        @endif
         @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])
         @inertiaHead
 
-        @php($trackBrowser = ! app(\App\Services\SignupFunnel::class)->ignoreBrowserTags(request()))
+        @php($trackBrowser = ! $funnel->ignoreBrowserTags(request()))
         @if($trackBrowser)
         <!-- Google Ads tag -->
         {{-- AW-18115663500 owns every conversion action in this account — all seven,

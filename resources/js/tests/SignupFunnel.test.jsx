@@ -87,14 +87,22 @@ describe('owned first-party signup funnel', () => {
     it.each([
         ['home', Landing], ['pricing', Pricing], ['features', Features], ['how it works', HowItWorks],
         ['about', About], ['guide index', Guides], ['guide article', Guide], ['AI service', MarketingService],
-    ])('recognizes a visible %s entry for flagship guests only', (_, Component) => {
+    ])('recognizes a visible %s entry for flagship guests only', (name, Component) => {
         const props = { publicContent: { sections: [], links: [] }, article: { title: 'A guide', content: '' },
             service: { slug: 'ai-ads-management', faqs: [], content: '' } };
         const page = render(<Component {...props} tenant={{ key: 'realpropertyads' }} />);
         page.rerender(<Component {...props} tenant={tenant} auth={{ user: { id: 5 } }} />);
         expect(events).toEqual([]);
         page.rerender(<Component {...props} tenant={tenant} />);
-        expect(events).toEqual([{ stage: 'landing_visible' }]);
+        expect(events).toEqual([{ stage: name === 'home' ? 'home_preview_ready' : 'landing_visible' }]);
+    });
+
+    it('keeps hidden form events from confirming visibility', () => {
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        render(<WebsiteAdPreview measureFunnel />);
+        fillPreview();
+        expect(events).toEqual([{ stage: 'preview_started' }]);
+        expect(fetch.mock.calls.at(-1)[1].headers).not.toHaveProperty('X-Preview-Visible');
     });
 
     it('tracks only real preview interactions and visible results, keeping the website and contact details out of telemetry', async () => {
@@ -102,12 +110,13 @@ describe('owned first-party signup funnel', () => {
         preview.mockImplementation(() => new Promise(r => { resolve = r; }));
         window.history.replaceState(null, '', '/?gclid=private-click');
         render(<WebsiteAdPreview measureFunnel />);
-        expect(events).toEqual([{ stage: 'landing_visible' }]);
+        expect(events).toEqual([{ stage: 'home_preview_ready' }]);
         const form = fillPreview();
+        expect(fetch.mock.calls.at(-1)[1].headers['X-Preview-Visible']).toBe('1');
         fireEvent.submit(form);
         fireEvent.submit(form);
         expect(preview).toHaveBeenCalledTimes(1);
-        expect(events).toEqual(['landing_visible', 'preview_started', 'preview_submitted'].map(stage => ({ stage })));
+        expect(events).toEqual(['home_preview_ready', 'preview_started', 'preview_submitted'].map(stage => ({ stage })));
         let state = 'hidden';
         vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
         await act(async () => resolve(new globalThis.Response(JSON.stringify(completed))));
@@ -121,7 +130,7 @@ describe('owned first-party signup funnel', () => {
         expect(events).not.toContainEqual({ stage: 'save_clicked' });
         fireEvent.click(save);
         fireEvent.click(save);
-        expect(events).toEqual(['landing_visible', 'preview_started', 'preview_submitted', 'preview_succeeded', 'save_clicked'].map(stage => ({ stage })));
+        expect(events).toEqual(['home_preview_ready', 'preview_started', 'preview_submitted', 'preview_succeeded', 'save_clicked'].map(stage => ({ stage })));
         for (const [, options] of fetch.mock.calls.filter(([path]) => path === '/funnel/stages')) {
             expect(options).toMatchObject({ method: 'POST', keepalive: true, credentials: 'same-origin', referrerPolicy: 'no-referrer' });
         }
@@ -164,7 +173,7 @@ describe('owned first-party signup funnel', () => {
         }
         const conversions = fetch.mock.calls.filter(([path]) => path === '/spectra/conversion');
         expect(conversions.map(([, options]) => JSON.parse(options.body))).toEqual([{ event: 'try_now' }]);
-        expect(events).toEqual(['landing_visible', 'preview_started', 'preview_submitted', 'preview_succeeded'].map(stage => ({ stage })));
+        expect(events).toEqual(['home_preview_ready', 'preview_started', 'preview_submitted', 'preview_succeeded'].map(stage => ({ stage })));
         expect(screen.getByRole('link', { name: 'Save this ad draft' })).toHaveAttribute('href', '/register?preview_token=private-token');
 
         page.rerender(<Register tenant={tenant} previewUrl={url} previewReference="draft-reference" />);
@@ -221,7 +230,7 @@ describe('owned first-party signup funnel', () => {
         expect(await screen.findByRole('region', { name: 'Your ad preview' })).toBeVisible();
         expect(screen.getByRole('link', { name: 'Save this ad draft' })).toBeVisible();
         expect(events).toEqual([
-            { stage: 'landing_visible' }, { stage: 'preview_started' }, { stage: 'preview_failed', reason: 'website_empty' },
+            { stage: 'home_preview_ready' }, { stage: 'preview_started' }, { stage: 'preview_failed', reason: 'website_empty' },
             { stage: 'mobile_website_invalid', reason: 'website_empty' }, { stage: 'preview_failed', reason: 'website_format' },
             { stage: 'preview_submitted' }, { stage: 'mobile_website_corrected', reason: 'website_empty' },
             { stage: 'preview_succeeded' }, { stage: 'mobile_recovery_shown', reason: 'website_empty' },

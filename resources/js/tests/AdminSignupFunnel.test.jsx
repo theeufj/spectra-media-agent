@@ -24,6 +24,7 @@ it('keeps an empty cohort distinct from historical zero visits and requests the 
     expect(screen.getByText('https://sitetospend.com/?sts_test=1')).toBeInTheDocument();
     expect(screen.getByRole('status').textContent).toMatch(/No observed journeys match/);
     expect(screen.queryByRole('table', { name: 'Results by entry device' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Homepage delivery' })).toBeNull();
     expect(screen.getByText(/Earlier visits cannot be reconstructed/)).toBeTruthy();
     expect(screen.getByText(/paid ad attribution are unverified for this cohort/)).toBeTruthy();
     fireEvent.click(screen.getByText(/Filter sessions/));
@@ -50,6 +51,7 @@ it('shows the ordered preview path, registrations outside it and a filtered dire
         as_of: '2026-11-25T03:00:00+00:00',
         first_observed_at: '2026-11-20T05:00:00+00:00',
         journeys: 4, failures: [], steps,
+        homepage_delivery: { served: 3, visible: 2, ready: 1 },
         source_labels: sources,
         by_source: { google: { journeys: 4, landing_visible: 4, preview_succeeded: 2, save_clicked: 1, signup_completed: 1, paid_subscription: 0 } },
         by_guide: { 'what-is-smart-bidding': { title: 'Smart Bidding', journeys: 1, landing_visible: 1, preview_succeeded: 1, save_clicked: 0, signup_completed: 0, paid_subscription: 0 } },
@@ -67,6 +69,9 @@ it('shows the ordered preview path, registrations outside it and a filtered dire
         direct_entry: { journeys: 1, registrations: 1, paid: 1 },
         other_paths: { registrations: 1, paid: 1 },
     }} />);
+    const delivery = within(screen.getByRole('region', { name: 'Homepage delivery' }));
+    expect(delivery.getAllByRole('definition').map(cell => cell.textContent)).toEqual(['3', '2', '1']);
+    expect(delivery.getByText(/partway through 20 Dec 2026/)).toHaveTextContent(/missing signal does not prove/);
     const table = within(screen.getByRole('table', { name: 'Ad preview conversion funnel' }));
     const sourceTable = within(screen.getByRole('table', { name: 'Entry source' }));
     expect(sourceTable.getByRole('row', { name: 'Google campaign 4 4 2 1 1 0' })).toBeVisible();

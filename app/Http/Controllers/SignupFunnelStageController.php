@@ -22,8 +22,15 @@ class SignupFunnelStageController
             || array_diff(array_keys($body), ['stage', 'reason']) || ! is_string($stage) || ! SignupFunnel::validClientStage($stage, $reason)) {
             return response()->json(['message' => 'Invalid funnel stage.'], 422);
         }
-        $funnel->clientStage($request, $stage, $reason);
+        $recorded = $funnel->clientStage($request, $stage, $reason);
 
-        return response()->noContent()->header('Cache-Control', 'no-store');
+        // No identifiers or reasons for exclusion leave the server. Only transient
+        // storage errors warrant a retry from the visibility observer.
+        return response()->noContent($recorded === null ? 503 : 204)
+            ->header('X-Funnel-Status', match ($recorded) {
+                true => 'recorded',
+                false => 'ignored',
+                null => 'unavailable',
+            })->header('Cache-Control', 'no-store');
     }
 }

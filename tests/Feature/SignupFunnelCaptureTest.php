@@ -46,6 +46,67 @@ class SignupFunnelCaptureTest extends TestCase
         return $this->withCredentials()->postJson(self::SITE.'/funnel/stages', ['stage' => $stage, ...$other]);
     }
 
+    public function test_visible_homepage_is_measurable_before_react_and_never_from_a_get_alone(): void
+    {
+        $this->visit(self::PAID)->assertOk()->assertSeeInOrder(['media="print"', 'visibleHomepage-', 'assets/app-', '<main'], false);
+        $id = $this->currentJourneyId();
+        $this->assertSame(['landing_view'], DB::table('signup_funnel_stages')->where('journey_id', $id)->pluck('stage')->all());
+        $this->stage('landing_visible')->assertNoContent()->assertHeader('X-Funnel-Status', 'recorded');
+        $this->assertDatabaseMissing('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'home_preview_ready']);
+
+        foreach ([['Purpose' => 'prefetch'], ['Sec-Purpose' => 'prerender'], ['User-Agent' => 'Googlebot/2.1'], ['DNT' => '1']] as $headers) {
+            $this->flushHeaders()->withHeaders($headers)->visit('/')->assertOk()->assertDontSee('visibleHomepage-');
+        }
+    }
+
+    public function test_form_ready_recovers_a_dropped_visibility_post_and_replays_stay_in_one_paid_session(): void
+    {
+        $this->visit(self::PAID)->assertOk();
+        $id = $this->currentJourneyId();
+        foreach (['home_preview_ready', 'home_preview_ready', 'landing_visible'] as $stage) {
+            $response = $this->stage($stage)->assertNoContent()->assertHeader('X-Funnel-Status', 'recorded');
+            $this->assertSame([], $response->headers->getCookies());
+        }
+        $this->assertSame(['landing_view', 'landing_visible', 'home_preview_ready'],
+            DB::table('signup_funnel_stages')->where('journey_id', $id)->orderBy('id')->pluck('stage')->all());
+        $this->assertDatabaseHas('signup_funnel_journeys', ['id' => $id, 'source' => 'google', 'campaign_key' => 'spectra_9']);
+    }
+
+    public function test_a_visible_form_interaction_that_wins_the_race_precedes_later_retries_in_the_funnel(): void
+    {
+        $this->visit(self::PAID)->assertOk();
+        $this->withHeader('X-Preview-Visible', '1')->stage('preview_submitted')->assertNoContent();
+        $this->flushHeaders()->stage('landing_visible')->assertNoContent();
+        $this->stage('home_preview_ready')->assertNoContent();
+        $this->stage('preview_started')->assertNoContent();
+        $this->assertSame(['landing_view', 'landing_visible', 'home_preview_ready', 'preview_started', 'preview_submitted'],
+            DB::table('signup_funnel_stages')->where('journey_id', $this->currentJourneyId())->orderBy('id')->pluck('stage')->all());
+    }
+
+    public function test_missing_sessions_and_non_home_marks_are_ignored_and_never_create_visibility(): void
+    {
+        $this->stage('landing_visible')->assertNoContent()->assertHeader('X-Funnel-Status', 'ignored');
+        $this->visit('/pricing')->assertOk()->assertDontSee('visibleHomepage-');
+        $this->stage('home_preview_ready')->assertNoContent()->assertHeader('X-Funnel-Status', 'ignored');
+        $this->visit('/')->assertOk();
+        $this->stage('preview_started')->assertNoContent();
+        $this->stage('home_preview_ready', ['reason' => 'validation'])->assertUnprocessable();
+        $this->assertDatabaseMissing('signup_funnel_stages', ['journey_id' => $this->currentJourneyId(), 'stage' => 'landing_visible']);
+        $this->stage('home_preview_ready')->assertNoContent()->assertHeader('X-Funnel-Status', 'recorded');
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $this->currentJourneyId(), 'stage' => 'home_preview_ready']);
+    }
+
+    public function test_failed_visibility_write_is_retryable_and_does_not_damage_the_session(): void
+    {
+        $this->visit(self::PAID)->assertOk();
+        $id = $this->currentJourneyId();
+        \Illuminate\Support\Facades\Schema::rename('signup_funnel_stages', 'isolated_funnel_stage_fixture');
+        $this->stage('landing_visible')->assertStatus(503)->assertHeader('X-Funnel-Status', 'unavailable');
+        \Illuminate\Support\Facades\Schema::rename('isolated_funnel_stage_fixture', 'signup_funnel_stages');
+        $this->stage('landing_visible')->assertNoContent()->assertHeader('X-Funnel-Status', 'recorded');
+        $this->assertDatabaseHas('signup_funnel_stages', ['journey_id' => $id, 'stage' => 'landing_visible']);
+    }
+
     public function test_tracking_scripts_and_noscript_pixels_stay_off_excluded_pages(): void
     {
         config(['microsoftads.uet_tag_id' => '12345']);
