@@ -30,6 +30,53 @@ class WebsiteInsightsTest extends TestCase
         ], $result);
     }
 
+    public function test_ai_qualifier_uses_the_main_product_capability_without_replacing_the_agent_or_integration(): void
+    {
+        $result = (new WebsiteInsights)->extract(<<<'HTML'
+            <title>Sales agent for Outlook | Quotes and follow-ups | FollowForth</title>
+            <script type="application/ld+json">{"@graph":[
+                {"@type":"Organization","name":"FollowForth"},
+                {"@type":"WebApplication","name":"FollowForth","description":
+                    "Prepare Outlook replies, quotes and proposals using approved prices and track sales follow-ups without a CRM."}
+            ]}</script>
+            <h1>Less time quoting. More time winning work.</h1>
+            <nav><a href="/ai-quoting-software">AI quoting software</a><a href="/skills">Free AI skills</a></nav>
+            HTML);
+
+        $this->assertSame(['AI sales agent for Outlook'], $result['products']);
+        $this->assertSame(['Prepare Outlook replies, quotes and proposals', 'Track sales follow-ups'], $result['services']);
+    }
+
+    public function test_an_ai_link_in_a_different_category_or_example_does_not_relabel_an_application(): void
+    {
+        $result = (new WebsiteInsights)->extract(<<<'HTML'
+            <title>Booking assistant for gyms | Fit</title>
+            <meta property="og:site_name" content="Fit">
+            <script type="application/ld+json">{"@type":"SoftwareApplication","name":"Fit"}</script>
+            <h1>Easy class scheduling</h1>
+            <nav>
+                <a href="/newsletter">AI newsletter software</a>
+                <a href="//other.example/scheduler">AI scheduling app</a>
+                <a href="/samples" hidden>AI scheduling assistant</a>
+                <a href="/skills">Free AI skills</a>
+            </nav>
+            HTML);
+
+        $this->assertSame(['Booking assistant for gyms'], $result['products']);
+    }
+
+    public function test_explicit_application_description_preserves_acronyms_and_existing_ai_qualifiers(): void
+    {
+        $insights = new WebsiteInsights;
+        $application = <<<'HTML'
+            <script type="application/ld+json">{"@type":"SoftwareApplication","description":"An AI-powered CRM assistant for Teams."}</script>
+            HTML;
+
+        foreach (['CRM assistant for Teams', 'AI CRM assistant for Teams'] as $headline) {
+            $this->assertSame(['AI CRM assistant for Teams'], $insights->extract("<title>$headline</title>".$application)['products']);
+        }
+    }
+
     public function test_catalogues_and_named_service_areas_take_priority_over_the_registered_address(): void
     {
         $result = (new WebsiteInsights)->extract(<<<'HTML'

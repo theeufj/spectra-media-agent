@@ -5,16 +5,33 @@ import { formatMoney, symbols, toForm } from './estimate';
 const isPrice = price => Number.isSafeInteger(price) && price > 0 && price <= 1000000;
 const amount = cents => isPrice(cents) ? (cents / 100).toFixed(2) : '';
 
-function isPlan(plan) {
-    const valid = !!plan && Object.hasOwn(symbols, plan.currency) && typeof plan.location === 'string' && plan.location
-        && Array.isArray(plan.keywords) && plan.keywords.length <= 6
-        && plan.keywords.every(row => typeof row.keyword === 'string' && Number.isSafeInteger(row.monthly_searches)
-            && row.monthly_searches > 0 && (row.cpc_cents === null || isPrice(row.cpc_cents)));
-    if (!valid) return false;
-    const prices = plan.keywords.map(row => row.cpc_cents).filter(isPrice).sort((a, b) => a - b);
+export const fitLabels = { direct: 'Full offer', platform: 'Same platform', category: 'Same category' };
+const fitOrder = ['direct', 'platform', 'category'];
+
+export function comparisonGroup({ selected, data }) {
+    const fit = selected === 'median' ? data?.basis : data?.keywords.find(row => row.keyword === selected)?.fit;
+    return fit && fit !== 'direct' ? fit : null;
+}
+
+// Only one group can set the starting price. Never mix a price for the
+// whole offer with searches covering just the platform or product category.
+function validatedPlan(plan) {
+    if (!plan || !Object.hasOwn(symbols, plan.currency) || typeof plan.location !== 'string' || !plan.location
+        || !Array.isArray(plan.keywords) || plan.keywords.length > 6) return null;
+
+    const legacy = !Object.hasOwn(plan, 'basis') && plan.keywords.every(row => row && !Object.hasOwn(row, 'fit'));
+    const keywords = legacy ? plan.keywords.map(row => ({ ...row, fit: 'direct' })) : plan.keywords;
+    if (!keywords.every(row => row && fitOrder.includes(row.fit) && typeof row.keyword === 'string' && row.keyword.trim()
+        && Number.isSafeInteger(row.monthly_searches) && row.monthly_searches > 0
+        && (row.cpc_cents === null || isPrice(row.cpc_cents)))) return null;
+
+    const priced = keywords.filter(row => row.cpc_cents !== null);
+    const basis = fitOrder.find(fit => priced.some(row => row.fit === fit)) ?? null;
+    if (!legacy && plan.basis !== basis) return null;
+    const prices = priced.filter(row => row.fit === basis).map(row => row.cpc_cents).sort((a, b) => a - b);
     const middle = (prices.length - 1) / 2;
-    return prices.length === 0 ? plan.cpc_cents === null
-        : plan.cpc_cents === Math.round((prices[Math.floor(middle)] + prices[Math.ceil(middle)]) / 2);
+    const median = prices.length ? Math.round((prices[Math.floor(middle)] + prices[Math.ceil(middle)]) / 2) : null;
+    return plan.cpc_cents === median ? { ...plan, keywords, basis } : null;
 }
 
 // Never carry a previous site's cost into a new estimate. Keep any budget,
@@ -32,18 +49,19 @@ export function useKeywordEstimates(lookup, setValues, example) {
         setValues(values => ({ ...values, cpc_cents: '' }));
     }
 
-    async function confirm(brief) {
+    async function confirm(brief, task) {
         pending.current?.abort();
         const controller = new AbortController();
         pending.current = controller;
         const timer = setTimeout(() => controller.abort(), 25000);
-        setPlan({ brief, busy: true });
+        setPlan({ brief, task, busy: true });
         setValues(values => ({ ...values, cpc_cents: '' }));
         try {
-            const data = await lookup(brief, controller.signal);
+            const response = await lookup(brief, controller.signal);
             if (pending.current !== controller || controller.signal.aborted) return;
-            if (!isPlan(data)) {
-                setPlan({ brief, reason: data?.reason || 'unavailable' });
+            const data = validatedPlan(response);
+            if (!data) {
+                setPlan({ brief, task, reason: response?.reason || 'unavailable' });
                 return;
             }
             const adopt = !fixedCurrency.current;
@@ -51,15 +69,15 @@ export function useKeywordEstimates(lookup, setValues, example) {
                 const currency = adopt ? data.currency : values.currency;
                 return { ...values, currency, cpc_cents: currency === data.currency ? amount(data.cpc_cents) : '' };
             });
-            setPlan({ brief, data, selected: 'median' });
+            setPlan({ brief, task, data, selected: 'median' });
         } catch (error) {
             if (pending.current !== controller) return;
-            setPlan({ brief, reason: error.status === 429 ? 'limited' : error.reason || 'unavailable' });
+            setPlan({ brief, task, reason: error.status === 429 ? 'limited' : error.reason || 'unavailable' });
         } finally {
             clearTimeout(timer);
             if (pending.current === controller) {
                 pending.current = null;
-                if (controller.signal.aborted) setPlan({ brief, reason: 'timeout' });
+                if (controller.signal.aborted) setPlan({ brief, task, reason: 'timeout' });
             }
         }
     }
@@ -109,13 +127,32 @@ export default function KeywordEstimates({ planner, currency }) {
             <p>{data ? 'No matching keywords with search volume were available for ' + data.location + '. Try a broader service or area.' : (problems[reason] || problems.unavailable)}</p>
             <p className="mt-1">You can edit your details above or enter a click cost below.</p>
             {!data && ['limited', 'timeout', 'unavailable'].includes(reason) &&
-                <button onClick={() => confirm(brief)} className="mt-2 min-h-11 font-bold text-brand-darker underline">Try Google Ads again</button>}
+                <button onClick={() => confirm(brief, planner.plan.task)} className="mt-2 min-h-11 font-bold text-brand-darker underline">Try Google Ads again</button>}
         </div>
     );
 
     const mismatch = currency !== data.currency;
     const price = cents => formatMoney(data.currency, cents, true);
-    const priced = data.keywords.filter(k => k.cpc_cents !== null).length;
+    const priced = data.keywords.filter(row => row.fit === data.basis && row.cpc_cents !== null).length;
+    const comparison = data.basis && data.basis !== 'direct';
+    const source = {
+        direct: 'matching the full offer',
+        platform: 'for the same platform without a specific role',
+        category: 'for the same role without a specific platform',
+    };
+
+    function selectionNote() {
+        if (!priced) return 'Google didn’t provide click costs for these keywords. Enter a cost below or try a broader area.';
+        if (mismatch) return 'Switch the calculator to ' + data.currency + ' to use these prices. No currency conversion is applied.';
+        if (selected === 'median') {
+            const count = priced === 1 ? '1 priced search' : priced + ' priced searches';
+            return 'The median uses only ' + count + ' ' + source[data.basis] + '. Tap a price to try one keyword.';
+        }
+        if (!selected) return 'Using your own click cost. Tap a price to use it in the calculator.';
+        const fit = data.keywords.find(row => row.keyword === selected)?.fit;
+        return 'Using the price for “' + selected + '”. ' + (fit === 'direct' ? 'You can change it below.' : 'This is a comparison only.');
+    }
+
     function choice(id, cents, label) {
         const active = id === selected && !mismatch;
         return (
@@ -133,19 +170,18 @@ export default function KeywordEstimates({ planner, currency }) {
             <p className="text-xs font-bold uppercase tracking-wider text-brand-darker">Google Ads Keyword Planner</p>
             <h2 id="keyword-title" className="mt-1 text-2xl font-bold tracking-tight [overflow-wrap:anywhere]">Searches in {data.location}</h2>
             <p className="mt-1 text-sm text-stone-600">Historical data · Google Search · English · {data.currency}</p>
+            {comparison && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm leading-5 text-amber-950 [overflow-wrap:anywhere]">
+                <strong>No price for the full offer.</strong> Google didn’t return a click cost for “{brief.service}” in {data.location}. These searches are for comparison only.
+            </p>}
             {priced > 0 && <div className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-stone-50 px-4 py-3">
                 <div>
-                    <p className="text-sm font-medium text-stone-600">Median click cost</p>
+                    <p className="text-sm font-medium text-stone-600">{comparison ? 'Comparison median' : 'Median click cost'} · {fitLabels[data.basis]}</p>
                     <p id="google-median" className="mt-1 text-3xl font-bold tracking-tight">{price(data.cpc_cents)}</p>
                 </div>
                 {choice('median', data.cpc_cents, 'the median')}
             </div>}
             <p role="status" className="mt-3 text-sm leading-5 text-stone-700 [overflow-wrap:anywhere]">
-                {!priced ? 'Google didn’t provide click costs for these keywords. Enter a cost below or try a broader area.'
-                    : mismatch ? 'Switch the calculator to ' + data.currency + ' to use these prices. No currency conversion is applied.'
-                    : selected === 'median' ? 'We used the median of ' + priced + (priced === 1 ? ' priced keyword.' : ' priced keywords.') + ' Tap a price to try one keyword.'
-                    : selected ? 'Using the price for “' + selected + '”. You can change it below.'
-                    : 'Using your own click cost. Tap a price to use it in the calculator.'}
+                {selectionNote()}
             </p>
             <table className="mt-3 w-full table-fixed text-sm">
                 <thead className="text-left text-xs text-stone-600">
@@ -154,7 +190,10 @@ export default function KeywordEstimates({ planner, currency }) {
                 </thead>
                 <tbody>{data.keywords.map(row => (
                     <tr key={row.keyword} className="border-t border-stone-200">
-                        <th scope="row" className="py-3 pr-1 text-left font-medium [overflow-wrap:anywhere]">{row.keyword}</th>
+                        <th scope="row" className="py-3 pr-1 text-left font-medium [overflow-wrap:anywhere]">
+                            <span data-keyword="">{row.keyword}</span>
+                            <span className="mt-0.5 block text-xs font-normal text-stone-600">{fitLabels[row.fit]}</span>
+                        </th>
                         <td className="text-right tabular-nums">{row.monthly_searches.toLocaleString('en-US')}</td>
                         <td className="py-1.5 text-right">{row.cpc_cents ? choice(row.keyword, row.cpc_cents, row.keyword) : <span aria-label="Price unavailable">—</span>}</td>
                     </tr>

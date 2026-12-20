@@ -33,3 +33,18 @@ export function calculate(input) {
         scenarios,
     };
 }
+
+// Change one assumption at a time. Round the minimum UP so that a rounded
+// threshold never promises break-even while the model still shows a loss.
+export function breakEvenRequirements(inputs, clickCents = inputs.cpc_cents) {
+    const gross = BigInt(inputs.profit_cents);
+    const lead = BigInt(inputs.lead_rate_bps);
+    const sale = BigInt(inputs.close_rate_bps);
+    const cost = BigInt(clickCents) * 10000n * 10000n;
+    const minimum = denominator => Number((cost + denominator - 1n) / denominator);
+    return {
+        profit_cents: minimum(lead * sale),
+        lead_rate_bps: minimum(gross * sale),
+        close_rate_bps: minimum(gross * lead),
+    };
+}

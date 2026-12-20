@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import KeywordEstimates, { useKeywordEstimates } from './KeywordEstimates';
+import KeywordEstimates, { comparisonGroup, useKeywordEstimates } from './KeywordEstimates';
 import ReportBrief from './ReportBrief';
 import EstimatePanel from './EstimatePanel';
 import ReportOffer from './ReportOffer';
@@ -45,7 +45,7 @@ export default function ProfitabilityLanding({ onShowSample, lookupWebsite, look
                     </div>
                     {confirmedBrief && !busy && <>
                         <div id="numbers" className="scroll-mt-4">
-                            <EstimatePanel state={state} values={values} update={planner.update} reset={planner.reset} />
+                            <EstimatePanel comparison={comparisonGroup(planner.plan)} state={state} values={values} update={planner.update} reset={planner.reset} />
                         </div>
                     </>}
                 </section>

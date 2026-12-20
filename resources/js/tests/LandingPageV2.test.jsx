@@ -23,10 +23,19 @@ describe('Public website-first Google Ads calculator', () => {
     });
 
     const keywordData = { currency: 'AUD', location: 'Australia', cpc_cents: 450, keywords: [
-        { keyword: 'quote app', monthly_searches: 1000, cpc_cents: 300 },
-        { keyword: 'proposal app', monthly_searches: 90, cpc_cents: 600 },
-        { keyword: 'follow up email', monthly_searches: 10, cpc_cents: null },
+        { keyword: 'ai sales agent for outlook', monthly_searches: 1000, cpc_cents: 300 },
+        { keyword: 'outlook ai sales assistant', monthly_searches: 90, cpc_cents: 600 },
+        { keyword: 'outlook sales ai agent', monthly_searches: 10, cpc_cents: null },
     ] };
+    const comparisons = {
+        currency: 'AUD', location: 'Australia', basis: 'platform', cpc_cents: 2245,
+        keywords: [
+            { keyword: 'ai sales assistant', fit: 'category', monthly_searches: 30, cpc_cents: 3903 },
+            { keyword: 'outlook ai assistant', fit: 'platform', monthly_searches: 40, cpc_cents: 2836 },
+            { keyword: 'ai sales agent for outlook', fit: 'direct', monthly_searches: 10, cpc_cents: null },
+            { keyword: 'ai email assistant for outlook', fit: 'platform', monthly_searches: 10, cpc_cents: 1653 },
+        ],
+    };
     const button = name => screen.getByRole('button', { name });
     const report = () => document.querySelector('#profitability-report');
     const showReport = () => {
@@ -37,7 +46,7 @@ describe('Public website-first Google Ads calculator', () => {
     const confirmOffer = async () => act(async () => fireEvent.click(button('Get Google Ads estimates')));
     const openPreview = async (lookupKeywords, market = 'Australia') => {
         const lookupWebsite = vi.fn().mockResolvedValue({
-            business: 'FollowForth', products: ['Sales agent for Outlook'], services: ['Write quotes'], locations: [],
+            business: 'FollowForth', products: ['AI sales agent for Outlook'], services: ['Track sales follow-ups'], locations: [],
         });
         render(<ProfitabilityLanding lookupKeywords={lookupKeywords} lookupWebsite={lookupWebsite} onShowSample={vi.fn()} />);
         expect(screen.queryByLabelText('Cost per click')).toBeNull();
@@ -82,11 +91,11 @@ describe('Public website-first Google Ads calculator', () => {
         await act(async () => fireEvent.click(button('Read my website')));
         expect(screen.getByLabelText('Service or product')).toHaveValue('');
         expect(screen.getByLabelText('Target location')).toHaveValue('');
-        edit('Service or product', 'Quote app');
+        edit('Service or product', 'Sales email assistant');
         edit('Target location', 'Australia');
         await confirmOffer();
         expect(lookupKeywords).toHaveBeenCalledWith({
-            website: 'second.example', service: 'Quote app', market: 'Australia',
+            website: 'second.example', service: 'Sales email assistant', market: 'Australia',
         }, expect.any(window.AbortSignal));
     });
 
@@ -96,16 +105,98 @@ describe('Public website-first Google Ads calculator', () => {
         expect(screen.getByText(/estimates are unavailable/)).toBeVisible();
     });
 
+    it('separates platform comparisons from category prices and makes broader choices explicit', async () => {
+        await openPreview(vi.fn().mockResolvedValue(comparisons));
+        const keywords = within(screen.getByRole('region', { name: 'Searches in Australia' }));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('22.45');
+        expect(keywords.getByText('No price for the full offer.')).toBeVisible();
+        expect(keywords.getByText('Comparison median · Same platform')).toBeVisible();
+        expect(keywords.getByText(/only 2 priced searches/)).toBeVisible();
+        expect(keywords.getByText('Full offer')).toBeVisible();
+        expect(keywords.getAllByText('Same platform')).toHaveLength(2);
+        expect(keywords.getByText('Same category')).toBeVisible();
+        fireEvent.click(button('Use $39.03 for ai sales assistant'));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('39.03');
+        expect(keywords.getByText(/price for “ai sales assistant”.*comparison only/i)).toBeVisible();
+        fireEvent.click(button('Reset'));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('22.45');
+        expect(button('Use $22.45 for the median')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('explains the actual comparison group, addressable searches and break-even levers in the report', async () => {
+        const data = { ...comparisons, cpc_cents: 2186, keywords: comparisons.keywords.map(row =>
+            row.cpc_cents === 1653 ? { ...row, cpc_cents: 1535 } : row) };
+        await openPreview(vi.fn().mockResolvedValue(data));
+        expect(results().getByText(/related searches for the same platform/)).toBeVisible();
+        const output = showReport();
+        for (const text of ['No price for the full offer', 'Comparison only', '$21.86', '46 clicks', '50 searches',
+            'Track sales follow-ups', '−$679.78', '$1,093.00', '24.99%', '78.08%', '$767.50', '$8.35 above', 'Hold spending']) {
+            expect(output).toHaveTextContent(text);
+        }
+        expect(within(output).getAllByText(/Used in estimate/)).toHaveLength(2);
+        fireEvent.click(button('Use $39.03 for ai sales assistant'));
+        expect(output).toHaveTextContent('30 searches');
+        expect(output).not.toHaveTextContent('50 searches');
+        expect(within(output).getAllByText(/Used in estimate/)).toHaveLength(1);
+        edit('Cost per click', '5');
+        expect(output).not.toHaveTextContent('Used in estimate');
+        expect(output).not.toHaveTextContent('Could you spend');
+        expect(output).toHaveTextContent('Manually entered click cost');
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('does not recommend spending based only on a profitable related-search comparison', async () => {
+        await openPreview(vi.fn().mockResolvedValue(comparisons));
+        edit('Gross profit per sale', '3000');
+        const output = showReport();
+        expect(output).toHaveTextContent('Verify the click price before spending');
+        expect(output).toHaveTextContent('Hold spending');
+        edit('Gross profit per sale', '1');
+        expect(output).toHaveTextContent('Over 100% (impossible)');
+    });
+
+    it('uses direct pricing ahead of related searches, independent of row order', async () => {
+        const keywords = comparisons.keywords.map(row => row.fit === 'direct' ? { ...row, cpc_cents: 440 } : row);
+        await openPreview(vi.fn().mockResolvedValue({ ...comparisons, keywords, basis: 'direct', cpc_cents: 440 }));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('4.40');
+        expect(screen.getByText('Median click cost · Full offer')).toBeVisible();
+        expect(screen.queryByText('No price for the full offer.')).toBeNull();
+        fireEvent.click(button('Use $28.36 for outlook ai assistant'));
+        expect(screen.getByText(/price for “outlook ai assistant”.*comparison only/i)).toBeVisible();
+        fireEvent.click(button('Use $4.40 for the median'));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('4.40');
+    });
+
+    it('identifies a category-only comparison when there is no platform price', async () => {
+        const keywords = comparisons.keywords.filter(row => row.fit !== 'platform');
+        await openPreview(vi.fn().mockResolvedValue({ ...comparisons, keywords, basis: 'category', cpc_cents: 3903 }));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('39.03');
+        expect(screen.getByText('Comparison median · Same category')).toBeVisible();
+        expect(screen.getByText('No price for the full offer.')).toBeVisible();
+    });
+
+    it.each([
+        ['a median mixing groups', { cpc_cents: 2836 }],
+        ['a lower priority group', { basis: 'category', cpc_cents: 3903 }],
+        ['missing basis', { basis: undefined }],
+        ['unlabelled rows in a tagged response', { keywords: keywordData.keywords, basis: 'direct', cpc_cents: 450 }],
+    ])('rejects %s instead of suggesting a misleading click cost', async (_, changes) => {
+        await openPreview(vi.fn().mockResolvedValue({ ...comparisons, ...changes }));
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('');
+        expect(screen.queryByText('ai sales assistant')).toBeNull();
+        expect(screen.getByText(/estimates are unavailable/)).toBeVisible();
+    });
+
     it('prints a personalized report with the selected numbers without ordering or sending anything', async () => {
         const printReport = vi.fn();
         vi.stubGlobal('print', printReport);
         const lookup = vi.fn().mockResolvedValue(keywordData);
         await openPreview(lookup);
-        expect(lookup).toHaveBeenCalledWith({ website: 'followforth.com', service: 'Sales agent for Outlook', market: 'Australia' }, expect.any(window.AbortSignal));
+        expect(lookup).toHaveBeenCalledWith({ website: 'followforth.com', service: 'AI sales agent for Outlook', market: 'Australia' }, expect.any(window.AbortSignal));
         expect(screen.getByLabelText('Cost per click')).toHaveValue('4.50');
         expect(screen.getByText('1,000')).toBeVisible();
         expect(screen.getByText(/start as examples/)).toBeVisible();
-        fireEvent.click(button('Use $3.00 for quote app'));
+        fireEvent.click(button('Use $3.00 for ai sales agent for outlook'));
         expect(screen.getByLabelText('Cost per click')).toHaveValue('3.00');
         edit('Monthly ad budget', '2850');
         edit('Cost per click', '4.40');
@@ -113,7 +204,7 @@ describe('Public website-first Google Ads calculator', () => {
         fireEvent.click(button('Use $4.50 for the median'));
         await advanceEstimate();
         const output = showReport();
-        for (const value of ['followforth.com', 'Sales agent for Outlook', 'Australia', 'AUD', '$2,850', '$4.50', '$1,583.33', 'quote app']) {
+        for (const value of ['followforth.com', 'AI sales agent for Outlook', 'Australia', 'AUD', '$2,850', '$4.50', '$1,583.33', 'ai sales agent for outlook']) {
             expect(output).toHaveTextContent(value);
         }
         expect(output).not.toHaveTextContent(/token=omit|#private|Harbour Plumbing/);
@@ -127,7 +218,7 @@ describe('Public website-first Google Ads calculator', () => {
     });
 
     it('exports a self-contained report with text-only keyword data and no private URL or form', async () => {
-        const keyword = 'quotes <b>test</b>';
+        const keyword = 'ai sales agent <b>test</b>';
         const lookup = vi.fn().mockResolvedValue({ ...keywordData, keywords: [
             { keyword, monthly_searches: 100, cpc_cents: 450 },
         ] });
@@ -186,7 +277,7 @@ describe('Public website-first Google Ads calculator', () => {
         expect(output).not.toHaveTextContent('£3.00');
         fireEvent.click(button('Edit details'));
         expect(report()).toBeNull();
-        expect(screen.queryByText('quote app')).toBeNull();
+        expect(screen.queryByText('ai sales agent for outlook')).toBeNull();
     });
 
     it('never labels a price in a different currency or changes a previously entered budget', async () => {
@@ -196,16 +287,16 @@ describe('Public website-first Google Ads calculator', () => {
         edit('Monthly ad budget', '1320');
         edit('Ad budget currency', 'NZD');
         expect(screen.getByLabelText('Cost per click')).toHaveValue('');
-        expect(button('Use $3.00 for quote app')).toBeDisabled();
+        expect(button('Use $3.00 for ai sales agent for outlook')).toBeDisabled();
         fireEvent.click(button('Edit details'));
-        expect(screen.queryByText('quote app')).toBeNull();
+        expect(screen.queryByText('ai sales agent for outlook')).toBeNull();
         edit('Target location', 'New Zealand');
         await confirmOffer();
         expect(screen.getByLabelText('Monthly ad budget')).toHaveValue('1320');
         expect(screen.getByLabelText('Ad budget currency')).toHaveValue('NZD');
         expect(screen.getByLabelText('Cost per click')).toHaveValue('');
         edit('Ad budget currency', 'USD');
-        fireEvent.click(button('Use $3.00 for quote app'));
+        fireEvent.click(button('Use $3.00 for ai sales agent for outlook'));
         expect(screen.getByLabelText('Cost per click')).toHaveValue('3.00');
     });
 
@@ -223,7 +314,7 @@ describe('Public website-first Google Ads calculator', () => {
         await act(async () => pending.resolve(keywordData));
         expect(screen.getByText('Searches in Canada')).toBeVisible();
         expect(screen.getByLabelText('Cost per click')).toHaveValue('');
-        expect(screen.queryByText('quote app')).toBeNull();
+        expect(screen.queryByText('ai sales agent for outlook')).toBeNull();
         edit('Cost per click', '7.50');
         await advanceEstimate();
         expect(results().getByText('Monthly profit after ads')).toBeVisible();
@@ -247,11 +338,11 @@ describe('Public website-first Google Ads calculator', () => {
         expect(screen.getByLabelText('Cost per click')).toHaveValue('');
         expect(lookup).toHaveBeenCalledTimes(1);
         fireEvent.click(button('Edit details'));
-        fireEvent.click(button('Write quotes'));
+        fireEvent.click(button('Track sales follow-ups'));
         fireEvent.click(button('Australia'));
         await confirmOffer();
         expect(lookup).toHaveBeenLastCalledWith({
-            website: 'followforth.com', service: 'Write quotes', market: 'Australia',
+            website: 'followforth.com', service: 'Track sales follow-ups', market: 'Australia',
         }, expect.any(window.AbortSignal));
         expect(screen.getByLabelText('Cost per click')).toHaveValue('4.50');
     });

@@ -7,7 +7,6 @@ use App\Services\Profitability\PartnerKeywordPlan;
 use App\Services\Profitability\WebsiteDiscovery;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 
 final class PartnerWebsiteLookupController extends Controller
 {
@@ -16,13 +15,6 @@ final class PartnerWebsiteLookupController extends Controller
         $origin = $this->origin($request);
         $url = WebsiteDiscovery::address($request->input('website'));
         $data = $url ? $discovery->lookup($url) : null;
-        if ($data) {
-            // Reuse only public catalogue labels from our scan. No visitor
-            // edits or financial inputs are needed to expand a product.
-            Cache::put('partner-catalogue:'.hash('sha256', $url), [
-                'products' => $data['products'], 'services' => $data['services'],
-            ], now()->addMinutes(30));
-        }
 
         return $this->reply($origin, $data ?? ['message' => 'We couldn’t read that site. Check the address or enter details manually.'], $data ? 200 : 422);
     }
@@ -44,8 +36,7 @@ final class PartnerWebsiteLookupController extends Controller
         }
 
         try {
-            $catalogue = Cache::get('partner-catalogue:'.hash('sha256', $url), []);
-            $plan = $planner->estimate($url, trim($offer), trim($market), $catalogue);
+            $plan = $planner->estimate(trim($offer), trim($market));
         } catch (\Throwable $e) {
             report($e);
             $plan = ['reason' => 'unavailable'];
