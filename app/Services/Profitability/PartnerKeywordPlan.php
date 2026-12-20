@@ -14,7 +14,7 @@ final class PartnerKeywordPlan
 {
     public function estimate(string $url, string $offer, string $market, array $catalogue): array
     {
-        $account = preg_replace('/[^0-9]/', '', MccAccount::getActive()?->google_customer_id ?? '');
+        $account = preg_replace('/[^0-9]/', '', MccAccount::getActive()->google_customer_id ?? '');
         $seeds = $this->seeds($offer, $catalogue);
         if (! $seeds) {
             return ['reason' => 'details'];
