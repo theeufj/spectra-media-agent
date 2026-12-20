@@ -49,13 +49,52 @@ describe('On-demand competitor research', () => {
         const link = output.querySelector('a');
         expect(link.href).toBe('https://adstransparency.google.com/advertiser/AR01234567890123456789/creative/CR91234567890123456789?region=AU');
         expect(link.rel).toBe('noopener noreferrer');
-        expect(output).toHaveTextContent('Google Ads Transparency Center · AU · 30 days ending 20 Dec 2026');
+        expect(output).toHaveTextContent('Site to Spend research · Google Ads Transparency Center · AU · 30 days ending 20 Dec 2026');
         expect(output).toHaveTextContent('Open each Google record for dates in this country');
         expect(output).not.toHaveTextContent(/Last shown|19 Dec 2026/);
+        expect(output).toHaveTextContent('AI suggestion · Residential roof repairs');
+        expect(output).toHaveTextContent('Website match unconfirmed');
         expect(output).toHaveTextContent('AI interpretation · Same offer');
         expect(output).toHaveTextContent('What to test against Roofing Australia');
         expect(output).toHaveTextContent(observed.summary);
         expect(output).not.toHaveTextContent(/Fyxer|Lindy|paid social/);
+    });
+
+    it('separates words observed on a website from the AI suggestion and its Google ad record', async () => {
+        const result = withRecord(observed);
+        result.competitors[0].website_terms = ['Roof', 'repairs'];
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output).toHaveTextContent('Shared words alone don’t confirm the same offer');
+        expect(output).toHaveTextContent('AI suggestion · Residential roof repairs');
+        expect(output).toHaveTextContent('Website terms matched · Roof, repairs');
+        expect(output).not.toHaveTextContent('Website match unconfirmed');
+        expect(output).toHaveTextContent('AI interpretation · Same offer');
+        expect(output.querySelectorAll('a')).toHaveLength(1);
+    });
+
+    it('offers a website comparison if a Google ad is missing and ignores URLs in website terms', async () => {
+        const result = withRecord(null);
+        result.competitors[0].website_terms = ['https://example.org/track', '<img>', 'Roof', 'Roof', 'repairs'];
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output).toHaveTextContent('Website terms matched · Roof, repairs');
+        expect(output).toHaveTextContent('No Google text ad verified');
+        expect(output).toHaveTextContent('Check how roofing.com.au describes Roof');
+        expect(output.querySelector('a, img')).toBeNull();
+        expect(output).not.toHaveTextContent(/example.org\/track|<img>|AI interpretation|What to test against/);
+    });
+
+    it.each([[], ['<invalid>'], ['https://example.org']].map(terms => [terms]))('labels missing or unsafe terms as unconfirmed %o', async terms => {
+        const result = withRecord(null);
+        result.competitors[0].website_terms = terms;
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output).toHaveTextContent('Website match unconfirmed');
+        expect(output).not.toHaveTextContent(/Website terms matched|Check how roofing.com.au/);
     });
 
     it.each([
@@ -119,7 +158,7 @@ describe('On-demand competitor research', () => {
         await click('Get Google Ads estimates');
         edit('Monthly ad budget', '1234');
         expect(fetch).toHaveBeenCalledTimes(2);
-        expect(button('Get my free report')).toHaveAccessibleDescription(/public domain, offer and location.*AI web research/);
+        expect(button('Get my free report')).toHaveAccessibleDescription(/public domain, offer and location.*AI suggestions.*public websites and Google ad records.*financial inputs stay on this device/);
         await click('Get my free report');
         expect(fetch).toHaveBeenCalledTimes(3);
         const [url, request] = fetch.mock.calls[2];

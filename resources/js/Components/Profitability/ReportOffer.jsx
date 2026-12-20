@@ -74,7 +74,7 @@ function FreeReport({ plan, state, lookupCompetitors }) {
         <div className="px-4 pb-8 text-center">
             <p className="mx-auto mb-4 max-w-lg text-base font-semibold">See your keywords, competitor analysis, three ads, page rewrite and 30-day plan.</p>
             {lookupCompetitors && <p id="report-research-notice" className="mx-auto mb-4 max-w-lg text-sm text-stone-600">
-                Requesting the report uses your public domain, offer and location for AI web research on competitors and their Google ads. Your financial inputs stay on this device.
+                Requesting the report uses your public domain, offer and location for AI suggestions. Site to Spend checks public websites and Google ad records. Your financial inputs stay on this device.
             </p>}
             <button id="report-generate" type="button" aria-describedby={lookupCompetitors ? 'report-research-notice' : undefined} onClick={requestReport} className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-brand-dark px-6 py-3.5 font-bold text-white hover:bg-brand-darker">
                 Get my free report <ArrowRightIcon aria-hidden className="h-5 w-5" />

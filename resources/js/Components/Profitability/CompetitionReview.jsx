@@ -3,7 +3,7 @@ import { formatMoney } from './estimate';
 export function ComparisonInputs({ ads, onChange }) {
     return <details className="mb-3 rounded-xl border border-stone-200 bg-white p-4 text-sm">
         <summary className="cursor-pointer font-semibold text-brand-darker">Compare an ad you’ve seen (optional)</summary>
-        <p className="my-2 text-stone-600">Paste public ad text to add it to your report. It stays on this device and appears in saved copies.</p>
+        <p className="my-2 text-stone-600">Paste ad text you have permission to use. It stays on this device and appears in saved copies.</p>
         {ads.map((text, i) => <label className="mt-2 block" key={i}>Competitor ad {i + 1}
             <textarea className="mt-1 block w-full rounded-lg border-stone-300 text-base" rows={2} maxLength={180}
                 value={text} onChange={event => onChange(ads.map((value, index) => i === index ? event.target.value : value))} />
@@ -65,11 +65,19 @@ function creativeLink(ad, country, checked) {
     return 'https://adstransparency.google.com/advertiser/' + ad.advertiser_id + '/creative/' + ad.creative_id + '?region=' + country;
 }
 
+function websiteTerms(value) {
+    if (!Array.isArray(value)) return [];
+    const words = value.filter(term => typeof term === 'string' && /^\p{L}{2,36}$/u.test(term));
+    return [...new Set(words)].slice(0, 3);
+}
+
 function GoogleExamples({ research, profile, brief, task }) {
     const { country, checked_on: checked, competitors, partial } = research?.data ?? {};
     const rows = (Array.isArray(competitors) ? competitors : [])
         .filter(row => text(row?.name) && text(row.domain) && text(row.fit) && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(row.domain))
-        .slice(0, 2).map(row => ({ ...row, url: creativeLink(row.ad, country, checked) }));
+        .slice(0, 2).map(row => ({
+            ...row, url: creativeLink(row.ad, country, checked), terms: websiteTerms(row.website_terms),
+        }));
     if (!rows.length || !Number.isFinite(day(checked)) || !/^[A-Z]{2}$/.test(country)) {
         const states = {
             loading: 'Checking potential competitors and recent Google ads…',
@@ -79,15 +87,19 @@ function GoogleExamples({ research, profile, brief, task }) {
         return <p>{states[research?.status] ?? 'No verified Google ad examples are available for this report.'} You can compare public ad text in the box above the report.</p>;
     }
     const direct = rows.find(row => row.url && row.ad.offer_match === 'direct' && text(row.ad.summary));
+    const website = rows.find(row => !row.url && row.terms.length);
     return <>
-        <p className="report-note">AI-suggested competitors · Google Ads Transparency Center · {country} · 30 days ending {dateLabel(checked)}.
-            {' '}Open each Google record for dates in this country. Current status, keywords and results are unknown.</p>
-        {rows.map(({ name, fit, domain, ad, url }) => <div key={domain} className="report-block">
+        <p className="report-note">Site to Spend research · Google Ads Transparency Center · {country} · 30 days ending {dateLabel(checked)}.
+            {' '}Open each Google record for dates in this country. Current status, keywords and results are unknown.
+            {' '}Shared words alone don’t confirm the same offer.</p>
+        {rows.map(({ name, fit, domain, ad, url, terms }) => <div key={domain} className="report-block">
             <div className="report-line">
                 <strong>{name} · {domain}</strong>
                 {url && <a href={url} target="_blank" rel="noopener noreferrer">View Google ad ↗</a>}
             </div>
-            <p>{fit}</p>
+            <p><strong>AI suggestion</strong> · {fit}</p>
+            <p className="report-note">{terms.length ? 'Website terms matched · ' + terms.join(', ')
+                : 'Website match unconfirmed'}</p>
             {url ? <>
                 <p className="report-note">Google text ad · {ad.advertiser}</p>
                 {text(ad.summary) ? <p><strong>AI interpretation · {ad.offer_match === 'direct' ? 'Same offer'
@@ -97,6 +109,7 @@ function GoogleExamples({ research, profile, brief, task }) {
         </div>)}
         <div className="report-demand">
             <strong>{direct ? 'What to test against ' + direct.name : 'What to test on your page'}</strong>
+            {website && <p>Check how {website.domain} describes {website.terms[0]}. Compare the intended buyer, price and next step with your page.</p>}
             <p>{profile.quotes
                 ? 'Test a short ' + profile.inbox + ' demo showing a customer enquiry, a draft quote and its follow-up reminder. Compare completed demos per 100 visits with the current page.'
                 : direct ? compare(direct.ad.summary, brief, profile, task)
