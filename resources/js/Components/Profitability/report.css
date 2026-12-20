@@ -1,0 +1,66 @@
+/* Shared by the live report and the self-contained offline copy. */
+#profitability-report {
+    max-width: 812px;
+    margin: auto;
+    font: 16px/1.5 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: #1c2523;
+    overflow-wrap: anywhere;
+    outline: none;
+}
+#profitability-report .report-sheet {
+    background: white;
+    padding: clamp(16px, 5vw, 42px);
+    border: 1px solid #deded8;
+    border-radius: 20px;
+}
+#profitability-report .report-sheet + .report-sheet { margin-top: 20px; }
+#profitability-report header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding-bottom: 1em;
+    border-bottom: 1px solid #deded8;
+    font-size: .85em;
+    color: #57534e;
+}
+#profitability-report header strong { font-size: 1.5em; letter-spacing: -.055em; color: #bc3900; }
+#profitability-report h2 { font-size: clamp(26px, 5vw, 38px); letter-spacing: -.045em; line-height: 1.1; margin: .72em 0 .3em; font-weight: 750; }
+#profitability-report h3 { font-size: 1.25em; line-height: 1.25; letter-spacing: -.025em; font-weight: 700; margin: 0; }
+#profitability-report p { margin: .55em 0 0; }
+#profitability-report section { margin-top: 1.75em; }
+#profitability-report .report-verdict { margin-top: 1.6em; background: #fff3e9; border-left: 4px solid #cd4208; padding: 1em 1.2em; }
+#profitability-report .report-verdict h3 { color: #963006; }
+#profitability-report .report-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1em; margin: 1.6em 0 0; }
+#profitability-report dt, #profitability-report .report-note, #profitability-report footer { font-size: .875em; color: #57534e; }
+#profitability-report dd { margin: .2em 0 0; font-weight: 700; font-size: 1.45em; letter-spacing: -.035em; line-height: 1.15; }
+#profitability-report table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: .9em 0; font-size: .94em; }
+#profitability-report th, #profitability-report td { text-align: right; border-bottom: 1px solid #deded8; padding: .5em .35em; }
+#profitability-report th { font-size: .875em; color: #57534e; vertical-align: bottom; }
+#profitability-report th:first-child, #profitability-report td:first-child { text-align: left; padding-left: 0; }
+#profitability-report th:last-child, #profitability-report td:last-child { padding-right: 0; }
+#profitability-report th:last-child { width: 31%; }
+#profitability-report th:first-child:nth-last-child(3) { width: 43%; }
+#profitability-report .report-current { color: #963006; font-weight: 700; background: #fff3e9; }
+#profitability-report ol { list-style: decimal; padding-left: 1.4em; margin: .8em 0 0; }
+#profitability-report li { margin-top: .65em; }
+#profitability-report li::marker { font-weight: 700; color: #963006; }
+#profitability-report footer { margin-top: 1.8em; padding-top: 1em; border-top: 1px solid #deded8; }
+@media screen and (max-width: 620px) {
+    #profitability-report { font-size: 15px; }
+    #profitability-report .report-metrics { grid-template-columns: 1fr 1fr; }
+    #profitability-report .report-metrics div:first-child { grid-column: 1/-1; }
+    #profitability-report table { font-size: clamp(12px, 3.5vw, 14px); }
+    #profitability-report th:first-child:nth-last-child(3) { width: 38%; }
+}
+@media print {
+    @page { margin: 14mm; }
+    #profitability-report { font-size: 10.5pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    #profitability-report h2 { font-size: 23pt; }
+    #profitability-report .report-sheet { border: none; padding: 0; }
+    #profitability-report .report-sheet + .report-sheet { margin: 0; break-before: page; }
+    #profitability-report h3 { break-after: avoid; }
+    #profitability-report tr, #profitability-report li, #profitability-report .report-verdict { break-inside: avoid; }
+}

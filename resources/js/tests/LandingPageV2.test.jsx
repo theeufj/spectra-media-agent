@@ -28,6 +28,12 @@ describe('Public website-first Google Ads calculator', () => {
         { keyword: 'follow up email', monthly_searches: 10, cpc_cents: null },
     ] };
     const button = name => screen.getByRole('button', { name });
+    const report = () => document.querySelector('#profitability-report');
+    const showReport = () => {
+        fireEvent.click(button('Get my free report'));
+        expect(report()).toBeVisible();
+        return report();
+    };
     const confirmOffer = async () => act(async () => fireEvent.click(button('Get Google Ads estimates')));
     const openPreview = async (lookupKeywords, market = 'Australia') => {
         const lookupWebsite = vi.fn().mockResolvedValue({
@@ -90,7 +96,9 @@ describe('Public website-first Google Ads calculator', () => {
         expect(screen.getByText(/estimates are unavailable/)).toBeVisible();
     });
 
-    it('starts with a URL, uses the median, lets people pick a price and carries their details to the disabled report', async () => {
+    it('prints a personalized report with the selected numbers without ordering or sending anything', async () => {
+        const printReport = vi.fn();
+        vi.stubGlobal('print', printReport);
         const lookup = vi.fn().mockResolvedValue(keywordData);
         await openPreview(lookup);
         expect(lookup).toHaveBeenCalledWith({ website: 'followforth.com', service: 'Sales agent for Outlook', market: 'Australia' }, expect.any(window.AbortSignal));
@@ -104,13 +112,81 @@ describe('Public website-first Google Ads calculator', () => {
         expect(screen.getByText(/your own click cost/)).toBeVisible();
         fireEvent.click(button('Use $4.50 for the median'));
         await advanceEstimate();
-        fireEvent.click(button('Preview report · US$49'));
-        expect(button('Checkout disabled · US$49')).toBeDisabled();
-        expect(document.querySelector('a[href*="stripe"], form[action*="checkout"]')).toBeNull();
-        expect(document.querySelector('#report')).toHaveTextContent('Sales agent for Outlook');
-        expect(document.querySelector('#report')).toHaveTextContent('AUD $2,850/month at $4.50 per click');
+        const output = showReport();
+        for (const value of ['followforth.com', 'Sales agent for Outlook', 'Australia', 'AUD', '$2,850', '$4.50', '$1,583.33', 'quote app']) {
+            expect(output).toHaveTextContent(value);
+        }
+        expect(output).not.toHaveTextContent(/token=omit|#private|Harbour Plumbing/);
+        expect(output).toHaveTextContent(/automated/i);
+        expect(document.querySelector('#report-checkout, a[href*="stripe"], form[action*="checkout"]')).toBeNull();
+        expect(printReport).not.toHaveBeenCalled();
+        fireEvent.click(button(/print or save PDF/i));
+        expect(printReport).toHaveBeenCalledOnce();
         expect(lookup).toHaveBeenCalledTimes(1);
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('exports a self-contained report with text-only keyword data and no private URL or form', async () => {
+        const keyword = 'quotes <b>test</b>';
+        const lookup = vi.fn().mockResolvedValue({ ...keywordData, keywords: [
+            { keyword, monthly_searches: 100, cpc_cents: 450 },
+        ] });
+        await openPreview(lookup);
+        fireEvent.click(button('Use $4.50 for ' + keyword));
+        expect(showReport()).toHaveTextContent('Google Ads average for “' + keyword + '”');
+        const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:offline');
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const save = vi.spyOn(window.HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        try {
+            fireEvent.click(button('Save offline'));
+            expect(save).toHaveBeenCalledOnce();
+            const file = create.mock.calls[0][0];
+            const html = await file.text();
+            const doc = new window.DOMParser().parseFromString(html, 'text/html');
+            expect(doc.querySelector('article').textContent).toContain(keyword);
+            expect(doc.querySelector('iframe, script, b, input, a, form, button')).toBeNull();
+            expect(html).not.toMatch(/token=omit|#private|signature=|Harbour Plumbing/);
+            await act(async () => vi.advanceTimersByTimeAsync(30000));
+            expect(revoke).toHaveBeenCalledWith('blob:offline');
+            expect(fetch).not.toHaveBeenCalled();
+        } finally {
+            create.mockRestore();
+            revoke.mockRestore();
+            save.mockRestore();
+        }
+    });
+
+    it('updates a manual report during a planner outage and removes it when inputs become invalid', async () => {
+        const lookup = vi.fn().mockRejectedValue({ status: 429 });
+        await openPreview(lookup);
+        expect(report()).toBeNull();
+        edit('Cost per click', '10');
+        expect(showReport()).toHaveTextContent('−$300');
+        edit('Cost per click', '5');
+        expect(report()).toHaveTextContent('$400');
+        expect(report()).not.toHaveTextContent('−$300');
+        edit('Clicks to leads', '0');
+        expect(report()).toBeNull();
+        expect(screen.queryByRole('button', { name: /print or save PDF/i })).toBeNull();
+        expect(lookup).toHaveBeenCalledTimes(1);
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('keeps historical keyword prices in their original currency and clears the report when editing the offer', async () => {
+        await openPreview(vi.fn().mockResolvedValue(keywordData));
+        showReport();
+        edit('Ad budget currency', 'GBP');
+        expect(report()).toBeNull();
+        edit('Cost per click', '10');
+        const output = showReport();
+        expect(output).toHaveTextContent('GBP');
+        expect(output).toHaveTextContent('−£300');
+        expect(output).toHaveTextContent('AUD');
+        expect(output).toHaveTextContent('$3.00');
+        expect(output).not.toHaveTextContent('£3.00');
+        fireEvent.click(button('Edit details'));
+        expect(report()).toBeNull();
+        expect(screen.queryByText('quote app')).toBeNull();
     });
 
     it('never labels a price in a different currency or changes a previously entered budget', async () => {

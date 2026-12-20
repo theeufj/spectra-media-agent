@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { ArrowDownRightIcon } from '@heroicons/react/24/outline';
 import KeywordEstimates, { useKeywordEstimates } from './KeywordEstimates';
 import ReportBrief from './ReportBrief';
 import EstimatePanel from './EstimatePanel';
@@ -34,11 +33,11 @@ export default function ProfitabilityLanding({ onShowSample, lookupWebsite, look
                 </div>
             </header>
             <main>
-                <section id="calculator" aria-labelledby="main-title" className="mx-auto max-w-[1080px] px-4 pb-10 pt-8 sm:px-8 sm:pb-14 sm:pt-12">
+                <section id="calculator" aria-labelledby="main-title" className="mx-auto max-w-[1080px] px-4 pb-6 pt-8 sm:px-8 sm:pt-12">
                     <div className="mx-auto mb-7 text-center sm:mb-9">
                         <p className="text-[11px] font-bold uppercase tracking-[0.13em] text-brand-darker sm:text-xs">Free Google Ads profitability calculator</p>
                         <h1 id="main-title" className="mt-3 text-balance text-[42px] font-bold leading-[1.03] tracking-[-0.055em] sm:text-[60px] lg:text-[68px]">Will <span className="whitespace-nowrap">Google Ads</span> <span className="text-brand-dark">pay off?</span></h1>
-                        <p className="mx-auto mt-4 max-w-xl text-balance text-base leading-6 text-stone-600 sm:text-lg">Start with your website. See what people search for and how much a click could cost you.</p>
+                        <p className="mx-auto mt-4 max-w-xl text-balance text-base leading-6 text-stone-600 sm:text-lg">Start with your website. See what people search for, check click costs and get a free report you can save.</p>
                     </div>
                     <div className="mx-auto mb-6 max-w-2xl rounded-[24px] border border-stone-200 bg-white px-4 pb-4 pt-1 shadow-sm sm:px-7 sm:pb-6 sm:pt-3">
                         <ReportBrief {...{ website, setWebsite, lookupWebsite, busy }} onConfirm={planner.confirm} onEdit={planner.edit} />
@@ -48,12 +47,9 @@ export default function ProfitabilityLanding({ onShowSample, lookupWebsite, look
                         <div id="numbers" className="scroll-mt-4">
                             <EstimatePanel state={state} values={values} update={planner.update} reset={planner.reset} />
                         </div>
-                        <div className="mt-6 text-center text-[15px]">
-                            <a href="#report" className="inline-flex items-center gap-2 font-semibold text-brand-darker underline underline-offset-4">Preview the US$49 report <ArrowDownRightIcon className="h-4 w-4" /></a>
-                        </div>
                     </>}
                 </section>
-                <ReportOffer {...{ state, onShowSample, confirmedBrief }} />
+                <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} />
                 <section id="management" className="bg-white">
                     <div className="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-6 px-5 py-12 sm:px-8">
                         <div className="max-w-xl">

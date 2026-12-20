@@ -3,3 +3,18 @@
 body:has(dialog[open]) {
     overflow: hidden;
 }
+
+@media print {
+    #calculator-preview:has(#profitability-report) > div > :not(main),
+    main:has(#profitability-report) > :not(#report),
+    #report:has(#profitability-report) > :not(#report-view),
+    #report-view > :not(#profitability-report) {
+        display: none;
+    }
+    #calculator-preview:has(#profitability-report) > div,
+    #report-view {
+        min-height: 0;
+        background: white;
+        padding: 0;
+    }
+}

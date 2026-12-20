@@ -1,7 +1,6 @@
-import { useRef, useState } from 'react';
-import { ArrowRightIcon, CheckIcon, LockClosedIcon } from '@heroicons/react/24/outline';
-import { BriefSummary } from './ReportBrief';
-import { formatMoney } from './estimate';
+import { useState } from 'react';
+import { ArrowRightIcon, CheckIcon } from '@heroicons/react/24/outline';
+import ProfitabilityReport from './ProfitabilityReport';
 
 const benefits = [
     'Which searches fit your service and location, and what those clicks could cost.',
@@ -9,58 +8,42 @@ const benefits = [
     'A recommendation to test, make changes or hold off, with a budget and stopping rule.',
 ];
 
-function ReportSummary({ confirmedBrief, state, close }) {
-    const { currency, budget_cents: budget, cpc_cents: cost } = state.inputs;
+function FreeReport({ plan, state }) {
+    const [open, setOpen] = useState(false);
+    if (open) return <ProfitabilityReport plan={plan} state={state} close={() => setOpen(false)} />;
+
     return (
-        <div tabIndex={-1} className="rounded-2xl border border-stone-200 bg-white p-5 outline-none">
-            <button type="button" onClick={close} className="mb-2 text-sm font-semibold text-brand-darker underline">Back to sample</button>
-            <h3 className="text-lg font-bold">What should we review?</h3>
-            {confirmedBrief ? <>
-                <BriefSummary {...confirmedBrief} />
-                {budget && <p className="mt-3 text-sm font-semibold">
-                    {currency} {formatMoney(currency, budget)}/month{cost ? ' at ' + formatMoney(currency, cost, true) + ' per click' : ''}
-                </p>}
-                <a href="#calculator" className="mt-2 inline-block py-2 text-sm font-semibold text-brand-darker underline underline-offset-2">Edit details</a>
-                <button type="button" id="report-checkout" disabled className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-stone-600 px-2 py-3 font-bold text-white">
-                    <LockClosedIcon className="h-4 w-4" /> Checkout disabled · US$49
-                </button>
-            </> : <>
-                <p className="mt-2 text-sm text-stone-600">Start with your website so you can choose an offer and target location for your report.</p>
-                <a href="#calculator" className="mt-3 inline-block py-2 font-semibold text-brand-darker underline underline-offset-2">Enter your website</a>
-            </>}
-            <p className="mt-2 text-sm text-stone-600">This is a preview. No order will be placed.</p>
+        <div className="px-4 pb-8 text-center">
+            <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-brand-dark px-6 py-3.5 font-bold text-white hover:bg-brand-darker">
+                Get my free report <ArrowRightIcon aria-hidden className="h-5 w-5" />
+            </button>
+            <p className="mt-2 text-sm text-stone-600">Personalized, automated and ready to save. No signup or payment.</p>
         </div>
     );
 }
 
-export default function ReportOffer(props) {
-    const [open, setOpen] = useState(false);
-    const form = useRef(null);
-    function showForm() {
-        setOpen(true);
-        requestAnimationFrame(() => {
-            form.current?.querySelector('input, [tabindex="-1"]')?.focus({ preventScroll: true });
-            form.current?.scrollIntoView({ block: 'nearest' });
-        });
-    }
+export default function ReportOffer({ plan, state, onShowSample }) {
+    const ready = plan.brief && !plan.busy;
     return (
-        <section id="report" aria-labelledby="report-title" className="scroll-mt-2 bg-[#faf0e6]">
-            <div className="mx-auto grid max-w-[1080px] items-center gap-9 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[1.05fr_1fr] lg:gap-16">
-                <div>
-                    <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-brand-darker">
-                        <span className="h-px w-7 bg-brand-dark" /> Human-reviewed report
-                    </p>
-                    <h2 id="report-title" className="mt-4 text-3xl font-bold leading-[1.08] tracking-[-0.04em] sm:text-[42px]">Are those numbers realistic for your business?</h2>
-                    <p className="mt-4 text-base leading-6 text-stone-700">See how a human review would check your website, offer and target area against your estimates.</p>
-                    <ul className="mt-5 space-y-3 text-[15px] text-stone-800">
-                        {benefits.map(label => <li key={label} className="flex gap-3"><CheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-brand-darker" strokeWidth={2.5}/>{label}</li>)}
-                    </ul>
-                    {!open && <button onClick={showForm} className="mt-7 inline-flex items-center gap-4 rounded-xl bg-brand-dark px-5 py-3.5 font-bold text-white hover:bg-brand-darker">Preview report · US$49 <ArrowRightIcon className="h-5 w-5" /></button>}
-                    <p className="mt-3 text-sm text-stone-600">One-time report. This preview won’t charge you or launch ads.</p>
-                </div>
-                <div ref={form} className="min-w-0 scroll-mt-6">
-                    {open && <ReportSummary {...props} close={() => setOpen(false)} />}
-                    {!open && <SampleReport onShowSample={props.onShowSample} />}
+        <section id="report" aria-label="Profitability report" className="scroll-mt-4">
+            {ready && (state.valid
+                ? <FreeReport plan={plan} state={state} />
+                : <p className="px-4 pb-8 text-center"><a href="#numbers" className="font-semibold text-brand-darker underline">Check your numbers to get your free report</a></p>)}
+            <div className="bg-[#faf0e6]">
+                <div className="mx-auto grid max-w-[1080px] items-center gap-9 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[1.05fr_1fr] lg:gap-16">
+                    <div>
+                        <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-brand-darker">
+                            <span className="h-px w-7 bg-brand-dark" /> Optional human review
+                        </p>
+                        <h2 id="report-title" className="mt-4 text-3xl font-bold leading-[1.08] tracking-[-0.04em] sm:text-[42px]">Are those numbers realistic for your business?</h2>
+                        <p className="mt-4 text-base leading-6 text-stone-700">A reviewer would check your website, offer and market against the assumptions in your automated report.</p>
+                        <ul className="mt-5 space-y-3 text-[15px] text-stone-800">
+                            {benefits.map(label => <li key={label} className="flex gap-3"><CheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-brand-darker" strokeWidth={2.5}/>{label}</li>)}
+                        </ul>
+                        <p className="mt-5 font-bold">US$49 once · Checkout disabled</p>
+                        {!plan.brief && <a href="#calculator" className="mt-4 inline-block font-semibold text-brand-darker underline">Enter your website for a free automated report</a>}
+                    </div>
+                    <SampleReport onShowSample={onShowSample} />
                 </div>
             </div>
         </section>
