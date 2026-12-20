@@ -33,6 +33,10 @@ Route::post('/partner-review/website', \App\Http\Controllers\PartnerWebsiteLooku
     ->withoutMiddleware('web')
     ->middleware(['signed', 'throttle:10,1,partner-website:'])
     ->name('partner-review.website');
+Route::post('/partner-review/keywords', [\App\Http\Controllers\PartnerWebsiteLookupController::class, 'keywords'])
+    ->withoutMiddleware('web')
+    ->middleware(['signed', 'throttle:6,1,partner-keywords:'])
+    ->name('partner-review.keywords');
 
 Route::get('/terms-of-service', [LegalController::class, 'terms'])->name('terms');
 Route::get('/privacy-policy', [LegalController::class, 'privacy'])->name('privacy');

@@ -15,8 +15,7 @@ final class WebsiteDiscovery
         private readonly WebsiteInsights $insights,
     ) {}
 
-    /** @return array{business: ?string, products: list<string>, services: list<string>, locations: list<string>}|null */
-    public function lookup(mixed $website): ?array
+    public static function address(mixed $website): ?string
     {
         if (! is_string($website) || strlen($website) > 2048) {
             return null;
@@ -27,6 +26,17 @@ final class WebsiteDiscovery
         }
         if (! filter_var($url, FILTER_VALIDATE_URL) || strlen($url) > 255 || str_contains($url, '\\')
             || ! in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['https', 'http'], true)) {
+            return null;
+        }
+
+        return $url;
+    }
+
+    /** @return array{business: ?string, products: list<string>, services: list<string>, locations: list<string>}|null */
+    public function lookup(mixed $website): ?array
+    {
+        $url = self::address($website);
+        if (! $url) {
             return null;
         }
 
