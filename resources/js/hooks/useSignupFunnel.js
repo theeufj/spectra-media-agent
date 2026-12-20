@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { fetchJson } from '@/utils/http';
+import { isPageVisible, observeVisibility } from '@/utils/landingVisibility';
 
 export function isFunnelGuest(tenant, auth) {
     return tenant?.key === 'sitetospend' && !auth?.user;
@@ -9,7 +10,7 @@ function useVisibleStage(recordStage, stage, active, reason) {
     useEffect(() => {
         if (!active) return;
         const recordWhenVisible = () => {
-            if (document.visibilityState !== 'visible') return;
+            if (!isPageVisible()) return;
             recordStage(stage, reason);
             document.removeEventListener('visibilitychange', recordWhenVisible);
         };
@@ -19,7 +20,7 @@ function useVisibleStage(recordStage, stage, active, reason) {
     }, [recordStage, stage, active, reason]);
 }
 
-export function useSignupFunnel(enabled, { landing = false, previewDisplayed = false, recoveredFrom = null } = {}) {
+export function useSignupFunnel(enabled, { landing = false, homePreview = false, previewDisplayed = false, recoveredFrom = null } = {}) {
     const reported = useRef(new Set());
     const recordStage = useCallback((stage, reason) => {
         const key = reason ? stage + ':' + reason : stage;
@@ -28,13 +29,19 @@ export function useSignupFunnel(enabled, { landing = false, previewDisplayed = f
         // The server identifies the journey from its own session. Never send form values or identifiers.
         void fetchJson('/funnel/stages', {
             method: 'POST',
+            // A visible interaction can reach the server before either visibility marker.
+            headers: homePreview && isPageVisible() && ['preview_started', 'preview_submitted', 'preview_failed'].includes(stage)
+                ? { 'X-Preview-Visible': '1' } : {},
             json: reason ? { stage, reason } : { stage },
             keepalive: true,
             referrerPolicy: 'no-referrer',
         }).catch(() => {});
-    }, [enabled]);
+    }, [enabled, homePreview]);
 
-    useVisibleStage(recordStage, 'landing_visible', enabled && landing);
+    useEffect(() => {
+        if (enabled && landing) return observeVisibility(homePreview ? 'home_preview_ready' : 'landing_visible');
+    }, [enabled, landing, homePreview]);
+
     useVisibleStage(recordStage, 'preview_succeeded', enabled && previewDisplayed);
     useVisibleStage(recordStage, 'mobile_recovery_shown', enabled && previewDisplayed && !!recoveredFrom, recoveredFrom);
 

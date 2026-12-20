@@ -130,6 +130,13 @@ class SignupFunnelReport
                 $totals[] = "COUNT(*) FILTER (WHERE {$baseline} <= {$stage}) AS paired_{$stage}";
             }
         }
+        // The form can become interactive after the server-rendered page is visible.
+        // Keep these diagnostics separate from the all-entry conversion path.
+        $journeys->selectRaw("MIN(s.step_order) FILTER (WHERE s.stage = 'home_preview_ready') AS home_preview_ready");
+        $totals[] = "COUNT(landing_view) FILTER (WHERE entry_surface = 'home_preview') AS home_served";
+        $totals[] = "COUNT(*) FILTER (WHERE entry_surface = 'home_preview' AND landing_view < landing_visible) AS home_visible";
+        $totals[] = "COUNT(*) FILTER (WHERE entry_surface = 'home_preview' AND landing_view < landing_visible AND landing_visible < home_preview_ready) AS home_ready";
+
         // A later event only advances the preview path if every prior event
         // was observed in order for that same session. Direct entry is independent.
         $sequence = 'landing_visible IS NOT NULL';
@@ -242,6 +249,11 @@ class SignupFunnelReport
             'campaigns' => $campaigns,
             'journeys' => (int) $counts['journeys'],
             'excluded' => $this->excluded($entries(DB::table('signup_funnel_journeys as j')), $asOf),
+            'homepage_delivery' => [
+                'served' => (int) $counts['home_served'],
+                'visible' => (int) $counts['home_visible'],
+                'ready' => (int) $counts['home_ready'],
+            ],
             'by_device' => $byDevice,
             'source_labels' => SignupFunnel::SOURCE_LABELS,
             'by_source' => $bySource,

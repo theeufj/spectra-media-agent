@@ -42,6 +42,7 @@ export default function WebsiteAdPreview({ content = {}, measureFunnel = false, 
     const lastRejectedWebsite = useRef(null);
     const recordStage = useSignupFunnel(measureFunnel, {
         landing: true,
+        homePreview: true,
         recoveredFrom,
         previewDisplayed: typeof result?.preview_token === 'string' && result.preview_token.trim().length > 0,
     });

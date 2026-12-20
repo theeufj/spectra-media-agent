@@ -4,6 +4,7 @@ namespace App\Services\Analytics;
 
 use App\Services\Observatory\AgentEffectiveness;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 
 /** Sydney event-day counts. The admin report separately follows an entry cohort through report time. */
 final readonly class DailySignupFunnel
@@ -25,7 +26,7 @@ final readonly class DailySignupFunnel
         $activity = (clone $events)->groupBy('s.stage')
             ->selectRaw('s.stage, COUNT(*) AS n')->pluck('n', 'stage')->map(fn ($n) => (int) $n)->all();
         $activity += array_fill_keys([
-            'landing_view', 'landing_visible', 'preview_started', 'preview_submitted', 'preview_succeeded',
+            'landing_view', 'landing_visible', 'home_preview_ready', 'preview_started', 'preview_submitted', 'preview_succeeded',
             'save_clicked', 'signup_completed', 'paid_subscription',
         ], 0);
 
@@ -41,17 +42,18 @@ final readonly class DailySignupFunnel
         // Each action is compared with the visible landing independently. A server-side
         // submission can still be measured if its browser interaction event was missed.
         $rows = (clone $events)->where('s.stage', 'landing_visible')
+            ->leftJoin('signup_funnel_stages as r', fn ($join) => $after($join, 'home_preview_ready', 'r'))
             ->leftJoin('signup_funnel_stages as i', fn ($join) => $after($join, 'preview_started', 'i'))
             ->leftJoin('signup_funnel_stages as p', fn ($join) => $after($join, 'preview_submitted', 'p'))
             ->leftJoin('signup_funnel_stages as d', fn ($join) => $after($join, 'preview_succeeded', 'd'))
             ->groupBy('j.source', 'j.entry_surface')
-            ->selectRaw('j.source, j.entry_surface, COUNT(*) AS visible, COUNT(i.id) AS interacted,
+            ->selectRaw('j.source, j.entry_surface, COUNT(*) AS visible, COUNT(r.id) AS ready, COUNT(i.id) AS interacted,
                 COUNT(p.id) AS submitted, COUNT(d.id) AS displayed,
                 COUNT(i.id) FILTER (WHERE p.id IS NULL) AS interacted_without_submission,
                 COUNT(p.id) FILTER (WHERE (d.occurred_at, d.id) > (p.occurred_at, p.id)) AS displayed_after_submission')
             ->get();
 
-        $traffic = array_fill_keys(['visible', 'interacted', 'submitted', 'displayed', 'interacted_without_submission', 'displayed_after_submission'], 0);
+        $traffic = array_fill_keys(['visible', 'ready', 'interacted', 'submitted', 'displayed', 'interacted_without_submission', 'displayed_after_submission'], 0);
         $bySource = $byEntry = [];
         foreach ($rows as $row) {
             $source = $row->source ?? 'unattributed';
@@ -64,7 +66,7 @@ final readonly class DailySignupFunnel
             }
         }
 
-        $failures = $events->where('s.stage', 'preview_failed')
+        $failures = (clone $events)->where('s.stage', 'preview_failed')
             ->leftJoin('signup_funnel_stages as recovered', fn ($join) => $after($join, 'preview_succeeded', 'recovered'))
             ->groupBy('s.reason')
             ->selectRaw('s.reason, COUNT(*) AS affected, COUNT(recovered.id) AS displayed_later')
@@ -74,11 +76,54 @@ final readonly class DailySignupFunnel
             'sydney_date' => $day->toDateString(),
             'activity' => $activity,
             'served_then_visible' => $confirmed,
+            'paid_home_deliveries' => $this->paidHomeDeliveries($events, $end),
             'traffic' => $traffic,
             'by_source' => $bySource,
             'by_entry' => $byEntry,
             'preview_failures' => $failures,
             'agent_effectiveness' => app(AgentEffectiveness::class)->forDate($day->toDateString()),
         ];
+    }
+
+    /** Follow tagged homepage deliveries across midnight. A campaign tag alone cannot establish a paid click. */
+    private function paidHomeDeliveries(Builder $events, string $end): array
+    {
+        $asOf = CarbonImmutable::now('UTC')->toIso8601String();
+        // Each stage is unique per journey. Chain joins so a missing or out-of-order step stops this path.
+        $after = fn ($join, string $stage, string $alias, string $prior) => $join
+            ->on($alias.'.journey_id', '=', $prior.'.journey_id')
+            ->where($alias.'.stage', $stage)
+            ->whereRaw("({$alias}.occurred_at, {$alias}.id) > ({$prior}.occurred_at, {$prior}.id)")
+            ->where($alias.'.occurred_at', '<=', $asOf);
+
+        $rows = $events->where('s.stage', 'landing_view')
+            ->where('s.occurred_at', '<=', $asOf)
+            ->where('j.entry_surface', 'home_preview')
+            ->whereIn('j.source', ['google', 'meta'])
+            ->where('j.campaign_key', '~', '^spectra_[1-9][0-9]{0,17}$')
+            ->leftJoin('signup_funnel_stages as v', fn ($join) => $after($join, 'landing_visible', 'v', 's'))
+            // Older builds can submit without recording readiness. Measure it independently.
+            ->leftJoin('signup_funnel_stages as r', fn ($join) => $after($join, 'home_preview_ready', 'r', 'v'))
+            ->leftJoin('signup_funnel_stages as p', fn ($join) => $after($join, 'preview_submitted', 'p', 'v'))
+            ->leftJoin('signup_funnel_stages as d', fn ($join) => $after($join, 'preview_succeeded', 'd', 'p'))
+            ->groupBy('j.source', 'j.campaign_key')
+            ->selectRaw('j.source, j.campaign_key, COUNT(*) AS served,
+                COUNT(v.id) FILTER (WHERE v.occurred_at < ?) AS visible_same_day,
+                COUNT(v.id) AS visible, COUNT(r.id) AS ready, COUNT(p.id) AS submitted, COUNT(d.id) AS displayed', [$end])
+            ->get();
+
+        $bySource = [];
+        foreach ($rows as $row) {
+            $bySource[$row->source][$row->campaign_key] = [
+                'served' => (int) $row->served,
+                'visible_same_day' => (int) $row->visible_same_day,
+                'visible' => (int) $row->visible,
+                'ready' => (int) $row->ready,
+                'submitted' => (int) $row->submitted,
+                'displayed' => (int) $row->displayed,
+            ];
+        }
+
+        return ['as_of' => $asOf, 'by_source' => $bySource];
     }
 }

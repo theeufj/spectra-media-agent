@@ -36,6 +36,27 @@ class AdminSignupFunnelReportTest extends TestCase
         }
     }
 
+    public function test_homepage_delivery_follows_filtered_entries_in_order_through_report_time(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-22T14:00:00Z'));
+        $home = fn (string $campaign = 'spectra_9') => $this->journey(campaign: $campaign, entry: '2026-12-21', surface: 'home_preview');
+        $full = ['landing_view', 'landing_visible', 'home_preview_ready'];
+        $this->stages($home(), $full, '2026-12-22');
+        $this->stages($home(), ['landing_view', 'home_preview_ready', 'landing_visible'], '2026-12-21');
+        $this->stages($home(), ['landing_visible', 'landing_view', 'home_preview_ready'], '2026-12-21');
+        $this->stages($home(), ['landing_view'], '2026-12-21');
+        $this->stages($home('spectra_8'), $full, '2026-12-21');
+        $this->stages($this->journey(entry: '2026-12-21', surface: 'guides'), $full, '2026-12-21');
+        $test = $home();
+        $this->stages($test, $full, '2026-12-21');
+        DB::table('signup_funnel_journeys')->where('id', $test)->update(['exclusion_reason' => 'internal_test']);
+
+        $filters = ['funnel_from' => '2026-12-21', 'funnel_to' => '2026-12-21', 'funnel_campaign' => 'spectra_9'];
+        $report = app(SignupFunnelReport::class)->summary($filters);
+        $this->assertSame(['served' => 4, 'visible' => 2, 'ready' => 1], $report['homepage_delivery']);
+        $this->assertSame(4, $report['preview_path']['landing_visible']['reached']);
+    }
+
     public function test_source_and_guide_rows_reuse_the_ordered_path_within_each_filtered_cohort(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-20T14:00:00Z'));

@@ -87,6 +87,29 @@ function EntryComparison({ rows, labels, heading }) {
     );
 }
 
+function HomepageDelivery({ delivery }) {
+    if (!delivery?.served) return null;
+
+    return (
+        <section className="mt-5 rounded-md bg-gray-50 p-3" aria-labelledby="homepage-delivery">
+            <h4 id="homepage-delivery" className="font-semibold text-gray-900">Homepage delivery</h4>
+            <dl className="mt-2 grid grid-cols-3 gap-2 text-sm text-gray-600">
+                {[
+                    ['Page served', delivery.served],
+                    ['Visible tab', delivery.visible],
+                    ['Preview form ready', delivery.ready],
+                ].map(([label, value]) => (
+                    <div key={label}>
+                        <dt>{label}</dt>
+                        <dd className="text-lg font-semibold tabular-nums text-gray-900">{value}</dd>
+                    </div>
+                ))}
+            </dl>
+            <p className="mt-2 text-xs text-gray-600">Sessions that started on the homepage and reached each step in order. A campaign tag alone cannot confirm an ad click. Form readiness tracking began partway through 20 Dec 2026 in Sydney. A missing signal does not prove a failed page load.</p>
+        </section>
+    );
+}
+
 function DeviceComparison({ rows }) {
     const keys = Object.keys(devices).filter(key => rows?.[key]?.journeys);
     if (!keys.length) return null;
@@ -194,6 +217,7 @@ export default function SignupFunnel({ report }) {
                 <p className="mt-5 text-sm font-medium text-gray-700" role="status">No observed journeys match these filters.</p>
             ) : (
                 <>
+                    <HomepageDelivery delivery={report.homepage_delivery} />
                     <h4 className="mt-6 font-semibold text-gray-900">Ad preview to first paid subscription</h4>
                     <p className="mt-1 text-sm text-gray-600">A session advances when each step happens in order. Saving means clicking “Save this ad draft”. Payment requires a confirmed subscription payment.</p>
                     <div className="mt-3 overflow-x-auto">

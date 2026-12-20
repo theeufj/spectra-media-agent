@@ -547,6 +547,20 @@ journeys, including their later stages. Start any additional funnel queries with
 `SignupFunnelReport::visitors()`. The separate exclusion counts include only
 recorded journeys. Identified crawlers are skipped before recording.
 
+On the Site to Spend homepage, `landing_view` means the server served the page.
+`landing_visible` requires a visible browser tab. Starting partway through
+20 December 2026 in Sydney, the rendered HTML can confirm visibility before
+React mounts. `home_preview_ready` confirms that the form mounted in a visible
+tab. It does not establish that the visitor scrolled to it. A visible form
+interaction can also establish these steps if its request arrives first.
+Repeated confirmations count once per journey.
+
+For tagged homepage entries, `paid_home_deliveries.by_source` groups by source
+and campaign key on the Sydney day of delivery. Compare `visible_same_day` with
+`visible` through report time to see delayed confirmations. Readiness is tracked
+independently from the ordered submission and displayed draft counts so that
+older sessions are still measurable. Ad clicks and tagged sessions can differ.
+
 ## Production frontend builds and deployment
 
 GitHub Actions builds the frontend on Node 22 and runs the application checks on

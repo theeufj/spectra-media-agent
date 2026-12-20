@@ -15,7 +15,7 @@ use Ramsey\Uuid\Uuid;
 
 class SignupFunnel
 {
-    public const CLIENT_STAGES = ['landing_visible', 'preview_started', 'preview_submitted', 'preview_succeeded', 'preview_failed', 'save_clicked', 'signup_cta_clicked', 'signup_started', 'signup_failed'];
+    public const CLIENT_STAGES = ['landing_visible', 'home_preview_ready', 'preview_started', 'preview_submitted', 'preview_succeeded', 'preview_failed', 'save_clicked', 'signup_cta_clicked', 'signup_started', 'signup_failed'];
 
     private const WEBSITE_VALIDATION_REASONS = ['website_empty', 'website_format', 'website_too_long'];
 
@@ -158,9 +158,14 @@ class SignupFunnel
         }
     }
 
+    public function canMeasurePage(Request $request): bool
+    {
+        return $this->allowed($request) && ! $request->user() && $this->isPageNavigation($request);
+    }
+
     public function page(Request $request, string $stage): void
     {
-        if (! $this->allowed($request) || $request->user() || ! in_array($stage, ['landing_view', 'signup_viewed'], true)) {
+        if (! $this->canMeasurePage($request) || ! in_array($stage, ['landing_view', 'signup_viewed'], true)) {
             return;
         }
         $this->observe(function () use ($request, $stage) {
@@ -257,11 +262,12 @@ class SignupFunnel
             && (in_array($stage, ['preview_failed', 'signup_failed'], true) ? in_array($reason, self::CLIENT_REASONS, true) : $reason === null);
     }
 
-    public function clientStage(Request $request, string $stage, ?string $reason): void
+    /** True includes a replay of an existing stage, false is ineligible, null is a storage failure. */
+    public function clientStage(Request $request, string $stage, ?string $reason): ?bool
     {
         $id = $this->sessionId($request);
         if (! $id || ! self::validClientStage($stage, $reason)) {
-            return;
+            return false;
         }
         $views = match ($stage) {
             'landing_visible' => ['signup_viewed', 'landing_view'],
@@ -269,19 +275,45 @@ class SignupFunnel
             'signup_started', 'signup_failed' => ['signup_viewed'],
             default => ['landing_view'],
         };
-        $this->observe(function () use ($request, $id, $stage, $reason, $views) {
-            if (DB::table('signup_funnel_stages')->where('journey_id', $id)->whereIn('stage', $views)->exists()) {
-                if (in_array($stage, self::MOBILE_WEBSITE_STAGES, true)) {
-                    $this->recordMobileWebsiteStage($request, $id, $stage, $reason);
 
-                    return;
-                }
-                if ($stage === 'preview_succeeded') {
-                    $this->write($id, 'landing_visible');
-                }
-                $this->write($id, $stage, $reason);
+        return $this->observe(function () use ($request, $id, $stage, $reason, $views) {
+            if (! DB::table('signup_funnel_stages')->where('journey_id', $id)->whereIn('stage', $views)->exists()) {
+                return false;
             }
+            if (in_array($stage, self::MOBILE_WEBSITE_STAGES, true)) {
+                return $this->recordMobileWebsiteStage($request, $id, $stage, $reason);
+            }
+            // The HTML, mounted form and interaction requests can arrive in any order.
+            // A GET alone never confirms visibility. Only a visible form can cover a lost beacon.
+            $visibleForm = $stage === 'home_preview_ready'
+                || (in_array($stage, ['preview_started', 'preview_submitted', 'preview_failed'], true)
+                    && $request->header('X-Preview-Visible') === '1');
+            if ($visibleForm) {
+                if (! $this->visitedHomepage($id)) {
+                    return false;
+                }
+                $this->write($id, 'landing_visible');
+                $this->write($id, 'home_preview_ready');
+                if ($stage === 'home_preview_ready') {
+                    return true;
+                }
+                if ($stage === 'preview_submitted') {
+                    // Autofill and a fast submit can overtake the form's first input event.
+                    $this->write($id, 'preview_started');
+                }
+            } elseif ($stage === 'preview_succeeded') {
+                $this->write($id, 'landing_visible');
+            }
+            $this->write($id, $stage, $reason);
+
+            return true;
         });
+    }
+
+    private function visitedHomepage(string $id): bool
+    {
+        return DB::table('signup_funnel_journeys')->where('id', $id)->where('entry_surface', 'home_preview')->exists()
+            || DB::table('signup_funnel_stages')->where('journey_id', $id)->where('stage', 'home_preview_viewed')->exists();
     }
 
     private function isPhone(Request $request): bool
@@ -304,15 +336,10 @@ class SignupFunnel
         };
     }
 
-    private function recordMobileWebsiteStage(Request $request, string $id, string $stage, ?string $reason): void
+    private function recordMobileWebsiteStage(Request $request, string $id, string $stage, ?string $reason): bool
     {
-        if (! $this->isPhone($request)) {
-            return;
-        }
-
-        $enteredOnHome = DB::table('signup_funnel_journeys')->where('id', $id)->where('entry_surface', 'home_preview')->exists();
-        if (! $enteredOnHome && ! DB::table('signup_funnel_stages')->where('journey_id', $id)->where('stage', 'home_preview_viewed')->exists()) {
-            return;
+        if (! $this->isPhone($request) || ! $this->visitedHomepage($id)) {
+            return false;
         }
 
         // A later beacon can arrive first. Its bounded reason and the browser's
@@ -323,6 +350,8 @@ class SignupFunnel
                 break;
             }
         }
+
+        return true;
     }
 
     public function registrationSubmitted(Request $request): void
@@ -490,16 +519,18 @@ class SignupFunnel
         DB::table('signup_funnel_stages')->insertOrIgnore(['journey_id' => $id, 'stage' => $stage, 'reason' => $reason, 'occurred_at' => now()->toIso8601String()]);
     }
 
-    private function observe(callable $record): void
+    private function observe(callable $record): ?bool
     {
         try {
             // Roll back a failed PostgreSQL statement to a savepoint before
             // returning to a caller that already has a business transaction.
-            DB::transaction($record);
+            return DB::transaction($record) !== false;
         } catch (\Throwable $exception) {
             // Diagnostics must not interrupt previews, registration or signed email
             // verification. Raw request/error messages can contain form values.
             Log::warning('Could not record signup funnel diagnostics.', ['exception_type' => $exception::class]);
+
+            return null;
         }
     }
 }

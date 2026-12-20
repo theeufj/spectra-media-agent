@@ -48,7 +48,7 @@ class ObserveSignupFunnel
         if ($wasGuest && $request->user()?->canAccessAdmin() && ! $request->session()->has('impersonate_user_id')) {
             $funnel->excludeGuestJourney($request);
         }
-        if ($response->getStatusCode() !== 200 || ! $funnel->entrySurface($request) || ! $funnel->isPageNavigation($request)) {
+        if ($response->getStatusCode() !== 200 || ! $funnel->entrySurface($request)) {
             return $response;
         }
         $funnel->page($request, $request->routeIs('register') ? 'signup_viewed' : 'landing_view');
