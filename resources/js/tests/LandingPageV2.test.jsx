@@ -203,7 +203,7 @@ describe('Public website-first Google Ads calculator', () => {
         expect(output.querySelectorAll('.report-ad .report-assets strong')).toHaveLength(9);
         expect(output.querySelectorAll('.report-ad p')).toHaveLength(6);
         for (const text of ['[ai sales agent for outlook]', '“outlook login”', '“Try live demo”',
-            'Fyxer AI', 'Lindy', 'UK paid social', '$3.15 – $11.50', 'Your AI sales agent for Outlook',
+            'No verified Google ad examples', '$3.15 – $11.50', 'Your AI sales agent for Outlook',
             'Less time quoting', 'Review Before You Send', 'Days 22–30', '$5.60', 'Google Search limit for this plan · $0.00']) {
             expect(output).toHaveTextContent(text);
         }
@@ -289,10 +289,7 @@ describe('Public website-first Google Ads calculator', () => {
             const doc = new window.DOMParser().parseFromString(html, 'text/html');
             expect(doc.querySelector('article').textContent).toContain(keyword);
             expect(doc.querySelector('iframe, script, b, input, form, textarea, button')).toBeNull();
-            expect([...doc.links].map(link => link.href)).toEqual([
-                'https://admanage.ai/ad/1677463', 'https://admanage.ai/ad/2107737',
-            ]);
-            for (const link of doc.links) expect(link.rel).toBe('noopener noreferrer');
+            expect(doc.links).toHaveLength(0);
             expect(html).not.toMatch(/token=omit|#private|signature=|Harbour Plumbing/);
             await act(async () => vi.advanceTimersByTimeAsync(30000));
             expect(revoke).toHaveBeenCalledWith('blob:offline');

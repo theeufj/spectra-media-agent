@@ -14,7 +14,7 @@
     {{ $assets('resources/js/landingPageV2.jsx') }}
 </head>
 <body class="font-sans antialiased">
-    <div id="calculator-preview" data-website="{{ $websiteUrl }}" data-keywords="{{ $keywordsUrl }}"></div>
+    <div id="calculator-preview" data-website="{{ $websiteUrl }}" data-keywords="{{ $keywordsUrl }}" data-competitors="{{ $competitorsUrl }}"></div>
     <noscript>Turn on JavaScript to check your website and calculate Google Ads profitability.</noscript>
 </body>
 </html>

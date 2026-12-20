@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { ArrowDownTrayIcon, PrinterIcon } from '@heroicons/react/24/outline';
 import { breakEvenRequirements } from './calculate';
 import { comparisonGroup, fitLabels } from './KeywordEstimates';
@@ -166,9 +166,31 @@ function downloadFile(file, name) {
     setTimeout(() => URL.revokeObjectURL(href), 30000);
 }
 
-export default function ProfitabilityReport({ plan, state: { inputs, result }, close }) {
+function ResearchStatus({ research, retry, skip }) {
+    if (!research) return null;
+    const { status, expired } = research;
+    const incomplete = research.data?.partial;
+    const message = {
+        loading: 'Looking for competitors and their Google ads. Read the report now or skip this check to save it immediately.',
+        ready: incomplete ? 'Google ad checks were incomplete. See section 3 or retry later.' : 'Competitor research complete. See section 3 for the results.',
+        location: 'Include a country in your location to check competitor ads.',
+        unavailable: expired ? 'Reload the page to refresh the competitor lookup. You can save this report first.'
+            : 'Competitor research is unavailable. You can still save your report.',
+        skipped: 'Competitor research skipped. You can save the report now.',
+        limited: 'Competitor checks have reached a limit. You can save the report now and try again later.',
+    };
+    const action = 'min-h-11 shrink-0 font-semibold text-brand-darker underline underline-offset-4';
+    return <div id="competitor-research" data-status={status}
+        className="mb-3 flex flex-wrap items-center justify-between gap-x-3 rounded-xl bg-stone-100 px-4 py-2 text-sm text-stone-700">
+        <p role="status" className="min-w-[12rem] flex-1">{message[status]}</p>
+        {status === 'loading' ? <button id="competitor-skip" type="button" className={action} onClick={skip}>Skip research</button>
+            : (status !== 'ready' || incomplete) && status !== 'location' && !expired && <button id="competitor-retry" type="button" className={action} onClick={retry}>Retry research</button>}
+    </div>;
+}
+
+export default function ProfitabilityReport({ plan, state: { inputs, result }, close, ads, setAds, research, retry, skip }) {
     const content = useRef(null);
-    const [ads, setAds] = useState(['', '']);
+    const loading = research?.status === 'loading';
     const { website, service, market } = plan.brief;
     const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const money = cents => formatMoney(inputs.currency, cents, true);
@@ -183,7 +205,7 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
             <MonthlyEstimate {...details} />
         </>],
         ['Keyword plan and exclusions', <><SearchReview {...details} /><SearchTerms {...details} /></>],
-        ['Competitor advertising', <CompetitionReview {...details} ads={ads} />],
+        ['Competitor advertising', <CompetitionReview {...details} ads={ads} research={research} />],
         ['Three Google search ads', <SearchAdSets {...details} />],
         ['Landing page rewrite', <PageReview {...details} />],
         ['Your 30-day plan', <MonthPlan {...details} />],
@@ -198,10 +220,10 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
             <a href="#numbers" onClick={close} className="inline-flex min-h-11 items-center text-brand-darker underline underline-offset-4">Edit numbers</a>
             <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3" onClick={() => downloadReport(content.current)}>
+                <button id="report-save" type="button" disabled={loading} className="inline-flex min-h-11 items-center gap-2 rounded-xl disabled:opacity-50 border border-stone-300 bg-white px-3" onClick={() => downloadReport(content.current)}>
                     <ArrowDownTrayIcon aria-hidden className="h-4 w-4" /> Save offline
                 </button>
-                <button type="button" onClick={() => window.print()} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-brand-dark px-3 text-white hover:bg-brand-darker">
+                <button id="report-print" type="button" disabled={loading} onClick={() => window.print()} className="inline-flex min-h-11 items-center gap-2 rounded-xl disabled:opacity-50 bg-brand-dark px-3 text-white hover:bg-brand-darker">
                     <PrinterIcon aria-hidden className="h-4 w-4" /> Print or save PDF
                 </button>
             </div>
@@ -218,6 +240,7 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
             </select>
             <button type="button" onClick={() => downloadAssets(plan, keywords)} className="min-h-11 text-brand-darker underline underline-offset-4">Download ads and keywords (.txt)</button>
         </div>
+        <ResearchStatus {...{ research, retry, skip }} />
         <ComparisonInputs ads={ads} onChange={setAds} />
         <article id="profitability-report" ref={content} tabIndex={-1} aria-labelledby="profitability-title">
             {sections.map(([title, body], index) => (

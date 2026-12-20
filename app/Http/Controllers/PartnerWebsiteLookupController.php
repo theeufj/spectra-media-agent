@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Rules\SafePublicUrl;
+use App\Services\Profitability\PartnerCompetitorAgent;
 use App\Services\Profitability\PartnerKeywordPlan;
+use App\Services\Profitability\RivalDiscovery;
 use App\Services\Profitability\WebsiteDiscovery;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,6 +45,31 @@ final class PartnerWebsiteLookupController extends Controller
         }
 
         return $this->reply($origin, $plan);
+    }
+
+    public function competitors(Request $request, PartnerCompetitorAgent $agent): JsonResponse
+    {
+        $origin = $this->origin($request);
+        $domain = RivalDiscovery::domain($request->input('website'));
+        $offer = $request->input('service');
+        $market = $request->input('market');
+        if (! $domain || ! SafePublicUrl::isSafe('https://'.$domain)) {
+            return $this->reply($origin, ['reason' => 'website'], 422);
+        }
+        foreach ([$offer, $market] as $field) {
+            if (! is_string($field) || mb_strlen(trim($field)) < 2 || mb_strlen($field) > 150
+                || ! preg_match("~^[\pL\pM\pN ,.&()/'’+–-]+$~uD", $field)) {
+                return $this->reply($origin, ['reason' => 'details'], 422);
+            }
+        }
+        try {
+            $result = $agent->research($domain, trim($offer), trim($market));
+        } catch (\Throwable $e) {
+            report($e);
+            $result = ['reason' => 'unavailable'];
+        }
+
+        return $this->reply($origin, $result);
     }
 
     private function origin(Request $request): string

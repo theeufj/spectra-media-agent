@@ -1,24 +1,82 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRightIcon, CheckIcon } from '@heroicons/react/24/outline';
 import ProfitabilityReport from './ProfitabilityReport';
 
 const benefits = [
     'Should you spend on Google Search? See the numbers behind the decision.',
     'Which keywords to test, which to exclude and how much to pay.',
-    'How competitive the searches are, with example ads where available.',
+    'Potential competitors and examples of their Google ads where we can verify them.',
     'Three Google search ads you can copy and adapt.',
     'A rewritten headline, supporting copy and next step for your page.',
     'A 30-day plan with spending limits and clear reasons to stop.',
 ];
 
-function FreeReport({ plan, state }) {
+// The brief is fixed while this form is mounted. Keep completed research
+// and pasted ads when the owner goes back to adjust the numbers.
+function FreeReport({ plan, state, lookupCompetitors }) {
     const [open, setOpen] = useState(false);
-    if (open) return <ProfitabilityReport plan={plan} state={state} close={() => setOpen(false)} />;
+    const [ads, setAds] = useState(['', '']);
+    const [research, setResearch] = useState();
+    const cancel = useRef(null);
+    useEffect(() => () => cancel.current?.(), []);
+
+    function stop(status) {
+        cancel.current?.();
+        cancel.current = null;
+        setResearch(status ? { status } : undefined);
+    }
+
+    function close() {
+        if (cancel.current) stop();
+        setOpen(false);
+    }
+
+    useEffect(() => {
+        if (!state.valid) close();
+    }, [state.valid]);
+
+    async function researchCompetitors() {
+        if (!lookupCompetitors || cancel.current) return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => stop('unavailable'), 45000);
+        cancel.current = () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+        setResearch({ status: 'loading' });
+        try {
+            const data = await lookupCompetitors(plan.brief, controller.signal);
+            if (controller.signal.aborted) return;
+            if (Array.isArray(data?.competitors)) setResearch({ status: 'ready', data });
+            else setResearch({ status: ['location', 'limited'].includes(data?.reason) ? data.reason : 'unavailable' });
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                setResearch({ status: error.status === 429 ? 'limited' : 'unavailable', expired: error.status === 403 });
+            }
+        } finally {
+            clearTimeout(timer);
+            if (!controller.signal.aborted) cancel.current = null;
+        }
+    }
+
+    function requestReport() {
+        if (!research) researchCompetitors();
+        setOpen(true);
+    }
+
+    if (!state.valid) return <p className="px-4 pb-8 text-center">
+        <a href="#numbers" className="font-semibold text-brand-darker underline">Check your numbers to get your free report</a>
+    </p>;
+    if (open) return <ProfitabilityReport {...{ plan, state, close, ads, setAds, research }}
+        retry={researchCompetitors} skip={() => stop('skipped')} />;
 
     return (
         <div className="px-4 pb-8 text-center">
             <p className="mx-auto mb-4 max-w-lg text-base font-semibold">See your keywords, competitor analysis, three ads, page rewrite and 30-day plan.</p>
-            <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-brand-dark px-6 py-3.5 font-bold text-white hover:bg-brand-darker">
+            {lookupCompetitors && <p id="report-research-notice" className="mx-auto mb-4 max-w-lg text-sm text-stone-600">
+                Requesting the report uses your public domain, offer and location for AI web research on competitors and their Google ads. Your financial inputs stay on this device.
+            </p>}
+            <button id="report-generate" type="button" aria-describedby={lookupCompetitors ? 'report-research-notice' : undefined} onClick={requestReport} className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-brand-dark px-6 py-3.5 font-bold text-white hover:bg-brand-darker">
                 Get my free report <ArrowRightIcon aria-hidden className="h-5 w-5" />
             </button>
             <p className="mt-2 text-sm text-stone-600">US$49 report · Free during review. No signup or payment.</p>
@@ -26,13 +84,11 @@ function FreeReport({ plan, state }) {
     );
 }
 
-export default function ReportOffer({ plan, state, onShowSample }) {
+export default function ReportOffer({ plan, state, onShowSample, lookupCompetitors }) {
     const ready = plan.brief && !plan.busy;
     return (
         <section id="report" aria-label="Profitability report" className="scroll-mt-4">
-            {ready && (state.valid
-                ? <FreeReport plan={plan} state={state} />
-                : <p className="px-4 pb-8 text-center"><a href="#numbers" className="font-semibold text-brand-darker underline">Check your numbers to get your free report</a></p>)}
+            {ready && <FreeReport key={JSON.stringify(plan.brief)} {...{ plan, state, lookupCompetitors }} />}
             <div className="bg-[#faf0e6]">
                 <div className="mx-auto grid max-w-[1080px] items-center gap-9 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[1.05fr_1fr] lg:gap-16">
                     <div>

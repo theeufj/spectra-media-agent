@@ -175,7 +175,7 @@ export default function ReportBrief({ website, setWebsite, lookupWebsite, onConf
                     autoCorrect="off" autoComplete="url" spellCheck={false} placeholder="yourbusiness.com" className={inputStyle}
                     value={website} onChange={e => setWebsite(e.target.value)} />
                 {needsLookup ? <>
-                    <p className="mt-2 text-sm leading-5 text-stone-600">We’ll look for products, services, locations and the wording on your public page. You can edit the suggestions.</p>
+                    <p className="mt-2 text-sm leading-5 text-stone-600">We’ll look for products, services, locations and the wording on your public page. You can edit the suggestions. Competitor research starts only if you request the report.</p>
                     <button id="report-discover" type="submit" className={actionStyle} disabled={reading}>
                         {reading ? 'Reading website…' : 'Read my website'}
                     </button>
@@ -205,7 +205,7 @@ export default function ReportBrief({ website, setWebsite, lookupWebsite, onConf
                         aria-describedby={findings && !findings.locations.length ? 'report-location-hint' : undefined}
                         placeholder="City or country" value={market} onChange={e => change({ market: e.target.value })} />
                     <p className="mt-3 text-sm leading-5 text-stone-600">
-                        We’ll use your public website, terms related to your offer and your target location with Google Keyword Planner. Your budget and conversion rates stay on this device.
+                        We’ll check your offer and location with Google Keyword Planner. If you request the report, we’ll use your public domain, offer and location for AI web research on competitors. Your numbers stay on this device.
                     </p>
                     <button id="report-confirm" type="submit" className={actionStyle} disabled={busy}>
                         Get Google Ads estimates

@@ -7,7 +7,7 @@ import { toForm, useEstimate } from './estimate';
 
 const example = { budget_cents: 100000, cpc_cents: 500, profit_cents: 35000, lead_rate_bps: 800, close_rate_bps: 2500, currency: 'AUD' };
 
-export default function ProfitabilityLanding({ onShowSample, lookupWebsite, lookupKeywords }) {
+export default function ProfitabilityLanding({ onShowSample, lookupWebsite, lookupKeywords, lookupCompetitors }) {
     const [values, setValues] = useState(() => toForm(example));
     const planner = useKeywordEstimates(lookupKeywords, setValues, example);
     const { brief: confirmedBrief, busy } = planner.plan;
@@ -49,7 +49,7 @@ export default function ProfitabilityLanding({ onShowSample, lookupWebsite, look
                         </div>
                     </>}
                 </section>
-                <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} />
+                <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} lookupCompetitors={lookupCompetitors} />
                 <section id="management" className="bg-white">
                     <div className="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-6 px-5 py-12 sm:px-8">
                         <div className="max-w-xl">
@@ -65,7 +65,7 @@ export default function ProfitabilityLanding({ onShowSample, lookupWebsite, look
             </main>
             <footer className="mx-auto flex max-w-[1080px] flex-wrap justify-between gap-3 px-5 py-6 text-sm text-stone-600 sm:px-8">
                 <span>Site to Spend · support@sitetospend.com</span>
-                <span>Calculator inputs stay on this device</span>
+                <span>Your financial inputs stay on this device</span>
             </footer>
         </div>
     );
