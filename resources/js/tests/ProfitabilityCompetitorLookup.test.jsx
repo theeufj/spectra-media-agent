@@ -36,23 +36,63 @@ afterEach(() => {
 describe('On-demand competitor research', () => {
     const observed = {
         advertiser: 'Roofing Australia Pty Ltd', advertiser_id: 'AR01234567890123456789', creative_id: 'CR91234567890123456789',
-        last_shown: '2026-12-19', summary: 'Book an assessment and get an estimate for roof repairs.',
+        last_shown: '2026-12-19', offer_match: 'direct', summary: 'Book an assessment and get an estimate for roof repairs.',
     };
     const withRecord = ad => ({ ...competitors, competitors: [{
         name: 'Roofing Australia', domain: 'roofing.com.au', fit: 'Residential roof repairs', ad,
     }] });
 
-    it('links to the exact creative and labels the date, territory and AI interpretation separately', async () => {
+    it('links the exact creative, shows the country search window and labels AI interpretation separately', async () => {
         await confirm(vi.fn().mockResolvedValue(withRecord(observed)));
         await click('Get my free report');
         const output = document.querySelector('#profitability-report');
         const link = output.querySelector('a');
         expect(link.href).toBe('https://adstransparency.google.com/advertiser/AR01234567890123456789/creative/CR91234567890123456789?region=AU');
         expect(link.rel).toBe('noopener noreferrer');
-        expect(output).toHaveTextContent('Last shown 19 Dec 2026');
-        expect(output).toHaveTextContent('AI summary of the ad');
+        expect(output).toHaveTextContent('Google Ads Transparency Center · AU · 30 days ending 20 Dec 2026');
+        expect(output).toHaveTextContent('Open each Google record for dates in this country');
+        expect(output).not.toHaveTextContent(/Last shown|19 Dec 2026/);
+        expect(output).toHaveTextContent('AI interpretation · Same offer');
+        expect(output).toHaveTextContent('What to test against Roofing Australia');
         expect(output).toHaveTextContent(observed.summary);
         expect(output).not.toHaveTextContent(/Fyxer|Lindy|paid social/);
+    });
+
+    it.each([
+        ['other', 'Different offer'], ['unclear', 'Offer match unclear'], [null, 'Offer match unclear'],
+    ])('shows a %s ad without recommending a test against its claim', async (match, label) => {
+        const ad = { ...observed, offer_match: match, summary: 'Free trial for new customers.' };
+        await confirm(vi.fn().mockResolvedValue(withRecord(ad)));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output).toHaveTextContent('AI interpretation · ' + label);
+        expect(output).toHaveTextContent(ad.summary);
+        expect(output).toHaveTextContent('What to test on your page');
+        expect(output).toHaveTextContent('qualified enquiries per 100 visits');
+        expect(output).not.toHaveTextContent(/What to test against|a low-risk first step/);
+    });
+
+    it('bases a comparison only on the direct ad even when it appears second', async () => {
+        const result = withRecord({ ...observed, offer_match: 'other', summary: 'Get a free trial.' });
+        result.competitors.push({
+            name: 'Sydney Repairs', domain: 'sydneyrepairs.com.au', fit: 'Repairs in Sydney',
+            ad: { ...observed, creative_id: 'CR01234567890123456789', summary: 'Book a roof repair today.' },
+        });
+        await confirm(vi.fn().mockResolvedValue(result));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output).toHaveTextContent('What to test against Sydney Repairs');
+        expect(output).toHaveTextContent('This copy emphasises speed');
+        expect(output).not.toHaveTextContent('a low-risk first step');
+    });
+
+    it('keeps the original Google record for an unreadable ad without attributing a claim', async () => {
+        await confirm(vi.fn().mockResolvedValue(withRecord({ ...observed, summary: null })));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output.querySelector('a')).toHaveTextContent('View Google ad');
+        expect(output).toHaveTextContent('We couldn’t reliably read its wording');
+        expect(output).not.toHaveTextContent(/What to test against|AI interpretation/);
     });
 
     it.each([{ last_shown: '2026-12-21' }, { last_shown: '2026-11-20' }, { creative_id: 'CR12/redirect' },

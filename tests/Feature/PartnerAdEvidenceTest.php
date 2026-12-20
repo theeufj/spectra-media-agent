@@ -47,11 +47,13 @@ class PartnerAdEvidenceTest extends TestCase
         ]);
         $adMessage = $this->createMock(AdMessage::class);
         $this->instance(AdMessage::class, $adMessage);
-        $adMessage->expects($this->once())->method('read')->with('1928')->willReturn('Try an inbox assistant.');
+        $adMessage->expects($this->once())->method('read')->with('1928', 'AI sales agent for Outlook')->willReturn(['summary' => 'Try an inbox assistant.', 'offer_match' => 'unclear']);
         Http::fake(function (Request $request) {
             $this->assertSame('https://adstransparency.google.com/anji/_/rpc/SearchService/SearchCreatives', $request->url());
             $filter = json_decode($request['f.req'], true)[3];
             $this->assertSame([2036], $filter[8]);
+            $this->assertSame((int) now('UTC')->subDays(29)->format('Ymd'), $filter[6]);
+            $this->assertSame((int) now('UTC')->addDay()->format('Ymd'), $filter[7]);
             $this->assertSame(1, $filter[4]);
             $this->assertContains($filter[12][1], ['fyxer.com', 'other.com']);
 
@@ -77,7 +79,7 @@ class PartnerAdEvidenceTest extends TestCase
             $this->creative('example.org', 30), $this->creative('example.org', -1),
             $this->creative('fakeexample.org'),
         ]])]);
-        $this->assertNull(app(GoogleTextAds::class)->latest('example.org', 'NZ'));
+        $this->assertSame([], app(GoogleTextAds::class)->recent('example.org', 'NZ'));
         Http::assertSentCount(1);
     }
 
@@ -86,11 +88,11 @@ class PartnerAdEvidenceTest extends TestCase
         $row = [3 => [3 => [2 => '<img src="https://example.org/archive/simgad/4444">']]] + $this->creative('au.brand.co');
         Http::fakeSequence()->push([1 => [$row]])->push([1 => []]);
         $library = app(GoogleTextAds::class);
-        $ad = $library->latest('brand.co', 'AU');
+        $ad = $library->recent('brand.co', 'AU')[0];
         $this->assertSame('Alternative Ltd', $ad['advertiser']);
         $this->assertNull($ad['asset_id']);
-        $this->assertNull($library->latest('brand.co', 'US'));
-        $this->assertNull(app(AdMessage::class)->read('https://example.org'));
+        $this->assertSame([], $library->recent('brand.co', 'US'));
+        $this->assertNull(app(AdMessage::class)->read('https://example.org', 'service'));
         Http::assertSentCount(2);
     }
 
@@ -120,5 +122,51 @@ class PartnerAdEvidenceTest extends TestCase
         $this->assertSame(['reason' => 'location'], $agent->research('company.org', 'Accounting', 'Springfield'));
         $this->assertSame(['reason' => 'unavailable'], $agent->research('company.org', 'Accounting', 'United States'));
         Http::assertNothingSent();
+    }
+
+    public function test_a_better_offer_match_from_the_same_page_replaces_a_newer_unrelated_ad(): void
+    {
+        $discovery = $this->createMock(RivalDiscovery::class);
+        $this->instance(RivalDiscovery::class, $discovery);
+        $discovery->expects($this->once())->method('find')->willReturn([
+            ['domain' => 'example.org', 'name' => 'Brand', 'fit' => 'Homeware'],
+        ]);
+        $first = $this->creative('example.org');
+        $second = $this->creative('example.org', 3);
+        $second[2] = 'CR92345678901234567890';
+        $second[3][3][2] = str_replace('1928', '2143', $second[3][3][2]);
+        Http::fake(['*' => Http::response([1 => [$first, $first, $second]])]);
+        $message = $this->createMock(AdMessage::class);
+        $this->instance(AdMessage::class, $message);
+        $message->expects($this->exactly(2))->method('read')->with($this->anything(), 'Mattresses')
+            ->willReturnCallback(fn ($id) => $id === '1928' ? ['offer_match' => 'other', 'summary' => 'A bed base.']
+                : ['offer_match' => 'direct', 'summary' => 'Try a mattress.']);
+        $result = app(PartnerCompetitorAgent::class)->research('seller.com', 'Mattresses', 'Australia');
+        $ad = $result['competitors'][0]['ad'];
+        $this->assertSame('direct', $ad['offer_match']);
+        $this->assertSame('Try a mattress.', $ad['summary']);
+        $this->assertSame($second[2], $ad['creative_id']);
+        $this->assertArrayNotHasKey('asset_id', $ad);
+        $this->assertDatabaseHas('agent_steps', ['event' => 'offer_match', 'status' => 'found']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_ad_interpretation_is_offer_specific_and_rejects_unrecognised_answers(): void
+    {
+        $image = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        Http::fake(['https://tpc.googlesyndication.com/*' => Http::response($image)]);
+        $gemini = $this->createMock(GeminiService::class);
+        $this->instance(GeminiService::class, $gemini);
+        $gemini->expects($this->exactly(3))->method('generateContent')->willReturn(
+            ['text' => 'DIRECT | Try a mattress.'],
+            ['text' => 'OTHER | Try a mattress.'],
+            ['text' => 'Unknown'],
+        );
+        $reader = app(AdMessage::class);
+        $this->assertSame('direct', $reader->read('123', 'Mattresses')['offer_match']);
+        $this->assertSame('direct', $reader->read('123', 'mattresses')['offer_match']);
+        $this->assertSame('other', $reader->read('123', 'Pillows')['offer_match']);
+        $this->assertNull($reader->read('456', 'Pillows'));
+        Http::assertSentCount(3);
     }
 }

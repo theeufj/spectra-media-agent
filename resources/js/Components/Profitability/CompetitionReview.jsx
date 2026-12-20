@@ -19,10 +19,10 @@ function compare(text, brief, profile, task) {
         [/\b(guarantee|reviews?|star|rated|trusted)\b/i, 'trust', 'Put a verifiable customer example beside your call to action.'],
     ].find(([pattern]) => pattern.test(text));
     const focus = task || brief.service;
-    const gap = profile.inbox && !text.toLowerCase().includes(profile.inbox.toLowerCase())
-        ? 'Their wording leaves out ' + profile.inbox + '. Name it in your headline to qualify buyers.'
-        : 'Demonstrate “' + focus + '” for a buyer in ' + brief.market + '.';
-    return (claim ? 'This copy emphasises ' + claim[1] + '. ' + claim[2] + ' ' : '') + gap;
+    const action = claim ? 'This copy emphasises ' + claim[1] + '. ' + claim[2]
+        : profile.inbox ? 'Test a headline naming ' + profile.inbox + ' against one describing a sales task.'
+            : 'Test a page showing a real example of “' + focus + '” beside the price against the current page.';
+    return action + ' Compare qualified enquiries per 100 visits.';
 }
 
 function CompetitionTable({ plan: { data }, policy, inputs, money }) {
@@ -78,11 +78,10 @@ function GoogleExamples({ research, profile, brief, task }) {
         };
         return <p>{states[research?.status] ?? 'No verified Google ad examples are available for this report.'} You can compare public ad text in the box above the report.</p>;
     }
-    const confirmed = rows.filter(item => item.url);
-    const read = confirmed.find(row => text(row.ad.summary));
+    const direct = rows.find(row => row.url && row.ad.offer_match === 'direct' && text(row.ad.summary));
     return <>
-        <p className="report-note">AI-suggested competitors · Google Ads Transparency Center · {country} · Checked {dateLabel(checked)}.
-            {' '}The dates show recent delivery in the country. The ad may cover another product. Current status, keywords and results are unknown.</p>
+        <p className="report-note">AI-suggested competitors · Google Ads Transparency Center · {country} · 30 days ending {dateLabel(checked)}.
+            {' '}Open each Google record for dates in this country. Current status, keywords and results are unknown.</p>
         {rows.map(({ name, fit, domain, ad, url }) => <div key={domain} className="report-block">
             <div className="report-line">
                 <strong>{name} · {domain}</strong>
@@ -90,16 +89,18 @@ function GoogleExamples({ research, profile, brief, task }) {
             </div>
             <p>{fit}</p>
             {url ? <>
-                <p className="report-note">Google text ad · {ad.advertiser} · Last shown {dateLabel(ad.last_shown)} UTC</p>
-                {text(ad.summary) ? <p><strong>AI summary of the ad</strong> · {ad.summary}</p>
+                <p className="report-note">Google text ad · {ad.advertiser}</p>
+                {text(ad.summary) ? <p><strong>AI interpretation · {ad.offer_match === 'direct' ? 'Same offer'
+                    : ad.offer_match === 'other' ? 'Different offer' : 'Offer match unclear'}</strong> · {ad.summary}</p>
                     : <p>Open Google’s record to inspect the ad. We couldn’t reliably read its wording.</p>}
-            </> : <p className="report-note">{partial ? 'Ad lookup incomplete. Try again later.' : 'No Google text ad verified in this country in the past 30 days.'}</p>}
+            </> : <p className="report-note">{partial ? 'Ad lookup incomplete. Try again later.' : 'No Google text ad verified in this country during this period.'}</p>}
         </div>)}
-        <div className="report-demand"><strong>What to test against these offers</strong>
+        <div className="report-demand">
+            <strong>{direct ? 'What to test against ' + direct.name : 'What to test on your page'}</strong>
             <p>{profile.quotes
-                ? 'Show the entire sales task in ' + profile.inbox + '. Pair a customer enquiry with a draft quote and its follow-up reminder, then measure completed demos.'
-                : read ? compare(read.ad.summary, brief, profile, task)
-                    : 'Show a concrete example of “' + (task || brief.service) + '” with the price and next step. Ask five buyers which offer they understand first.'}</p>
+                ? 'Test a short ' + profile.inbox + ' demo showing a customer enquiry, a draft quote and its follow-up reminder. Compare completed demos per 100 visits with the current page.'
+                : direct ? compare(direct.ad.summary, brief, profile, task)
+                    : 'Show a real example of “' + (task || brief.service) + '” beside the price and next step. Compare qualified enquiries per 100 visits with the current page.'}</p>
         </div>
     </>;
 }
