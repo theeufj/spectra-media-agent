@@ -10,6 +10,7 @@ export function spendingPlan({ data, selected }, inputs, result) {
     const affordable = evidence.filter(row => row.cpc_cents <= maxClick);
     const volume = affordable.reduce((sum, row) => sum + row.monthly_searches, 0);
     const clicksForSale = Math.ceil(100000000 / (inputs.lead_rate_bps * inputs.close_rate_bps));
+    const minMonthlySearches = clicksForSale * 2;
     const checkpoint = result.cost_per_sale_cents;
 
     let reason;
@@ -18,14 +19,14 @@ export function spendingPlan({ data, selected }, inputs, result) {
     else if (!evidence.length) reason = 'Verify the click price before spending';
     else if (inputs.cpc_cents > maxClick || !affordable.length) reason = 'Leave more room for unexpected costs';
     else if (inputs.budget_cents < checkpoint) reason = 'The budget is below the cost of one expected sale';
-    else if (volume < clicksForSale * 2) reason = 'Too few relevant searches to count on a sale';
+    else if (volume < minMonthlySearches) reason = 'Too few relevant searches to count on a sale';
 
     // Keep the initial risk to one expected acquisition. The second tranche
     // can only be released after observing a profitable paid customer.
     const cap = reason ? 0 : Math.min(inputs.budget_cents, checkpoint * 2);
     const first = Math.min(cap, checkpoint);
     return {
-        maxClick, maxLead, maxSale, clicksForSale, reason, cap, first, remaining: cap - first,
+        maxClick, maxLead, maxSale, clicksForSale, minMonthlySearches, reason, cap, first, remaining: cap - first,
         observed: evidence.length > 0, affordable, direct, volume,
     };
 }

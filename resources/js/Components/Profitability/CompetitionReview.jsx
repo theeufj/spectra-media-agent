@@ -1,20 +1,5 @@
 import { formatMoney } from './estimate';
 
-// Curated advertising examples. Select examples by confirmed offer and skip the advertiser’s
-// own website. Only these static archive links may enter the export.
-const mailAds = [
-    {
-        name: 'Fyxer AI', host: 'fyxer.com', source: 'https://admanage.ai/ad/1677463', date: 'Apr–May 2026',
-        promise: 'An organised inbox by morning, replies in your own voice and notes from meetings. The ad offers a free trial behind “Learn more”.',
-        test: 'Lead with the next sale. Show what happens to an unanswered sales email inside the inbox.',
-    },
-    {
-        name: 'Lindy', host: 'lindy.ai', source: 'https://admanage.ai/ad/2107737', date: 'Jul 2026',
-        promise: 'A seller starts the day with a tidy CRM and follow-ups already drafted. “Learn more” invites a look at the assistant.',
-        test: 'Show the moment a seller decides what to send. Put the actual email beside the proposed reply.',
-    },
-];
-
 export function ComparisonInputs({ ads, onChange }) {
     return <details className="mb-3 rounded-xl border border-stone-200 bg-white p-4 text-sm">
         <summary className="cursor-pointer font-semibold text-brand-darker">Compare an ad you’ve seen (optional)</summary>
@@ -65,37 +50,73 @@ function CompetitionTable({ plan: { data }, policy, inputs, money }) {
     </>;
 }
 
-export default function CompetitionReview({ ads, ...details }) {
-    const { profile, plan: { brief, task }, keywords } = details;
-    const supplied = ads.map(text => text.trim()).filter(Boolean);
-    const examples = profile.inbox ? mailAds.filter(item => !brief.website.toLowerCase().includes(item.host)) : [];
+const day = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) ? Date.parse(value) : NaN;
+const dateLabel = value => new Date(day(value)).toLocaleDateString('en-GB', {
+    timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
+});
+const text = value => typeof value === 'string' && value.trim().length && value.length <= 190;
+
+// Construct source links from validated public record IDs only. A model or a
+// website can never supply an href, including in the offline HTML or PDF.
+function creativeLink(ad, country, checked) {
+    const age = day(checked) - day(ad?.last_shown);
+    if (!/^[A-Z]{2}$/.test(country) || !/^AR\d{20}$/.test(ad?.advertiser_id)
+        || !/^CR\d{20}$/.test(ad?.creative_id) || !text(ad?.advertiser) || !(age >= 0 && age < 30 * 86400000)) return null;
+    return 'https://adstransparency.google.com/advertiser/' + ad.advertiser_id + '/creative/' + ad.creative_id + '?region=' + country;
+}
+
+function GoogleExamples({ research, profile, brief, task }) {
+    const { country, checked_on: checked, competitors, partial } = research?.data ?? {};
+    const rows = (Array.isArray(competitors) ? competitors : [])
+        .filter(row => text(row?.name) && text(row.domain) && text(row.fit) && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(row.domain))
+        .slice(0, 2).map(row => ({ ...row, url: creativeLink(row.ad, country, checked) }));
+    if (!rows.length || !Number.isFinite(day(checked)) || !/^[A-Z]{2}$/.test(country)) {
+        const states = {
+            loading: 'Checking potential competitors and recent Google ads…',
+            location: 'Add a country to the target location to research Google ads.',
+            skipped: 'The automatic check was skipped.',
+        };
+        return <p>{states[research?.status] ?? 'No verified Google ad examples are available for this report.'} You can compare public ad text in the box above the report.</p>;
+    }
+    const confirmed = rows.filter(item => item.url);
+    const read = confirmed.find(row => text(row.ad.summary));
+    return <>
+        <p className="report-note">AI-suggested competitors · Google Ads Transparency Center · {country} · Checked {dateLabel(checked)}.
+            {' '}The dates show recent delivery in the country. The ad may cover another product. Current status, keywords and results are unknown.</p>
+        {rows.map(({ name, fit, domain, ad, url }) => <div key={domain} className="report-block">
+            <div className="report-line">
+                <strong>{name} · {domain}</strong>
+                {url && <a href={url} target="_blank" rel="noopener noreferrer">View Google ad ↗</a>}
+            </div>
+            <p>{fit}</p>
+            {url ? <>
+                <p className="report-note">Google text ad · {ad.advertiser} · Last shown {dateLabel(ad.last_shown)} UTC</p>
+                {text(ad.summary) ? <p><strong>AI summary of the ad</strong> · {ad.summary}</p>
+                    : <p>Open Google’s record to inspect the ad. We couldn’t reliably read its wording.</p>}
+            </> : <p className="report-note">{partial ? 'Ad lookup incomplete. Try again later.' : 'No Google text ad verified in this country in the past 30 days.'}</p>}
+        </div>)}
+        <div className="report-demand"><strong>What to test against these offers</strong>
+            <p>{profile.quotes
+                ? 'Show the entire sales task in ' + profile.inbox + '. Pair a customer enquiry with a draft quote and its follow-up reminder, then measure completed demos.'
+                : read ? compare(read.ad.summary, brief, profile, task)
+                    : 'Show a concrete example of “' + (task || brief.service) + '” with the price and next step. Ask five buyers which offer they understand first.'}</p>
+        </div>
+    </>;
+}
+
+export default function CompetitionReview({ ads, research, ...details }) {
+    const { profile, plan: { brief, task } } = details;
+    const supplied = ads.map(value => value.trim()).filter(Boolean);
     return <>
         <section>
             <h3>Who is competing for attention?</h3>
             {supplied.length ? <>
-                <p className="report-note">Ad text you supplied. Check its source and market before acting on it.</p>
-                {supplied.map((text, i) => <div className="report-block" key={i}>
-                    <strong>“{text}”</strong><p>{compare(text, brief, profile, task)}</p>
+                <p className="report-note">Your pasted examples replace the automatic comparison. Clear the text above to restore it.</p>
+                {supplied.map((value, i) => <div className="report-block" key={i}>
+                    <strong>“{value}”</strong><p>{compare(value, brief, profile, task)}</p>
                 </div>)}
-            </> : examples.length ? <>
-                <p className="report-note">Selected UK paid social ads from the AdManage archive. These examples show messaging. They can’t verify current Google Search activity, spend or results in {brief.market}.</p>
-                {examples.map(item => <div className="report-block" key={item.name}>
-                    <div className="report-line"><strong>{item.name}</strong>
-                        <a href={item.source} target="_blank" rel="noopener noreferrer">Archived ad · {item.date} ↗</a>
-                    </div>
-                    <p>{item.promise}</p><p><strong>Test for your business.</strong> {item.test}</p>
-                </div>)}
-            </> : <>
-                <p>We have no verified example ad for this offer. Check the sponsored results for “{keywords.first}” in {brief.market}. Add two ads using the comparison box above the report to analyse their claims.</p>
-                <div className="report-block"><strong>Compare the first action a buyer can take</strong>
-                    <p>{profile.local ? 'Check whether the ad confirms coverage and gives an appointment time or only asks for a call. Show your service area and the details needed for a quote on the first screen.'
-                        : 'Check how much a buyer can see before signing up. Show one example of “' + (task || brief.service) + '” with the steps and price visible before asking for details.'}</p></div>
-            </>}
+            </> : <GoogleExamples {...{ research, profile, brief, task }} />}
         </section>
-        {examples.length > 0 && !supplied.length && profile.quotes && <div className="report-demand">
-            <strong>Where you can stand out</strong>
-            <p>Both ads promise a better start to the day. Try a specific sales moment in {profile.inbox} instead. Show an enquiry, the resulting draft and the follow-up reminder, then ask viewers to try it themselves.</p>
-        </div>}
         <section><h3>How crowded are the search results?</h3><CompetitionTable {...details} /></section>
     </>;
 }

@@ -16,6 +16,7 @@ final class LandingPageV2Controller extends Controller
 
         return response()->view('landingpage-v2', [
             'websiteUrl' => URL::temporarySignedRoute('partner-review.website', $expires, $params),
+            'competitorsUrl' => URL::temporarySignedRoute('partner-review.competitors', $expires, $params),
             'keywordsUrl' => URL::temporarySignedRoute('partner-review.keywords', $expires, $params),
         ], 200, [
             'X-Robots-Tag' => 'noindex, nofollow',

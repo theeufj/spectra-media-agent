@@ -102,42 +102,79 @@ export function PageReview({ plan, profile }) {
     </>;
 }
 
+function mobileTask({ inbox, quotes, demo, local }, { service }) {
+    if (inbox && quotes && demo) return 'use the demo to find the follow-up reminder for a sample quote';
+    if (inbox) return 'find out how the sales assistant fits into their ' + inbox + ' workflow and take the first step';
+    if (local) return 'check coverage and show how to request a price for “' + service + '”';
+    return demo ? 'try the demo and find the next step' : 'find “' + service + '” and show how they would buy or enquire';
+}
+
+function referralPartners({ inbox, local }) {
+    if (inbox) return inbox === 'Outlook' ? 'Microsoft 365 consultants' : 'Google Workspace consultants';
+    return local ? 'local trades who serve the same area' : 'businesses serving the same buyers';
+}
+
 export function MonthPlan({ plan, policy, profile, inputs, money, keywords }) {
     const { brief } = plan;
-    const { cap, first, remaining, maxClick, maxLead, maxSale, clicksForSale } = policy;
+    const { cap, first, remaining, maxClick, maxLead, maxSale, clicksForSale, minMonthlySearches } = policy;
+    const audience = profile.inbox ? profile.inbox + ' users who handle sales' : 'potential buyers';
     const steps = [
-        ['Days 1–7', 'Verify the economics', 0, 'Replace the example rates with your last month of qualified enquiries and wins. Check gross profit after delivery costs. Trace one test visit through to a recorded sale.'],
-        ['Days 8–14', 'Test the page', 0, profile.inbox
-            ? 'Invite five ' + profile.inbox + ' users in ' + brief.market + ' who handle sales to try the page. Ask them to show how they would follow up on a sales email. Write down where they hesitate.'
-            : 'Walk five potential buyers in ' + brief.market + ' through the new page. Ask what they expect for their money. Fix the first point of confusion and test again.'],
-        ['Days 15–21', cap ? 'Run a limited pilot' : 'Check demand without paying', first, cap
-            ? 'If the numbers still hold, start with [' + keywords.first + '] in ' + brief.market + ' and ad 1. Check search terms daily and exclude unrelated enquiries.'
-            : 'Check “' + keywords.first + '” in ' + brief.market + '. Ask buyers what they searched for. Use those words on a dedicated page and compare qualified enquiries from organic search and referrals.'],
-        ['Days 22–30', remaining ? 'Release the balance only after a sale' : 'Make the next decision', remaining, remaining
-            ? 'Only continue after a paid sale within the limits below. Keep the same search and try ad 2. Leave the balance unspent if results are unclear.'
-            : 'Count qualified leads and paid sales by source. If buyers engage but don’t pay, check the offer and price. Recalculate with verified inputs before considering another budget.'],
+        {
+            days: 'Days 1–7', name: 'Check your numbers', effort: '1 hour',
+            detail: 'Record last month’s visits, qualified leads, paid sales and gross profit per sale. Mark any gaps as estimates. Trace one test visit through to a recorded sale and check the source is correct.',
+        },
+        {
+            days: 'Days 8–14', name: 'Test the page on a phone', effort: '2 hours',
+            detail: 'Ask 5 ' + audience + ' in ' + brief.market + ' to ' + mobileTask(profile, brief) + '. If fewer than 4 finish unaided, fix the first stumbling block and retest.',
+        },
+        cap ? {
+            days: 'Days 15–21', name: 'Test one search', spend: first,
+            detail: 'Only start once tracking and the mobile test pass. Use ad 1 with [' + keywords.first + '] in ' + brief.market + '. Review search terms daily. Pause at the limit and check for a paid sale.',
+        } : {
+            days: 'Days 15–21', name: 'Test two ways to find buyers', effort: '3 hours',
+            detail: 'Publish one page answering a buyer’s question about “' + keywords.first + '”. Give 3 ' + referralPartners(profile) + ' a referral link to it. Track enquiries from referrals and organic search separately.',
+        },
+        remaining ? {
+            days: 'Days 22–30', name: 'Decide whether to continue', spend: remaining,
+            detail: 'Only release this amount after a paid sale with click, lead and sale costs within the limits below. Try ad 2 on the same search. Leave the balance unspent if results are pending.',
+        } : cap ? {
+            days: 'Days 22–30', name: 'Review the pilot', effort: '1 hour',
+            detail: 'Keep ads paused. Match every lead to its search and sale outcome. Wait for the full sales cycle, then compare the costs below with what you paid before setting a new budget.',
+        } : {
+            days: 'Days 22–30', name: 'Choose where to focus', effort: '90 minutes',
+            detail: 'Count qualified leads and paid sales by source. Follow up on every lead. Keep any source that brings at least 2 qualified leads. If neither does, ask 3 prospects what stopped them.',
+        },
     ];
     return <>
         <p><strong>Google Search limit for this plan · {money(cap)}</strong> of {money(inputs.budget_cents)} available.
-            {' '}{cap ? 'Risk at most the cost of two expected sales, in two stages.' : 'Hold spending. Use this month to validate the offer.'}</p>
-        {steps.map(([days, name, amount, detail]) => <div key={days} className="report-block">
-            <div className="report-line"><strong>{days} · {name}</strong><strong>{money(amount)}</strong></div>
+            {' '}{cap ? 'Spend only after each check passes.' : 'Hold spending. Test demand through referrals and organic search.'}</p>
+        <p className="report-note">Set aside the suggested time for each task. Use the targets to decide when to move on.</p>
+        {steps.map(({ days, name, spend, effort, detail }) => <div key={days} className="report-block">
+            <div className="report-line">
+                <strong>{days} · {name}</strong>
+                {spend ? <strong data-spend-cents={spend}>Up to {money(spend)}</strong> : <strong>{effort}</strong>}
+            </div>
             <p>{detail}</p>
         </div>)}
         <section>
-            <h3>{cap ? 'When to stop' : 'What would change the decision?'}</h3>
-            <p>{cap ? 'Pause at each spending limit.' : 'Revisit paid search only with a full-offer price and enough demand.'} At these rates it takes about {clicksForSale.toLocaleString('en-US')} clicks per sale. Only a fraction of searches become clicks.</p>
-            <dl className="report-metrics">
-                <div><dt>Target per click</dt><dd>{money(maxClick)}</dd></div>
-                <div><dt>Per qualified lead</dt><dd>{money(maxLead)}</dd></div>
-                <div><dt>Per paid sale</dt><dd>{money(maxSale)}</dd></div>
-            </dl>
-            <p className="report-note">Suggested ceilings reserve 20% of gross profit for uncertainty. These are planning rules. No limits have been set in an ad account.</p>
+            <h3>{cap ? 'Spending limits' : 'When to reconsider Google Search'}</h3>
+            <p>At these rates it takes about {clicksForSale.toLocaleString('en-US')} {clicksForSale === 1 ? 'click' : 'clicks'} per sale.
+                {' '}{cap ? 'Pause when you reach each stage limit.' : maxClick
+                    ? <>Look for at least {minMonthlySearches.toLocaleString('en-US')} monthly searches matching your full offer within the click limit below. Only a fraction will become clicks. Recalculate with verified prices and enough budget for one expected sale.</>
+                    : 'Recheck your margins and conversion rates. Even a one-cent click would exceed the target.'}</p>
+            {maxClick > 0 && <>
+                <dl className="report-metrics">
+                    <div><dt>Target per click</dt><dd>{money(maxClick)}</dd></div>
+                    <div><dt>Per qualified lead</dt><dd>{money(maxLead)}</dd></div>
+                    <div><dt>Per paid sale</dt><dd>{money(maxSale)}</dd></div>
+                </dl>
+                <p className="report-note">These suggested limits reserve 20% of gross profit for uncertainty. No limits have been set in an ad account.</p>
+            </>}
         </section>
         <div className="report-verdict">
             <strong>Stop rules for any paid test</strong>
-            <p>{!maxClick ? 'Stay at zero until gross profit and conversion rates can support a paid click.' :
-                <>Pause if tracking breaks, average click cost exceeds the target, or {money(maxLead)} produces no qualified lead. At {money(first || maxSale)} stop and wait for the sales cycle to finish. Resume only if actual lead and sale costs meet both targets.</>}</p>
+            <p>{!maxClick ? 'Keep ads paused until the business can afford a paid click.' :
+                <>Pause if tracking breaks, average click cost exceeds the target, or {money(maxLead)} produces no qualified lead. Wait for the sales cycle to finish. Resume only if actual lead and sale costs meet both targets.</>}</p>
         </div>
     </>;
 }

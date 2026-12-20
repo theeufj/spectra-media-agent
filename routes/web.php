@@ -40,6 +40,10 @@ Route::post('/partner-review/keywords', [\App\Http\Controllers\PartnerWebsiteLoo
     ->withoutMiddleware('web')
     ->middleware(['signed', 'throttle:6,1,partner-keywords:'])
     ->name('partner-review.keywords');
+Route::domain('sitetospend.com')->post('/partner-review/competitors', [\App\Http\Controllers\PartnerWebsiteLookupController::class, 'competitors'])
+    ->withoutMiddleware('web')
+    ->middleware(['signed', 'throttle:5,1,partner-competitors:'])
+    ->name('partner-review.competitors');
 
 Route::get('/terms-of-service', [LegalController::class, 'terms'])->name('terms');
 Route::get('/privacy-policy', [LegalController::class, 'privacy'])->name('privacy');

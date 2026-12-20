@@ -1,0 +1,164 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ProfitabilityLanding from '@/Components/Profitability/ProfitabilityLanding';
+import { partnerLookups } from '@/Components/Profitability/partnerLookups';
+
+const scan = { products: ['Roof repairs'], services: [], locations: ['Sydney, Australia'] };
+const planner = { currency: 'AUD', location: 'Sydney, Australia', cpc_cents: 420, basis: 'direct',
+    keywords: [{ keyword: 'roof repairs', fit: 'direct', cpc_cents: 420, monthly_searches: 400 }] };
+const competitors = { country: 'AU', checked_on: '2026-12-20', competitors: [] };
+const endpoint = '/partner-review/competitors?signature=abc';
+const button = name => screen.getByRole('button', { name });
+const click = name => act(async () => fireEvent.click(button(name)));
+const edit = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const status = () => document.querySelector('#competitor-research')?.dataset.status;
+const response = data => ({ ok: true, json: async () => data });
+
+async function confirm(lookupCompetitors) {
+    render(<ProfitabilityLanding lookupWebsite={vi.fn().mockResolvedValue(scan)}
+        lookupKeywords={vi.fn().mockResolvedValue(planner)} lookupCompetitors={lookupCompetitors} />);
+    edit('Business website', 'Example.org/landing/page?token=private#section');
+    await click('Read my website');
+    await click('Get Google Ads estimates');
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn());
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+
+describe('On-demand competitor research', () => {
+    const observed = {
+        advertiser: 'Roofing Australia Pty Ltd', advertiser_id: 'AR01234567890123456789', creative_id: 'CR91234567890123456789',
+        last_shown: '2026-12-19', summary: 'Book an assessment and get an estimate for roof repairs.',
+    };
+    const withRecord = ad => ({ ...competitors, competitors: [{
+        name: 'Roofing Australia', domain: 'roofing.com.au', fit: 'Residential roof repairs', ad,
+    }] });
+
+    it('links to the exact creative and labels the date, territory and AI interpretation separately', async () => {
+        await confirm(vi.fn().mockResolvedValue(withRecord(observed)));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        const link = output.querySelector('a');
+        expect(link.href).toBe('https://adstransparency.google.com/advertiser/AR01234567890123456789/creative/CR91234567890123456789?region=AU');
+        expect(link.rel).toBe('noopener noreferrer');
+        expect(output).toHaveTextContent('Last shown 19 Dec 2026');
+        expect(output).toHaveTextContent('AI summary of the ad');
+        expect(output).toHaveTextContent(observed.summary);
+        expect(output).not.toHaveTextContent(/Fyxer|Lindy|paid social/);
+    });
+
+    it.each([{ last_shown: '2026-12-21' }, { last_shown: '2026-11-20' }, { creative_id: 'CR12/redirect' },
+        { advertiser_id: 'https://fake.example' }])('never links or prints invalid ad evidence %o', async invalid => {
+        await confirm(vi.fn().mockResolvedValue(withRecord({ ...observed, ...invalid })));
+        await click('Get my free report');
+        const output = document.querySelector('#profitability-report');
+        expect(output.querySelector('a')).toBeNull();
+        expect(output).not.toHaveTextContent(observed.summary);
+    });
+
+    it('separates a limited provider from a confirmed absence of ads and never invents copy', async () => {
+        await confirm(vi.fn().mockResolvedValue({ ...withRecord(null), partial: true }));
+        await click('Get my free report');
+        expect(document.querySelector('#profitability-report')).toHaveTextContent('Ad lookup incomplete');
+        expect(document.querySelector('#competitor-retry')).toBeEnabled();
+    });
+
+    it('sends only the hostname, confirmed offer and market to its signed endpoint on request', async () => {
+        fetch.mockResolvedValueOnce(response(scan)).mockResolvedValueOnce(response(planner)).mockResolvedValueOnce(response(competitors));
+        render(<ProfitabilityLanding {...partnerLookups('/website', '/keywords', endpoint)} />);
+        edit('Business website', 'https://Example.org:8443/private/page?session=secret#frag');
+        await click('Read my website');
+        await click('Get Google Ads estimates');
+        edit('Monthly ad budget', '1234');
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(button('Get my free report')).toHaveAccessibleDescription(/public domain, offer and location.*AI web research/);
+        await click('Get my free report');
+        expect(fetch).toHaveBeenCalledTimes(3);
+        const [url, request] = fetch.mock.calls[2];
+        expect(url).toBe(endpoint);
+        expect(request).toMatchObject({ method: 'POST', credentials: 'omit', mode: 'cors', referrerPolicy: 'origin', redirect: 'error' });
+        expect(Object.fromEntries(request.body)).toEqual({ website: 'example.org', service: 'Roof repairs', market: 'Sydney, Australia' });
+        expect(status()).toBe('ready');
+        expect(document.querySelector('#profitability-report')).not.toContainElement(document.querySelector('#competitor-research'));
+        expect(button('Save offline')).toBeEnabled();
+        edit('Competitor ad 1', 'Printed ad');
+        fireEvent.click(screen.getByRole('link', { name: 'Edit numbers' }));
+        edit('Cost per click', '3.75');
+        await click('Get my free report');
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(screen.getByLabelText('Competitor ad 1')).toHaveValue('Printed ad');
+    });
+
+    it('lets the user skip, retry and save without a late lookup overwriting newer results', async () => {
+        let complete;
+        const lookup = vi.fn().mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+            .mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce(competitors);
+        await confirm(lookup);
+        expect(lookup).not.toHaveBeenCalled();
+        await click('Get my free report');
+        expect(status()).toBe('loading');
+        expect(button('Save offline')).toBeDisabled();
+        expect(button('Print or save PDF')).toBeDisabled();
+        expect(document.querySelector('#profitability-report')).toBeVisible();
+        edit('Competitor ad 1', 'Try our service');
+        await click('Skip research');
+        expect(lookup.mock.calls[0][1].aborted).toBe(true);
+        expect(status()).toBe('skipped');
+        expect(button('Save offline')).toBeEnabled();
+        await click('Retry research');
+        expect(status()).toBe('limited');
+        expect(button('Print or save PDF')).toBeEnabled();
+        await click('Retry research');
+        expect(status()).toBe('ready');
+        await act(async () => complete({ reason: 'unavailable' }));
+        expect(status()).toBe('ready');
+        expect(screen.getByLabelText('Competitor ad 1')).toHaveValue('Try our service');
+        expect(screen.getByLabelText('Cost per click')).toHaveValue('4.20');
+    });
+
+    it('releases save controls after 45 seconds even if the request ignores abort', async () => {
+        const lookup = vi.fn(() => new Promise(() => {}));
+        await confirm(lookup);
+        await click('Get my free report');
+        await act(() => vi.advanceTimersByTimeAsync(44999));
+        expect(status()).toBe('loading');
+        await act(() => vi.advanceTimersByTimeAsync(1));
+        expect(status()).toBe('unavailable');
+        expect(lookup.mock.calls[0][1].aborted).toBe(true);
+        expect(button('Print or save PDF')).toBeEnabled();
+        expect(button('Retry research')).toBeEnabled();
+    });
+
+    it('cancels a previous market and waits for another explicit request after editing', async () => {
+        let complete;
+        const lookup = vi.fn().mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+            .mockResolvedValueOnce({ reason: 'unavailable' });
+        await confirm(lookup);
+        await click('Get my free report');
+        await click('Edit details');
+        expect(lookup.mock.calls[0][1].aborted).toBe(true);
+        edit('Target location', 'Melbourne, Australia');
+        await click('Get Google Ads estimates');
+        expect(lookup).toHaveBeenCalledTimes(1);
+        await click('Get my free report');
+        expect(lookup.mock.calls[1][0].market).toBe('Melbourne, Australia');
+        await act(async () => complete(competitors));
+        expect(status()).toBe('unavailable');
+    });
+
+    it('does not request research if the page has no signed URL', async () => {
+        await confirm(partnerLookups('/website', '/keywords').lookupCompetitors);
+        await click('Get my free report');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(status()).toBeUndefined();
+        expect(button('Print or save PDF')).toBeEnabled();
+    });
+});

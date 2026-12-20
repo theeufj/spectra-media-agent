@@ -8,7 +8,7 @@ import sample from './Components/Profitability/sample.html?raw';
 // Dedicated entry for the unlisted preview. No marketing pixels, session
 // bootstrap, payment integration or calls to the campaign builder.
 const root = document.getElementById('calculator-preview');
-const lookups = partnerLookups(root.dataset.website, root.dataset.keywords);
+const lookups = partnerLookups(root.dataset.website, root.dataset.keywords, root.dataset.competitors);
 
 function LandingPageV2() {
     const dialog = useRef(null);

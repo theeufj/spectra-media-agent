@@ -1,0 +1,132 @@
+<?php
+
+namespace App\Services\Profitability;
+
+use App\Services\GoogleAds\GeoTargets;
+use App\Services\Observatory\AgentTrace;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
+
+/** Read-only research for free V2 reports. Never run against an authenticated customer's ad account. */
+class PartnerCompetitorAgent
+{
+    public function __construct(
+        private readonly RivalDiscovery $discovery,
+        private readonly GoogleTextAds $library,
+        private readonly AdMessage $messages,
+        private readonly AgentTrace $trace,
+    ) {}
+
+    public function research(string $domain, string $offer, string $market): array
+    {
+        $location = Cache::get('partner-geo:'.hash('sha256', mb_strtolower($market)))['name'] ?? $market;
+        $country = GeoTargets::countryCodeFor(trim(last(explode(',', $location))));
+        if (! $country) {
+            return ['reason' => 'location'];
+        }
+
+        $key = 'v2:rivals-and-ads:'.hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
+        $this->trace->begin(self::class, ['origin' => app()->runningInConsole() ? 'console' : 'request']);
+        try {
+            if ($cached = Cache::get($key)) {
+                $this->trace->step('research_cache', 'hit', ['total' => count($cached['competitors'])]);
+
+                return $cached;
+            }
+
+            $lock = Cache::lock($key.':lock', 60);
+            if (! $lock->get()) {
+                $this->trace->step('research_in_progress', 'skipped');
+
+                return ['reason' => 'limited'];
+            }
+            try {
+                // Bound anonymous model usage across IPs as well as individual request throttles.
+                if (! RateLimiter::attempt('v2:research:hour', 30, fn () => true, 3600)) {
+                    $this->trace->step('research_limit', 'blocked');
+
+                    return ['reason' => 'limited'];
+                }
+                $result = $this->investigate($domain, $offer, $market, $country);
+                if (! empty($result['competitors']) && empty($result['partial'])) {
+                    Cache::put($key, $result, now()->addHours(4));
+                }
+
+                return $result;
+            } finally {
+                $lock->release();
+            }
+        } catch (\Throwable $e) {
+            $this->trace->step('competitor_research', 'failed');
+            throw $e;
+        } finally {
+            $this->trace->finish();
+        }
+    }
+
+    private function investigate(string $domain, string $offer, string $market, string $country): array
+    {
+        $start = microtime(true);
+        $identity = hash('sha256', json_encode([$domain, mb_strtolower($offer), mb_strtolower($market)], JSON_THROW_ON_ERROR));
+        $rivals = Cache::remember('v2:rivals:'.$identity, now()->addDay(),
+            fn () => $this->discovery->find($domain, $offer, $market) ?: null);
+        $this->trace->step('grounded_competitors', $rivals ? 'found' : 'unavailable', ['total' => count($rivals ?? [])]);
+        if (! $rivals) {
+            return ['reason' => 'unavailable'];
+        }
+
+        $verified = $others = [];
+        $failures = 0;
+        foreach ($rivals as $rival) {
+            if (count($verified) === 2 || microtime(true) - $start > 24) {
+                break;
+            }
+            try {
+                $ad = $this->library->latest($rival['domain'], $country);
+                if ($ad) {
+                    $verified[] = [...$rival, 'ad' => $ad];
+
+                    continue;
+                }
+            } catch (\Throwable $e) {
+                $failures++;
+                if ($failures === 1 && ! Cache::has('v2:ads-cooldown')) {
+                    report($e);
+                }
+            }
+            $others[] = [...$rival, 'ad' => null];
+            if ($failures && count($others) + count($verified) >= 2) {
+                break;
+            }
+        }
+
+        $this->trace->step('google_text_ads', $verified ? 'verified' : ($failures ? 'unavailable' : 'no_match'),
+            ['total' => count($verified), 'errors' => $failures, 'target' => $country]);
+        $read = 0;
+        foreach ($verified as $i => $row) {
+            unset($verified[$i]['ad']['asset_id']);
+            $verified[$i]['ad']['summary'] = null;
+            if (microtime(true) - $start > 29) {
+                continue;
+            }
+            try {
+                $summary = $this->messages->read($row['ad']['asset_id']);
+                if ($summary) {
+                    $verified[$i]['ad']['summary'] = $summary;
+                    $read++;
+                }
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+        if ($verified) {
+            $this->trace->step('ad_message', $read === count($verified) ? 'read' : 'partial', ['total' => $read]);
+        }
+
+        return [
+            'country' => $country, 'checked_on' => now('UTC')->toDateString(),
+            'partial' => $failures > 0,
+            'competitors' => array_slice([...$verified, ...$others], 0, 2),
+        ];
+    }
+}
