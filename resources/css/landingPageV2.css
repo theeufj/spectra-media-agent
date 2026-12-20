@@ -1,0 +1,5 @@
+@import './app.css';
+
+body:has(dialog[open]) {
+    overflow: hidden;
+}

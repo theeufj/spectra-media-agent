@@ -9,7 +9,7 @@ use App\Services\GoogleAds\MCCAccountManager;
 use App\Services\GoogleAds\PlannerLocation;
 use Illuminate\Support\Facades\Cache;
 
-/** Read-only Google Search history for the private calculator. No campaign or budget is created. */
+/** Read-only Google Search history for the calculator. No campaign or budget is created. */
 final class PartnerKeywordPlan
 {
     public function estimate(string $url, string $offer, string $market, array $catalogue): array
