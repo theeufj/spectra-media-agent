@@ -68,3 +68,34 @@
     #profitability-report h3 { break-after: avoid; }
     #profitability-report tr, #profitability-report li, #profitability-report .report-verdict { break-inside: avoid; }
 }
+#profitability-report .report-terms, #profitability-report .report-assets, #profitability-report .report-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .45em .65em;
+    margin-top: .7em;
+}
+#profitability-report .report-line { justify-content: space-between; margin: 0; }
+#profitability-report .report-line strong:first-child { font-size: 1.12em; letter-spacing: -.02em; }
+#profitability-report .report-line a { font-size: .85em; text-decoration: underline; color: #963006; text-underline-offset: .2em; }
+#profitability-report .report-terms span { color: #1a4d35; background: #edf6ef; padding: .27em .6em; border-radius: 6px; font-size: .9em; font-weight: 600; }
+#profitability-report .report-exclude span { background: #f6f5f3; color: #57534e; }
+#profitability-report .report-block { padding-top: 1em; margin-top: 1em; border-top: 1px solid #deded8; break-inside: avoid; }
+#profitability-report .report-ad { padding: 1.35em; border-radius: 15px; border: 1px solid #dcdcd6; break-inside: avoid; }
+#profitability-report .report-ad h3 { font-size: .94em; color: #963006; }
+#profitability-report .report-assets { color: #193f84; font-size: 1.14em; line-height: 1.2; }
+#profitability-report .report-assets strong { border-left: 2px solid #cccfd4; padding-left: .6em; font-weight: 600; }
+#profitability-report .report-assets strong:first-child { border: 0; padding: 0; }
+#profitability-report .report-copy { background: #edf6ef; padding: 1.6em; margin-top: .85em; border-radius: 15px; color: #153f31; break-inside: avoid; }
+#profitability-report .report-copy strong { display: block; font-size: 1.8em; letter-spacing: -.045em; line-height: 1.15; }
+#profitability-report .report-copy span { display: inline-block; margin-top: .95em; font-weight: 700; }
+@media screen and (max-width: 620px) {
+    #profitability-report .report-assets { flex-direction: column; align-items: stretch; }
+    #profitability-report .report-assets strong { padding: 0; border: 0; }
+    #profitability-report .report-ad, #profitability-report .report-copy { padding: 1em; }
+}
+@media print {
+    #profitability-report .report-block { margin-top: .88em; padding-top: .88em; }
+    #profitability-report .report-ad { padding: 1.12em; }
+    #profitability-report .report-metrics { margin-top: .95em; }
+}
