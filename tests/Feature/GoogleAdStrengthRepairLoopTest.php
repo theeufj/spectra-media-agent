@@ -537,6 +537,7 @@ class GoogleAdStrengthRepairLoopTest extends TestCase
     public function test_verified_sitelink_repair_deduplicates_existing_urls_and_requires_successful_links(): void
     {
         $campaign = $this->campaign();
+        Strategy::where('campaign_id', $campaign->id)->update(['campaign_type' => 'search']);
         $campaign->customer->update(['website' => 'https://example.com']);
         foreach (['pricing' => 'Pricing', 'features' => 'Features', 'contact' => 'Contact'] as $path => $title) {
             \App\Models\CustomerPage::create(['customer_id' => $campaign->customer_id, 'url' => 'https://example.com/'.$path,
@@ -547,7 +548,9 @@ class GoogleAdStrengthRepairLoopTest extends TestCase
         $reader->method('sitelinks')->willReturn([['asset' => ['finalUrls' => ['https://example.com/pricing']]]]);
         $this->app->bind(ReadCampaignConfiguration::class, fn () => $reader);
         $creator = $this->createMock(\App\Services\GoogleAds\CommonServices\CreateSitelinkAsset::class);
-        $creator->expects($this->exactly(2))->method('__invoke')->willReturnCallback(function ($id, $text, $desc1, $desc2, $url) {
+        $creator->expects($this->exactly(2))->method('__invoke')->willReturnCallback(function ($id, $text, $desc1, $desc2, $url, Strategy $strategy) use ($campaign) {
+            $this->assertSame($campaign->id, $strategy->campaign_id);
+            $this->assertSame('search', $strategy->campaign_type);
             $this->assertNotSame('https://example.com/pricing', $url);
             $this->assertContains($url, ['https://example.com/features', 'https://example.com/contact']);
 

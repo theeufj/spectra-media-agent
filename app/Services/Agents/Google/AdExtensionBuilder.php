@@ -77,7 +77,8 @@ class AdExtensionBuilder
                     $sitelink['text'],
                     $sitelink['desc1'],
                     $sitelink['desc2'],
-                    $url
+                    $url,
+                    $strategy
                 );
 
                 if ($assetResourceName && ($linkAssetService)($customerId, $campaignResourceName, $assetResourceName, AssetFieldType::SITELINK)) {

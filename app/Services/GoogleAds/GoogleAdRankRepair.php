@@ -13,6 +13,7 @@ use App\Services\AdminMonitorService;
 use App\Services\Agents\GoogleSearchReachGate;
 use App\Services\Campaigns\AdvertisingEvidence;
 use App\Services\Campaigns\CampaignSpendGuardrails;
+use App\Services\Campaigns\CampaignTrackingUrl;
 use App\Services\GeminiService;
 use App\Services\GoogleAds\CommonServices\GetCampaignSpendSafety;
 use App\Services\GoogleAds\CommonServices\ReadCampaignConfiguration;
@@ -218,7 +219,7 @@ class GoogleAdRankRepair
                 }
                 $this->copyCorrectionFeedback = $feedback;
             }
-            $assets = $this->assetPlan($fresh, $proposal, $this->googleRead('assets', fn () => $this->assets($fresh)));
+            $assets = $this->assetPlan($fresh, $strategy, $proposal, $this->googleRead('assets', fn () => $this->assets($fresh)));
             if ($assets === [] && $this->sameCreative($original, $copy)) {
                 throw new \RuntimeException('The reviewed proposal is unchanged; no repair has been submitted.');
             }
@@ -909,7 +910,7 @@ class GoogleAdRankRepair
         return (bool) preg_match('~^customers/'.preg_quote($campaign->customer->cleanGoogleCustomerId(), '~').'/campaignAssets/'.$campaign->googleCampaignNumericId().'\~\d+\~'.preg_quote($field, '~').'$~', $resource);
     }
 
-    private function assetPlan(Campaign $campaign, array $proposal, array $existing): array
+    private function assetPlan(Campaign $campaign, Strategy $strategy, array $proposal, array $existing): array
     {
         $plans = [];
         $pages = $this->evidence->pages($campaign->customer);
@@ -949,6 +950,19 @@ class GoogleAdRankRepair
                 }
                 if (collect($existing)->contains(fn ($row) => ($row['campaignAsset']['status'] ?? null) === 'ENABLED' && $this->sameAsset($row, $plan))) {
                     continue;
+                }
+                // Deduplicate by copy and destination before adding tracking to new assets.
+                if ($field === 'SITELINK') {
+                    $original = $plan['old_copy'] ?? null;
+                    if (! empty($original['final_url_suffix'])
+                        && $original['final_url_suffix'] !== CampaignTrackingUrl::googleSearchSitelinkSuffix($original['url'], $strategy)) {
+                        // Never retire a sitelink with the advertiser's custom tracking.
+                        continue;
+                    }
+                    $suffix = CampaignTrackingUrl::googleSearchSitelinkSuffix($plan['url'], $strategy);
+                    if ($suffix !== null) {
+                        $plan['final_url_suffix'] = $suffix;
+                    }
                 }
                 $plans[] = $plan;
             }
@@ -994,7 +1008,8 @@ class GoogleAdRankRepair
         return ['field_type' => $field] + match ($field) {
             'CALLOUT' => ['text' => $asset['calloutAsset']['calloutText'] ?? ''],
             'SITELINK' => ['text' => $asset['sitelinkAsset']['linkText'] ?? '', 'description1' => $asset['sitelinkAsset']['description1'] ?? '',
-                'description2' => $asset['sitelinkAsset']['description2'] ?? '', 'url' => $asset['finalUrls'][0] ?? ''],
+                'description2' => $asset['sitelinkAsset']['description2'] ?? '', 'url' => $asset['finalUrls'][0] ?? '',
+                'final_url_suffix' => $asset['finalUrlSuffix'] ?? ''],
             'STRUCTURED_SNIPPET' => ['header' => $asset['structuredSnippetAsset']['header'] ?? '', 'values' => $asset['structuredSnippetAsset']['values'] ?? []],
             default => throw new \InvalidArgumentException('Unsupported scoped asset.'),
         };
@@ -1017,7 +1032,8 @@ class GoogleAdRankRepair
             'CALLOUT' => ($asset['calloutAsset']['calloutText'] ?? null) === $plan['text'],
             'SITELINK' => ($asset['sitelinkAsset']['linkText'] ?? null) === $plan['text']
                 && ($asset['sitelinkAsset']['description1'] ?? '') === $plan['description1']
-                && ($asset['sitelinkAsset']['description2'] ?? '') === $plan['description2'] && ($asset['finalUrls'] ?? []) === [$plan['url']],
+                && ($asset['sitelinkAsset']['description2'] ?? '') === $plan['description2'] && ($asset['finalUrls'] ?? []) === [$plan['url']]
+                && (! isset($plan['final_url_suffix']) || ($asset['finalUrlSuffix'] ?? '') === $plan['final_url_suffix']),
             'STRUCTURED_SNIPPET' => ($asset['structuredSnippetAsset']['header'] ?? null) === $plan['header']
                 && ($asset['structuredSnippetAsset']['values'] ?? []) === $plan['values'],
             default => false,
@@ -1133,7 +1149,7 @@ class GoogleAdRankRepair
             public function rankAssets(string $customerId, string $resource): array
             {
                 return $this->rows($customerId, "SELECT campaign_asset.resource_name, campaign_asset.asset, campaign_asset.status,
-                    campaign_asset.field_type, asset.resource_name, asset.final_urls, asset.sitelink_asset.link_text,
+                    campaign_asset.field_type, asset.resource_name, asset.final_urls, asset.final_url_suffix, asset.sitelink_asset.link_text,
                     asset.sitelink_asset.description1, asset.sitelink_asset.description2, asset.callout_asset.callout_text,
                     asset.structured_snippet_asset.header, asset.structured_snippet_asset.values,
                     asset.policy_summary.approval_status, asset.policy_summary.review_status
@@ -1152,7 +1168,7 @@ class GoogleAdRankRepair
         $context = $this->evidence->context($campaign, $strategy);
         $context['actual_enabled_keywords'] = array_values(array_filter($snapshot['keywords'] ?? [], fn ($keyword) => ($keyword['status'] ?? null) === 'ENABLED'));
         $observedAssets = $this->assets($campaign);
-        $context['current_assets'] = array_map(fn ($row) => array_diff_key($row['asset'] ?? [], array_flip(['resourceName', 'policySummary'])), $observedAssets);
+        $context['current_assets'] = array_map(fn ($row) => array_diff_key($row['asset'] ?? [], array_flip(['resourceName', 'policySummary', 'finalUrlSuffix'])), $observedAssets);
         $response = $this->gemini->generateContent(config('ai.models.default'),
             'Prepare a Google responsive search ad with 6–8 strong distinct headlines and 3 short descriptions. The accepted range remains 3–15 headlines and 2–4 descriptions. Prefer a smaller, strong set over padding with repetitive or administrative headlines. '
             .'For RSA headlines aim for 25 Unicode characters or fewer, with an absolute maximum of 30. For RSA descriptions aim for 75 Unicode characters or fewer, with an absolute maximum of 90. Each description is one concise sentence with one supported selling point; put separate points in separate assets, not a paragraph. '
@@ -1311,6 +1327,9 @@ class GoogleAdRankRepair
             'STRUCTURED_SNIPPET' => ['structured_snippet_asset' => new StructuredSnippetAsset(['header' => $plan['header'], 'values' => $plan['values']])],
             default => throw new \InvalidArgumentException('Unsupported rank repair asset type.'),
         };
+        if (isset($plan['final_url_suffix'])) {
+            $data['final_url_suffix'] = $plan['final_url_suffix'];
+        }
         $operation = new AssetOperation(['create' => new Asset(['type' => AssetType::value($plan['field_type'])] + $data)]);
         $client = app(AccountStructureService::class, ['customer' => $campaign->customer])->getClient();
 

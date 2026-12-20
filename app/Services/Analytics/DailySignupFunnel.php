@@ -72,11 +72,14 @@ final readonly class DailySignupFunnel
             ->selectRaw('s.reason, COUNT(*) AS affected, COUNT(recovered.id) AS displayed_later')
             ->get()->all();
 
+        [$home, $sitelinks] = $this->paidDeliveries($events, $end);
+
         return [
             'sydney_date' => $day->toDateString(),
             'activity' => $activity,
             'served_then_visible' => $confirmed,
-            'paid_home_deliveries' => $this->paidHomeDeliveries($events, $end),
+            'paid_home_deliveries' => $home,
+            'paid_sitelink_deliveries' => $sitelinks,
             'traffic' => $traffic,
             'by_source' => $bySource,
             'by_entry' => $byEntry,
@@ -85,8 +88,8 @@ final readonly class DailySignupFunnel
         ];
     }
 
-    /** Follow tagged homepage deliveries across midnight. A campaign tag alone cannot establish a paid click. */
-    private function paidHomeDeliveries(Builder $events, string $end): array
+    /** Follow tagged homepage and sitelink deliveries across midnight. A campaign tag alone cannot establish a paid click. */
+    private function paidDeliveries(Builder $events, string $end): array
     {
         $asOf = CarbonImmutable::now('UTC')->toIso8601String();
         // Each stage is unique per journey. Chain joins so a missing or out-of-order step stops this path.
@@ -98,7 +101,8 @@ final readonly class DailySignupFunnel
 
         $rows = $events->where('s.stage', 'landing_view')
             ->where('s.occurred_at', '<=', $asOf)
-            ->where('j.entry_surface', 'home_preview')
+            ->where(fn ($query) => $query->where('j.entry_surface', 'home_preview')
+                ->orWhere(fn ($link) => $link->where('j.source', 'google')->where('s.reason', 'sitelink')))
             ->whereIn('j.source', ['google', 'meta'])
             ->where('j.campaign_key', '~', '^spectra_[1-9][0-9]{0,17}$')
             ->leftJoin('signup_funnel_stages as v', fn ($join) => $after($join, 'landing_visible', 'v', 's'))
@@ -106,15 +110,15 @@ final readonly class DailySignupFunnel
             ->leftJoin('signup_funnel_stages as r', fn ($join) => $after($join, 'home_preview_ready', 'r', 'v'))
             ->leftJoin('signup_funnel_stages as p', fn ($join) => $after($join, 'preview_submitted', 'p', 'v'))
             ->leftJoin('signup_funnel_stages as d', fn ($join) => $after($join, 'preview_succeeded', 'd', 'p'))
-            ->groupBy('j.source', 'j.campaign_key')
-            ->selectRaw('j.source, j.campaign_key, COUNT(*) AS served,
+            ->groupBy('j.source', 'j.campaign_key', 'j.entry_surface', 'j.entry_guide', 's.reason')
+            ->selectRaw('j.source, j.campaign_key, j.entry_surface, j.entry_guide, s.reason, COUNT(*) AS served,
                 COUNT(v.id) FILTER (WHERE v.occurred_at < ?) AS visible_same_day,
                 COUNT(v.id) AS visible, COUNT(r.id) AS ready, COUNT(p.id) AS submitted, COUNT(d.id) AS displayed', [$end])
             ->get();
 
-        $bySource = [];
+        $bySource = $byCampaign = [];
         foreach ($rows as $row) {
-            $bySource[$row->source][$row->campaign_key] = [
+            $counts = [
                 'served' => (int) $row->served,
                 'visible_same_day' => (int) $row->visible_same_day,
                 'visible' => (int) $row->visible,
@@ -122,8 +126,18 @@ final readonly class DailySignupFunnel
                 'submitted' => (int) $row->submitted,
                 'displayed' => (int) $row->displayed,
             ];
+            if ($row->reason === 'sitelink') {
+                $byCampaign[$row->campaign_key][] = [
+                    'entry_surface' => $row->entry_surface, 'entry_guide' => $row->entry_guide, ...$counts,
+                ];
+            } else {
+                $bySource[$row->source][$row->campaign_key] = $counts;
+            }
         }
 
-        return ['as_of' => $asOf, 'by_source' => $bySource];
+        return [
+            ['as_of' => $asOf, 'by_source' => $bySource],
+            ['as_of' => $asOf, 'by_campaign' => $byCampaign],
+        ];
     }
 }

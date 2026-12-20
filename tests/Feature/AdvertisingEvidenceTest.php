@@ -10,12 +10,17 @@ use App\Models\Product;
 use App\Models\Strategy;
 use App\Services\AdminMonitorService;
 use App\Services\Campaigns\AdvertisingEvidence;
+use App\Services\Campaigns\CampaignTrackingUrl;
 use App\Services\GeminiService;
 use App\Services\GoogleAds\CommonServices\CreateCalloutAsset;
 use App\Services\GoogleAds\CommonServices\CreatePriceAsset;
 use App\Services\GoogleAds\CommonServices\CreatePromotionAsset;
 use App\Services\GoogleAds\CommonServices\CreateSitelinkAsset;
 use App\Services\GoogleAds\CommonServices\LinkCampaignAsset;
+use Google\Ads\GoogleAds\Lib\V26\GoogleAdsClient;
+use Google\Ads\GoogleAds\V26\Services\Client\AssetServiceClient;
+use Google\Ads\GoogleAds\V26\Services\MutateAssetResult;
+use Google\Ads\GoogleAds\V26\Services\MutateAssetsResponse;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Mockery;
 use Tests\TestCase;
@@ -140,6 +145,50 @@ class AdvertisingEvidenceTest extends TestCase
         $this->assertFalse($review['programmatic_validation']['is_valid'], 'The lower-score fallback must not publish unsupported offers.');
     }
 
+    public function test_google_search_sitelink_keeps_the_verified_url_and_tracks_the_local_campaign(): void
+    {
+        $customer = $this->customer();
+        $url = 'https://example.com/features?plan=starter#pricing';
+        $customer->pages()->create(['url' => $url, 'title' => 'Features', 'content' => 'Compare plan features.']);
+        $strategy = new Strategy(['campaign_id' => 15, 'platform' => 'Google Ads', 'campaign_type' => 'search']);
+        $assets = $this->createMock(AssetServiceClient::class);
+        $assets->expects($this->once())->method('mutateAssets')->willReturnCallback(function ($request) use ($url) {
+            $this->assertTrue($request->getValidateOnly());
+            $asset = $request->getOperations()[0]->getCreate();
+            $this->assertSame([$url], iterator_to_array($asset->getFinalUrls()));
+            $this->assertSame('utm_source=google&utm_medium=search&utm_campaign=spectra_15&utm_content=sitelink', $asset->getFinalUrlSuffix());
+
+            return new MutateAssetsResponse(['results' => [new MutateAssetResult(['resource_name' => 'customers/123/assets/4'])]]);
+        });
+        $client = $this->createMock(GoogleAdsClient::class);
+        $client->method('getAssetServiceClient')->willReturn($assets);
+        $writer = new class($customer, $client) extends CreateSitelinkAsset
+        {
+            public function __construct(Customer $customer, GoogleAdsClient $client)
+            {
+                $this->customer = $customer;
+                $this->client = $client;
+            }
+        };
+        $writer->dryRun();
+
+        $this->assertNull($writer('123', 'Features', '', '', 'https://example.com/unverified', $strategy));
+        $this->assertSame('customers/123/assets/4', $writer('123', 'Features', '', '', $url, $strategy));
+    }
+
+    public function test_search_sitelink_suffix_respects_destination_tags_and_excludes_other_campaign_types(): void
+    {
+        $strategy = new Strategy(['campaign_id' => 15, 'platform' => 'Google Ads', 'campaign_type' => 'search']);
+        $url = 'https://example.com/?UTM_SOURCE=custom&%75tm_content=owner#utm_medium=other';
+        $this->assertSame('utm_medium=search&utm_campaign=spectra_15', CampaignTrackingUrl::googleSearchSitelinkSuffix($url, $strategy));
+        $this->assertNull(CampaignTrackingUrl::googleSearchSitelinkSuffix('https://example.com/?utm_source=x&utm_medium=y&utm_campaign=z&utm_content=own', $strategy));
+        $strategy->platform = 'Microsoft Ads';
+        $this->assertNull(CampaignTrackingUrl::googleSearchSitelinkSuffix($url, $strategy));
+        $strategy->platform = 'Google Ads';
+        $strategy->campaign_type = 'performance_max';
+        $this->assertNull(CampaignTrackingUrl::googleSearchSitelinkSuffix($url, $strategy));
+    }
+
     public function test_deployment_consumes_canonical_strategy_extensions_instead_of_fallback_defaults(): void
     {
         $customer = $this->customer();
@@ -148,7 +197,7 @@ class AdvertisingEvidenceTest extends TestCase
             'description1' => 'Starter US$149 per month.', 'description2' => '']], 'callouts' => []],
             'bidding_strategy' => ['sitelinks' => [['text' => 'Case Studies', 'url' => 'https://example.com']]]]);
         $links = Mockery::mock(CreateSitelinkAsset::class);
-        $links->shouldReceive('__invoke')->withArgs(fn (...$args) => $args === ['123', 'View Pricing', 'Starter US$149 per month.', '', 'https://example.com/pricing'])
+        $links->shouldReceive('__invoke')->withArgs(fn (...$args) => $args === ['123', 'View Pricing', 'Starter US$149 per month.', '', 'https://example.com/pricing', $strategy])
             ->andReturn('customers/123/assets/4');
         $callouts = Mockery::mock(CreateCalloutAsset::class);
         $callouts->shouldNotReceive('__invoke');

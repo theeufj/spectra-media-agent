@@ -473,6 +473,35 @@ class GoogleAdRankRepairTest extends TestCase
         $this->assertSame(0, AgentActivity::where('campaign_id', $campaign->id)->where('action', 'ad_rank_repair')->count());
     }
 
+    public function test_rank_repair_tracks_new_sitelinks_and_checks_the_suffix_without_duplicating_existing_copy(): void
+    {
+        [$campaign, $strategy, $service] = $this->fixture();
+        $strategy->campaign_type = 'search';
+        $url = 'https://example.com';
+        $proposal = ['sitelinks' => [['link_text' => 'Reviewed Link', 'url' => $url]]];
+        $plan = new \ReflectionMethod($service, 'assetPlan');
+        $same = new \ReflectionMethod($service, 'sameAsset');
+        [$link] = $plan->invoke($service, $campaign, $strategy, $proposal, []);
+        $this->assertSame($url, $link['url']);
+        $this->assertSame('utm_source=google&utm_medium=search&utm_campaign=spectra_'.$campaign->id.'&utm_content=sitelink', $link['final_url_suffix']);
+
+        $row = ['campaignAsset' => ['status' => 'ENABLED', 'resourceName' => 'customers/1234567890/campaignAssets/61~91~SITELINK',
+            'asset' => 'customers/1234567890/assets/91'], 'asset' => ['finalUrls' => [$url], 'sitelinkAsset' => ['linkText' => 'Reviewed Link']]];
+        $this->assertFalse($same->invoke($service, $row, $link));
+        $this->assertSame([], $plan->invoke($service, $campaign, $strategy, $proposal, [$row]));
+        $row['asset']['finalUrlSuffix'] = $link['final_url_suffix'];
+        $this->assertTrue($same->invoke($service, $row, $link));
+
+        $proposal['existing_campaign_assets'] = [['field_type' => 'SITELINK',
+            'asset_resource_name' => $row['campaignAsset']['asset'], 'link_resource_name' => $row['campaignAsset']['resourceName']]];
+        $proposal['sitelinks'][0]['link_text'] = 'Updated Link';
+        [$replacement] = $plan->invoke($service, $campaign, $strategy, $proposal, [$row]);
+        $this->assertTrue($same->invoke($service, $row, $replacement['old_copy']));
+        $row['asset']['finalUrlSuffix'] = 'ref=custom';
+        $this->assertFalse($same->invoke($service, $row, $replacement['old_copy']));
+        $this->assertSame([], $plan->invoke($service, $campaign, $strategy, $proposal, [$row]));
+    }
+
     public function test_every_sdk_mutation_uses_a_bounded_timeout_and_no_automatic_retries(): void
     {
         [$campaign] = $this->fixture();
