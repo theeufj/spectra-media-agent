@@ -16,6 +16,12 @@ class PublicWebsiteFetcher
         return $this->fetch($url, 'Mozilla/5.0 (compatible; SiteToSpend/1.0)', 30, 10);
     }
 
+    /** Interactive lookups share one time budget across redirect hops. */
+    public function getForInsights(string $url, float $seconds): Response
+    {
+        return $this->fetch($url, 'Mozilla/5.0 (compatible; SiteToSpend/1.0)', min(8.0, $seconds), 3, true);
+    }
+
     /** Website ownership must be proven on the exact original HTTPS origin. */
     public function getWithoutRedirects(string $url): Response
     {

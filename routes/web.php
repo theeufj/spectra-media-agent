@@ -27,6 +27,13 @@ Route::get('/google-ads-management', [\App\Http\Controllers\MarketingPageControl
 Route::get('/ai-ads-management', [\App\Http\Controllers\MarketingPageController::class, 'aiAdsManagement'])->name('ai-ads-management');
 Route::get('/google-ads-setup', [\App\Http\Controllers\MarketingPageController::class, 'googleAdsSetup'])->name('google-ads-setup');
 
+// The review file is served from a private object store. The expiring
+// signature is its only authority. Never start a session or accept cookies.
+Route::post('/partner-review/website', \App\Http\Controllers\PartnerWebsiteLookupController::class)
+    ->withoutMiddleware('web')
+    ->middleware(['signed', 'throttle:10,1,partner-website:'])
+    ->name('partner-review.website');
+
 Route::get('/terms-of-service', [LegalController::class, 'terms'])->name('terms');
 Route::get('/privacy-policy', [LegalController::class, 'privacy'])->name('privacy');
 
