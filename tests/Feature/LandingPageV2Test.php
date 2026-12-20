@@ -24,6 +24,7 @@ class LandingPageV2Test extends TestCase
             ->assertSee('id="calculator-preview"', false)
             ->assertSee('data-website="https://sitetospend.com/partner-review/website?', false)
             ->assertSee('data-keywords="https://sitetospend.com/partner-review/keywords?', false)
+            ->assertDontSee('<script>', false)
             ->assertDontSee('stripe.com')->assertDontSee('googletagmanager.com')
             ->assertDontSee('clarity.ms')->assertDontSee('data-page=', false);
 
