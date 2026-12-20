@@ -6,6 +6,8 @@ import { formatMoney } from './estimate';
 import { keywordPlan, offerProfile, spendingPlan } from './searchPlan';
 import { SearchTerms, MonthPlan, PageReview, SearchAdSets } from './ReportActions';
 import CompetitionReview, { ComparisonInputs } from './CompetitionReview';
+import ReviewDownloads from './ReviewDownloads';
+import { planReview } from './reviewModel';
 import { searchAds } from './searchAds';
 import reportStyles from './report.css?inline';
 
@@ -136,13 +138,13 @@ function SearchReview({ plan: { data, brief, selected }, inputs, result, money }
 
 // The offline copy contains only the rendered report. Keep the form, signed
 // lookup URLs, scripts and the sample iframe out of the downloaded document.
-function downloadReport(content) {
+export function downloadReport(content, filename = 'Google-Ads-profitability-report.html') {
     const file = new Blob([
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
         '<title>Google Ads profitability report</title><style>', reportStyles, '</style><body>',
         content.outerHTML, '</body></html>',
     ], { type: 'text/html;charset=utf-8' });
-    downloadFile(file, 'Google-Ads-profitability-report.html');
+    downloadFile(file, filename);
 }
 
 function downloadAssets(plan, keywords) {
@@ -240,6 +242,7 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
             </select>
             <button type="button" onClick={() => downloadAssets(plan, keywords)} className="min-h-11 text-brand-darker underline underline-offset-4">Download ads and keywords (.txt)</button>
         </div>
+        <div className="mb-5"><ReviewDownloads review={planReview(details, costSource(plan, inputs.currency))} /></div>
         <ResearchStatus {...{ research, retry, skip }} />
         <ComparisonInputs ads={ads} onChange={setAds} />
         <article id="profitability-report" ref={content} tabIndex={-1} aria-labelledby="profitability-title">

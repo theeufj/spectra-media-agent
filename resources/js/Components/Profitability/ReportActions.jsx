@@ -129,7 +129,7 @@ export function MonthPlan({ plan, policy, profile, inputs, money, keywords }) {
         },
         cap ? {
             days: 'Days 15–21', name: 'Test one search', spend: first,
-            detail: 'Only start once tracking and the mobile test pass. Use ad 1 with [' + keywords.first + '] in ' + brief.market + '. Review search terms daily. Pause at the limit and check for a paid sale.',
+            detail: 'After the mobile and tracking checks, forecast clicks for these seven days at your bid. Treat fewer than ' + clicksForSale + ' forecast clicks as exploratory. Use ad 1 with [' + keywords.first + '] in ' + brief.market + '. Review search terms daily. Pause at the limit and check for a paid sale.',
         } : {
             days: 'Days 15–21', name: 'Test two ways to find buyers', effort: '3 hours',
             detail: 'Publish one page answering a buyer’s question about “' + keywords.first + '”. Give 3 ' + referralPartners(profile) + ' a referral link to it. Track enquiries from referrals and organic search separately.',
