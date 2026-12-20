@@ -41,6 +41,8 @@ describe('Public website-first Google Ads calculator', () => {
     const showReport = () => {
         fireEvent.click(button('Get my free report'));
         expect(report()).toBeVisible();
+        expect(document.querySelector('#agency-download')).toBeVisible();
+        expect(document.querySelector('#agent-download')).toBeVisible();
         return report();
     };
     const confirmOffer = async () => act(async () => fireEvent.click(button('Get Google Ads estimates')));

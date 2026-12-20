@@ -4,9 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <meta name="description" content="Enter your website to explore Google Ads keywords, historical click costs and your break-even point.">
+    <meta name="description" content="Plan a Google Ads test or check your agency or AI agent’s results. Get a free report, a printable agency brief and a file for Claude or Codex.">
     <link rel="icon" href="data:,">
-    <title>Free Google Ads Profitability Calculator | Site to Spend</title>
+    <title>Free Google Ads Profitability Calculator &amp; Campaign Review | Site to Spend</title>
     {{-- This standalone page has no dynamic imports. Keep inline prefetch scripts out of its CSP. --}}
     @php
         $assets = (clone app(\Illuminate\Foundation\Vite::class))->usePrefetchStrategy(null);

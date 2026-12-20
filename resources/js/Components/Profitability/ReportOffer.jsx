@@ -9,6 +9,7 @@ const benefits = [
     'Three Google search ads you can copy and adapt.',
     'A rewritten headline, supporting copy and next step for your page.',
     'A 30-day plan with spending limits and clear reasons to stop.',
+    'A printable agency brief and a review file for Claude or Codex.',
 ];
 
 // The brief is fixed while this form is mounted. Keep completed research

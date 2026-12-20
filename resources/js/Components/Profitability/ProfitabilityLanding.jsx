@@ -4,20 +4,59 @@ import ReportBrief from './ReportBrief';
 import EstimatePanel from './EstimatePanel';
 import ReportOffer from './ReportOffer';
 import { toForm, useEstimate } from './estimate';
+import { BuildingOfficeIcon, CalculatorIcon, CpuChipIcon, CheckIcon } from '@heroicons/react/24/outline';
+import AccountReview from './AccountReview';
+
+const paths = [
+    ['plan', 'I’m considering Google Ads', 'Check demand and break-even costs', CalculatorIcon],
+    ['agency', 'I have an agency', 'Check fees and customer results', BuildingOfficeIcon],
+    ['agent', 'I use an AI agent', 'Check decisions and spend limits', CpuChipIcon],
+];
 
 const example = { budget_cents: 100000, cpc_cents: 500, profit_cents: 35000, lead_rate_bps: 800, close_rate_bps: 2500, currency: 'AUD' };
 
-export default function ProfitabilityLanding({ onShowSample, lookupWebsite, lookupKeywords, lookupCompetitors }) {
+function PlanningReview({ onShowSample, lookupWebsite, lookupKeywords, lookupCompetitors }) {
     const [values, setValues] = useState(() => toForm(example));
     const planner = useKeywordEstimates(lookupKeywords, setValues, example);
     const { brief: confirmedBrief, busy } = planner.plan;
     const [website, setWebsite] = useState('');
     const state = useEstimate(values);
 
+    return <>
+        <section id="calculator" aria-label="Plan a Google Ads test" className="mx-auto max-w-[1080px] px-4 pb-6 sm:px-8">
+            <div className="mx-auto mb-6 max-w-2xl rounded-[24px] border border-stone-200 bg-white px-4 pb-4 pt-1 shadow-sm sm:px-7 sm:pb-6 sm:pt-3">
+                <ReportBrief {...{ website, setWebsite, lookupWebsite, busy }} onConfirm={planner.confirm} onEdit={planner.edit} />
+                <KeywordEstimates planner={planner} currency={values.currency} />
+            </div>
+            {confirmedBrief && !busy && <>
+                <div id="numbers" className="scroll-mt-4">
+                    <EstimatePanel comparison={comparisonGroup(planner.plan)} state={state} values={values} update={planner.update} reset={planner.reset} />
+                </div>
+            </>}
+        </section>
+        <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} lookupCompetitors={lookupCompetitors} />
+    </>;
+}
+
+export default function ProfitabilityLanding(props) {
+    const [mode, setMode] = useState(() => {
+        const path = new URLSearchParams(window.location.search).get('review');
+        return paths.some(([id]) => id === path) ? path : 'plan';
+    });
     useEffect(() => {
         const id = window.location.hash.slice(1);
         if (id) document.getElementById(id)?.scrollIntoView();
     }, []);
+
+    function choose(id) {
+        if (id === mode) return;
+        setMode(id);
+        const url = new URL(window.location.href);
+        url.hash = '';
+        if (id === 'plan') url.searchParams.delete('review');
+        else url.searchParams.set('review', id);
+        window.history.replaceState(window.history.state, '', url);
+    }
 
     return (
         <div className="min-h-screen bg-[#f8f8f5] text-[#1c2523]">
@@ -25,31 +64,27 @@ export default function ProfitabilityLanding({ onShowSample, lookupWebsite, look
                 <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between gap-2 px-5 sm:px-8">
                     <a href="/" className="text-[23px] font-extrabold tracking-[-0.055em] text-brand-dark">sitetospend</a>
                     <nav className="hidden items-center gap-8 text-sm font-semibold text-stone-700 md:flex" aria-label="Page sections">
-                        <a href="#calculator" className="hover:text-brand-dark">Calculator</a>
-                        <a href="#report" className="hover:text-brand-dark">Profitability report</a>
+                        <a href="#review-options" className="hover:text-brand-dark">Choose a review</a>
+                        <a href="#report" className="hover:text-brand-dark">{mode === 'plan' ? 'Profitability report' : 'Campaign review'}</a>
                         <a href="#management" className="hover:text-brand-dark">Management</a>
                     </nav>
-                    <span className="rounded-full bg-stone-100 px-3 py-1 text-sm font-medium text-stone-600">Free calculator</span>
+                    <span className="rounded-full bg-[#edf6ef] px-3 py-1 text-sm font-semibold text-[#1a4d35]">Free during review</span>
                 </div>
             </header>
             <main>
-                <section id="calculator" aria-labelledby="main-title" className="mx-auto max-w-[1080px] px-4 pb-6 pt-8 sm:px-8 sm:pt-12">
-                    <div className="mx-auto mb-7 text-center sm:mb-9">
-                        <p className="text-[11px] font-bold uppercase tracking-[0.13em] text-brand-darker sm:text-xs">Free Google Ads profitability calculator</p>
-                        <h1 id="main-title" className="mt-3 text-balance text-[42px] font-bold leading-[1.03] tracking-[-0.055em] sm:text-[60px] lg:text-[68px]">Will <span className="whitespace-nowrap">Google Ads</span> <span className="text-brand-dark">pay off?</span></h1>
-                        <p className="mx-auto mt-4 max-w-xl text-balance text-base leading-6 text-stone-600 sm:text-lg">Start with your website. See what people search for, check click costs and get a free report you can save.</p>
+                <section id="review-options" aria-labelledby="main-title" className="opinion-hero">
+                    <h1 id="main-title">Get a second opinion <br className="hidden sm:block" />on <span className="text-brand-dark whitespace-nowrap">Google Ads.</span></h1>
+                    <p>See what you can afford to spend and what to ask whoever runs your ads. Get a report, an agency brief and a review file for Claude or Codex.</p>
+                    <div className="opinion-choices" role="group" aria-label="Which review would you like?">
+                        {paths.map(([id, title, detail, Icon]) => <button type="button" key={id} id={'choose-' + id}
+                            aria-pressed={mode === id} onClick={() => choose(id)}>
+                            <Icon aria-hidden="true" />
+                            <span><strong>{title}</strong><small>{detail}</small></span>
+                            <span className="opinion-tick">{mode === id && <CheckIcon aria-hidden="true" />}</span>
+                        </button>)}
                     </div>
-                    <div className="mx-auto mb-6 max-w-2xl rounded-[24px] border border-stone-200 bg-white px-4 pb-4 pt-1 shadow-sm sm:px-7 sm:pb-6 sm:pt-3">
-                        <ReportBrief {...{ website, setWebsite, lookupWebsite, busy }} onConfirm={planner.confirm} onEdit={planner.edit} />
-                        <KeywordEstimates planner={planner} currency={values.currency} />
-                    </div>
-                    {confirmedBrief && !busy && <>
-                        <div id="numbers" className="scroll-mt-4">
-                            <EstimatePanel comparison={comparisonGroup(planner.plan)} state={state} values={values} update={planner.update} reset={planner.reset} />
-                        </div>
-                    </>}
                 </section>
-                <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} lookupCompetitors={lookupCompetitors} />
+                {mode === 'plan' ? <PlanningReview {...props} /> : <AccountReview mode={mode} key={mode} />}
                 <section id="management" className="bg-white">
                     <div className="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-6 px-5 py-12 sm:px-8">
                         <div className="max-w-xl">
