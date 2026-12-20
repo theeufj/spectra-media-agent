@@ -49,19 +49,19 @@ export function useKeywordEstimates(lookup, setValues, example) {
         setValues(values => ({ ...values, cpc_cents: '' }));
     }
 
-    async function confirm(brief, task) {
+    async function confirm(brief, task, page) {
         pending.current?.abort();
         const controller = new AbortController();
         pending.current = controller;
         const timer = setTimeout(() => controller.abort(), 25000);
-        setPlan({ brief, task, busy: true });
+        setPlan({ brief, task, page, busy: true });
         setValues(values => ({ ...values, cpc_cents: '' }));
         try {
             const response = await lookup(brief, controller.signal);
             if (pending.current !== controller || controller.signal.aborted) return;
             const data = validatedPlan(response);
             if (!data) {
-                setPlan({ brief, task, reason: response?.reason || 'unavailable' });
+                setPlan({ brief, task, page, reason: response?.reason || 'unavailable' });
                 return;
             }
             const adopt = !fixedCurrency.current;
@@ -69,15 +69,15 @@ export function useKeywordEstimates(lookup, setValues, example) {
                 const currency = adopt ? data.currency : values.currency;
                 return { ...values, currency, cpc_cents: currency === data.currency ? amount(data.cpc_cents) : '' };
             });
-            setPlan({ brief, task, data, selected: 'median' });
+            setPlan({ brief, task, page, data, selected: 'median' });
         } catch (error) {
             if (pending.current !== controller) return;
-            setPlan({ brief, task, reason: error.status === 429 ? 'limited' : error.reason || 'unavailable' });
+            setPlan({ brief, task, page, reason: error.status === 429 ? 'limited' : error.reason || 'unavailable' });
         } finally {
             clearTimeout(timer);
             if (pending.current === controller) {
                 pending.current = null;
-                if (controller.signal.aborted) setPlan({ brief, task, reason: 'timeout' });
+                if (controller.signal.aborted) setPlan({ brief, task, page, reason: 'timeout' });
             }
         }
     }
@@ -127,7 +127,7 @@ export default function KeywordEstimates({ planner, currency }) {
             <p>{data ? 'No matching keywords with search volume were available for ' + data.location + '. Try a broader service or area.' : (problems[reason] || problems.unavailable)}</p>
             <p className="mt-1">You can edit your details above or enter a click cost below.</p>
             {!data && ['limited', 'timeout', 'unavailable'].includes(reason) &&
-                <button onClick={() => confirm(brief, planner.plan.task)} className="mt-2 min-h-11 font-bold text-brand-darker underline">Try Google Ads again</button>}
+                <button onClick={() => confirm(brief, planner.plan.task, planner.plan.page)} className="mt-2 min-h-11 font-bold text-brand-darker underline">Try Google Ads again</button>}
         </div>
     );
 

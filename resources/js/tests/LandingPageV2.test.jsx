@@ -44,9 +44,9 @@ describe('Public website-first Google Ads calculator', () => {
         return report();
     };
     const confirmOffer = async () => act(async () => fireEvent.click(button('Get Google Ads estimates')));
-    const openPreview = async (lookupKeywords, market = 'Australia') => {
+    const openPreview = async (lookupKeywords, market = 'Australia', page) => {
         const lookupWebsite = vi.fn().mockResolvedValue({
-            business: 'FollowForth', products: ['AI sales agent for Outlook'], services: ['Track sales follow-ups'], locations: [],
+            business: 'FollowForth', products: ['AI sales agent for Outlook'], services: ['Track sales follow-ups'], locations: [], page,
         });
         render(<ProfitabilityLanding lookupKeywords={lookupKeywords} lookupWebsite={lookupWebsite} onShowSample={vi.fn()} />);
         expect(screen.queryByLabelText('Cost per click')).toBeNull();
@@ -187,6 +187,59 @@ describe('Public website-first Google Ads calculator', () => {
         expect(screen.getByText(/estimates are unavailable/)).toBeVisible();
     });
 
+    it('shows six actionable sections and keeps ad comparison text local', async () => {
+        const data = { ...comparisons, keywords: comparisons.keywords.map(row => ({
+            ...row, competition_index: 0, top_bid_cents: [315, 1150],
+        })) };
+        const lookup = vi.fn().mockResolvedValue(data);
+        await openPreview(lookup, 'Australia', {
+            headline: 'Less time quoting. More time winning work.', cta: 'Try live demo',
+            description: 'Prepare a quote using your prices. You review and send.',
+            tasks: ['Prepare Outlook replies, quotes and proposals', 'Track sales follow-ups'],
+        });
+        const output = showReport();
+        expect(output.querySelectorAll('.report-sheet')).toHaveLength(6);
+        expect(output.querySelectorAll('.report-ad')).toHaveLength(3);
+        expect(output.querySelectorAll('.report-ad .report-assets strong')).toHaveLength(9);
+        expect(output.querySelectorAll('.report-ad p')).toHaveLength(6);
+        for (const text of ['[ai sales agent for outlook]', '“outlook login”', '“Try live demo”',
+            'Fyxer AI', 'Lindy', 'UK paid social', '$3.15 – $11.50', 'Your AI sales agent for Outlook',
+            'Less time quoting', 'Review Before You Send', 'Days 22–30', '$5.60', 'Google Search limit for this plan · $0.00']) {
+            expect(output).toHaveTextContent(text);
+        }
+        expect(output.querySelector('.report-terms')).not.toHaveTextContent('quot');
+        fireEvent.change(screen.getByLabelText('Jump to a section'), { target: { value: '5' } });
+        expect(output.lastElementChild).toHaveFocus();
+        edit('Competitor ad 1', 'Try for free <script>unsafe</script>');
+        expect(output).toHaveTextContent('a low-risk first step');
+        expect(output).not.toHaveTextContent('Fyxer AI');
+        expect(output.querySelector('script, textarea, form, input, button')).toBeNull();
+        expect(lookup).toHaveBeenCalledTimes(1);
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('keeps verified page text through retry and clears the old product workflow on edit', async () => {
+        const lookup = vi.fn().mockRejectedValueOnce({ status: 429 }).mockResolvedValue(keywordData);
+        await openPreview(lookup, 'Australia', {
+            headline: 'A headline', cta: 'Try live demo', description: 'A specific sales claim',
+            tasks: ['Track sales follow-ups'],
+        });
+        await act(async () => fireEvent.click(button('Try Google Ads again')));
+        const output = showReport();
+        expect(output).toHaveTextContent('A specific sales claim');
+        expect(output).toHaveTextContent('Google Search limit for this plan · $450.00');
+        edit('Cost per click', '4.40');
+        expect(output).toHaveTextContent('Google Search limit for this plan · $0.00');
+        fireEvent.click(button('Edit details'));
+        edit('Service or product', 'Pool maintenance');
+        lookup.mockResolvedValue({ reason: 'unavailable' });
+        await confirmOffer();
+        edit('Cost per click', '4');
+        const revised = showReport();
+        expect(revised).toHaveTextContent('Pool maintenance in Australia');
+        expect(revised).not.toHaveTextContent(/A specific sales claim|Track sales follow-ups|Lindy|Fyxer/);
+    });
+
     it('prints a personalized report with the selected numbers without ordering or sending anything', async () => {
         const printReport = vi.fn();
         vi.stubGlobal('print', printReport);
@@ -235,7 +288,11 @@ describe('Public website-first Google Ads calculator', () => {
             const html = await file.text();
             const doc = new window.DOMParser().parseFromString(html, 'text/html');
             expect(doc.querySelector('article').textContent).toContain(keyword);
-            expect(doc.querySelector('iframe, script, b, input, a, form, button')).toBeNull();
+            expect(doc.querySelector('iframe, script, b, input, form, textarea, button')).toBeNull();
+            expect([...doc.links].map(link => link.href)).toEqual([
+                'https://admanage.ai/ad/1677463', 'https://admanage.ai/ad/2107737',
+            ]);
+            for (const link of doc.links) expect(link.rel).toBe('noopener noreferrer');
             expect(html).not.toMatch(/token=omit|#private|signature=|Harbour Plumbing/);
             await act(async () => vi.advanceTimersByTimeAsync(30000));
             expect(revoke).toHaveBeenCalledWith('blob:offline');
@@ -372,7 +429,7 @@ describe('Public website-first Google Ads calculator', () => {
         const onShowSample = vi.fn();
         render(<ProfitabilityLanding {...{ lookupWebsite, lookupKeywords, onShowSample }} />);
         expect(document.querySelector('input')).toBe(screen.getByLabelText('Business website'));
-        fireEvent.click(button(/full sample report/i));
+        fireEvent.click(button(/sample of the numbers/i));
         expect(onShowSample).toHaveBeenCalledOnce();
         expect(lookupWebsite).not.toHaveBeenCalled();
         expect(lookupKeywords).not.toHaveBeenCalled();

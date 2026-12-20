@@ -1,8 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowDownTrayIcon, PrinterIcon } from '@heroicons/react/24/outline';
 import { breakEvenRequirements } from './calculate';
 import { comparisonGroup, fitLabels } from './KeywordEstimates';
 import { formatMoney } from './estimate';
+import { keywordPlan, offerProfile, spendingPlan } from './searchPlan';
+import { SearchTerms, MonthPlan, PageReview, SearchAdSets } from './ReportActions';
+import CompetitionReview, { ComparisonInputs } from './CompetitionReview';
+import { searchAds } from './searchAds';
 import reportStyles from './report.css?inline';
 
 const number = value => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -15,15 +19,6 @@ function costSource({ selected, data }, currency) {
         return 'Comparison only · Median of ' + count + ' ' + (data.basis === 'platform' ? 'same-platform' : 'same-category') + (count === 1 ? ' price' : ' prices');
     }
     return 'Google Ads average for “' + selected + '”';
-}
-
-function verdict(result, comparison) {
-    if (result.net_profit_cents < 0) return 'Hold off at this click price';
-    if (result.net_profit_cents === 0) return 'No margin for higher costs';
-    if (comparison) return 'Verify the click price before spending';
-    if (result.sales < 1) return 'Check the budget before testing';
-    if (result.scenarios[2].net_profit_cents <= 0) return 'A small test needs a tight limit';
-    return 'Consider a limited test';
 }
 
 function BreakEvenTargets({ inputs, money }) {
@@ -45,19 +40,25 @@ function BreakEvenTargets({ inputs, money }) {
     </section>;
 }
 
-function MonthlyEstimate({ plan, inputs, result, money, comparison }) {
+function MonthlyEstimate({ plan, inputs, result, money, comparison, policy, profile }) {
     const { budget_cents: budget, profit_cents: gross, lead_rate_bps: lead, close_rate_bps: close } = inputs;
     const breakEvenSales = Math.ceil(budget / gross);
     return <>
         <div className="report-verdict">
-            <h3>{verdict(result, comparison)}</h3>
-            {comparison && <p><strong>Comparison only.</strong> This search group omits {comparison === 'platform' ? 'the specific role' : 'the platform'} in “{plan.brief.service}”. Your actual price is unknown.</p>}
+            <h3>{policy.cap ? 'Google Search · Consider a limited test' : 'Google Search · Hold spending'}</h3>
+            <p><strong>{policy.reason || 'Only after checking your assumptions'}.</strong> {policy.cap
+                ? <>Start with {money(policy.first)}. Limit the full pilot to {money(policy.cap)}. Check the stopping rules on page 6.</>
+                : <>Plan for {money(0)} in ad spend this month. {profile.inbox
+                    ? 'Test the sales workflow with ' + profile.inbox + ' users through referrals first.'
+                    : 'Start with referrals and organic search while you verify demand and margins.'}</>}</p>
+            {comparison && <p><strong>Comparison only.</strong> {comparison === 'platform' ? 'These searches match the platform but leave out the specific role.' : 'These searches match the role but leave out the platform.'} Your actual click price is unknown.</p>}
+            {!comparison && !policy.observed && <p>The entered price has no verified full-offer match. Check actual search costs before spending.</p>}
             <p>At {money(inputs.cpc_cents)} per click, each sale would cost an estimated {money(result.cost_per_sale_cents)} in ads.
                 {' '}Your assumed gross profit is {money(gross)} per sale. You need {number(breakEvenSales)} {breakEvenSales === 1 ? 'sale' : 'sales'} to cover the full {money(budget)} budget.</p>
         </div>
         <dl className="report-metrics">
             {[
-                ['Monthly profit after ads', result.net_profit_cents],
+                ['Profit at full spend', result.net_profit_cents],
                 ['Break-even per click', result.break_even_cpc_cents],
                 ['Break-even per lead', result.break_even_cpl_cents],
             ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value)}</dd></div>)}
@@ -133,32 +134,6 @@ function SearchReview({ plan: { data, brief, selected }, inputs, result, money }
     </section>;
 }
 
-function SpendingRule({ inputs, result, money, comparison }) {
-    if (result.net_profit_cents <= 0 || comparison || result.sales < 1) {
-        return <><strong>Hold spending.</strong> {result.break_even_cpc_cents > 0
-            ? <>Verify that relevant clicks can cost less than {money(result.break_even_cpc_cents)} and that leads can cost less than {money(result.break_even_cpl_cents)}. If either fails, revisit the offer or margins before raising the budget.</>
-            : 'At these rates, even a one-cent click costs more than you earn. Verify the margin and conversion rates first.'}</>;
-    }
-    const checkpoint = Math.min(inputs.budget_cents, result.cost_per_sale_cents);
-    return <><strong>Set a checkpoint.</strong> If you test, review the first {money(checkpoint)} of spend. Pause if it produces no paid sales after your usual sales cycle or if leads cost more than {money(result.break_even_cpl_cents)} each.</>;
-}
-
-function NextSteps({ plan: { brief, data, task }, ...details }) {
-    const hasRelated = data?.keywords.some(row => row.fit !== 'direct');
-    const primary = data?.keywords.find(row => row.fit === 'direct' && row.cpc_cents);
-    return <section>
-        <h3>What to do before buying traffic</h3>
-        <ol>
-            <li><strong>Check buyer intent.</strong> Start with “{primary?.keyword ?? brief.service}” in {brief.market}.
-                {hasRelated ? ' Require both the role and the integration in your first test. Exclude login, support and job searches where irrelevant.' : ' Check the actual search terms for other services, jobs and training requests.'}</li>
-            <li><strong>Test the page.</strong> On {brief.website}, lead with “{brief.service}”. {task
-                ? <>Show a short demo of “{task}” beneath that heading. Measure how many viewers become paying customers.</>
-                : 'Make the next step obvious on mobile. Follow one test enquiry through to a recorded sale.'}</li>
-            <li><SpendingRule {...details} /></li>
-        </ol>
-    </section>;
-}
-
 // The offline copy contains only the rendered report. Keep the form, signed
 // lookup URLs, scripts and the sample iframe out of the downloaded document.
 function downloadReport(content) {
@@ -167,21 +142,52 @@ function downloadReport(content) {
         '<title>Google Ads profitability report</title><style>', reportStyles, '</style><body>',
         content.outerHTML, '</body></html>',
     ], { type: 'text/html;charset=utf-8' });
+    downloadFile(file, 'Google-Ads-profitability-report.html');
+}
+
+function downloadAssets(plan, keywords) {
+    const ads = searchAds(plan).map(({ angle, headlines, descriptions, url }, i) =>
+        ['Ad ' + (i + 1) + ' · ' + angle, url, 'Headlines', ...headlines, 'Descriptions', ...descriptions].join('\n'));
+    const text = [
+        'Google Search drafts · ' + plan.brief.market,
+        'Exact match ideas to verify\n' + keywords.suggested.map(value => '[' + value + ']').join('\n'),
+        'Negative phrases to review\n' + keywords.negatives.map(value => '"' + value + '"').join('\n'),
+        ...ads,
+    ].join('\n\n');
+    downloadFile(new Blob([text], { type: 'text/plain;charset=utf-8' }), 'Google-Ads-drafts.txt');
+}
+
+function downloadFile(file, name) {
     const link = document.createElement('a');
     const href = URL.createObjectURL(file);
     link.href = href;
-    link.download = 'Google-Ads-profitability-report.html';
+    link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(href), 30000);
 }
 
 export default function ProfitabilityReport({ plan, state: { inputs, result }, close }) {
     const content = useRef(null);
+    const [ads, setAds] = useState(['', '']);
     const { website, service, market } = plan.brief;
     const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
     const money = cents => formatMoney(inputs.currency, cents, true);
     const comparison = comparisonGroup(plan);
-    const details = { plan, inputs, result, money, comparison };
+    const policy = spendingPlan(plan, inputs, result);
+    const profile = offerProfile(plan);
+    const keywords = keywordPlan(plan, policy, profile);
+    const details = { plan, inputs, result, money, comparison, policy, profile, keywords };
+    const sections = [
+        ['Google Ads profitability report', <>
+            <p><strong>{website}</strong> · {service} · {market} · {inputs.currency}</p>
+            <MonthlyEstimate {...details} />
+        </>],
+        ['Keyword plan and exclusions', <><SearchReview {...details} /><SearchTerms {...details} /></>],
+        ['Competitor advertising', <CompetitionReview {...details} ads={ads} />],
+        ['Three Google search ads', <SearchAdSets {...details} />],
+        ['Landing page rewrite', <PageReview {...details} />],
+        ['Your 30-day plan', <MonthPlan {...details} />],
+    ];
     useEffect(() => {
         content.current.focus({ preventScroll: true });
         content.current.parentElement.scrollIntoView?.({ block: 'start' });
@@ -200,20 +206,30 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
                 </button>
             </div>
         </div>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
+            <select aria-label="Jump to a section" className="min-h-11 max-w-full rounded-xl border-stone-300 pr-9 text-sm"
+                value="" onChange={event => {
+                    const target = content.current.children[Number(event.target.value)];
+                    target?.focus({ preventScroll: true });
+                    target?.scrollIntoView?.({ block: 'start' });
+                }}>
+                <option disabled value="">Jump to a section</option>
+                {sections.map(([title], i) => <option key={title} value={i}>{i + 1} · {title}</option>)}
+            </select>
+            <button type="button" onClick={() => downloadAssets(plan, keywords)} className="min-h-11 text-brand-darker underline underline-offset-4">Download ads and keywords (.txt)</button>
+        </div>
+        <ComparisonInputs ads={ads} onChange={setAds} />
         <article id="profitability-report" ref={content} tabIndex={-1} aria-labelledby="profitability-title">
-            <div className="report-sheet">
-                <header><strong>sitetospend</strong><span>Free automated report · {date} · 1 of 2</span></header>
-                <h2 id="profitability-title">Google Ads profitability report</h2>
-                <p><strong>{website}</strong> · {service} · {market} · {inputs.currency}</p>
-                <MonthlyEstimate {...details} />
-            </div>
-            <div className="report-sheet">
-                <header><strong>sitetospend</strong><span>{website} · {inputs.currency} · 2 of 2</span></header>
-                <h2>Search demand and next steps</h2>
-                <SearchReview {...details} />
-                <NextSteps {...details} />
-                <footer>Site to Spend · Automated estimate based on calculator inputs. No human review or ad purchase.</footer>
-            </div>
+            {sections.map(([title, body], index) => (
+                <div className="report-sheet" key={title} tabIndex={-1}>
+                    <header>
+                        <strong>sitetospend</strong>
+                        <span>{index === 0 ? 'Free automated report · ' + date : website + ' · ' + inputs.currency} · <span style={{ whiteSpace: 'nowrap' }}>{index + 1} of {sections.length}</span></span>
+                    </header>
+                    <h2 id={index === 0 ? 'profitability-title' : undefined}>{title}</h2>
+                    {body}
+                </div>
+            ))}
         </article>
     </div>;
 }

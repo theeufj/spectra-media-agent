@@ -89,6 +89,12 @@ final class OfferKeywords
         return $words;
     }
 
+    private function bidCents(mixed $micros): ?int
+    {
+        return is_int($micros) && $micros >= 5000 && $micros <= 10000000000
+            ? intdiv($micros + 5000, 10000) : null;
+    }
+
     public function select(array $rows): array
     {
         $topics = [];
@@ -129,6 +135,17 @@ final class OfferKeywords
                 'rank' => [array_search($fit, self::GROUPS, true), $cents === null, ! isset($topics[$key]), ! isset($this->phrases[mb_strtolower($keyword)]), -$volume],
                 'keyword' => $keyword, 'monthly_searches' => $volume, 'cpc_cents' => $cents, 'fit' => $fit,
             ];
+            // Google reports auction pressure for a search, never the
+            // identity or actual bids of individual advertisers.
+            $index = $row['competition_index'] ?? null;
+            $low = $this->bidCents($row['low_top_of_page_bid_micros'] ?? null);
+            $high = $this->bidCents($row['high_top_of_page_bid_micros'] ?? null);
+            if (is_int($index) && $index >= 0 && $index <= 100) {
+                $match['competition_index'] = $index;
+            }
+            if ($low !== null && $high !== null && $high >= $low) {
+                $match['top_bid_cents'] = [$low, $high];
+            }
             // Word order and inflection variants should never vote twice.
             if (! isset($matches[$key]) || $match['rank'] < $matches[$key]['rank']) {
                 $matches[$key] = $match;

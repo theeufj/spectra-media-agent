@@ -147,10 +147,15 @@ export default function ReportBrief({ website, setWebsite, lookupWebsite, onConf
         change({ ...brief, confirmed: true });
         // A feature can illustrate a demo in the report. It must never
         // become its own keyword seed, or carry over to an edited offer.
-        const task = findings?.products?.length === 1 && findings.products[0] === brief.service
-            ? findings.services?.filter(text => /^(track|draft|prepare|schedule|manage|automate|create|send|generate) /i.test(text))
-                .sort((a, b) => a.length - b.length)[0] : undefined;
-        onConfirm(brief, task);
+        const matches = findings?.products?.length === 1 && findings.products[0] === brief.service;
+        const tasks = matches ? (findings.page?.tasks ?? findings.services ?? [])
+            .filter(text => /^(track|draft|prepare|schedule|manage|automate|create|send|generate) /i.test(text))
+            .sort((a, b) => a.length - b.length) : [];
+        const page = findings && {
+            business: findings.business, headline: findings.page?.headline, cta: findings.page?.cta, tasks,
+            description: matches ? findings.page?.description : null,
+        };
+        onConfirm(brief, tasks[0], page);
     }
 
     return (
@@ -170,7 +175,7 @@ export default function ReportBrief({ website, setWebsite, lookupWebsite, onConf
                     autoCorrect="off" autoComplete="url" spellCheck={false} placeholder="yourbusiness.com" className={inputStyle}
                     value={website} onChange={e => setWebsite(e.target.value)} />
                 {needsLookup ? <>
-                    <p className="mt-2 text-sm leading-5 text-stone-600">We’ll find products, services and locations on your public website. You can edit the suggestions.</p>
+                    <p className="mt-2 text-sm leading-5 text-stone-600">We’ll look for products, services, locations and the wording on your public page. You can edit the suggestions.</p>
                     <button id="report-discover" type="submit" className={actionStyle} disabled={reading}>
                         {reading ? 'Reading website…' : 'Read my website'}
                     </button>

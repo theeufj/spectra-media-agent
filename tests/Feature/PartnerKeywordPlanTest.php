@@ -140,6 +140,21 @@ class PartnerKeywordPlanTest extends TestCase
             ->assertJsonPath('cpc_cents', null)->assertJsonPath('keywords.0.cpc_cents', null);
     }
 
+    public function test_competition_and_bid_ranges_are_optional_and_never_inferred_as_click_prices(): void
+    {
+        $this->providers('AUD');
+        $this->bindIdeas(self::AGENT_SEEDS, [
+            ['keyword' => 'outlook ai agent', 'avg_monthly_searches' => 50, 'competition_index' => 0,
+                'low_top_of_page_bid_micros' => 3075000, 'high_top_of_page_bid_micros' => 12400000],
+            ['keyword' => 'ai sales agent', 'avg_monthly_searches' => 80, 'competition_index' => 101,
+                'low_top_of_page_bid_micros' => 2000000, 'high_top_of_page_bid_micros' => 1000000],
+        ]);
+        $this->postJson($this->link(), self::INPUT, ['Origin' => self::ORIGIN])->assertOk()
+            ->assertJsonPath('keywords.0.competition_index', 0)->assertJsonPath('keywords.0.top_bid_cents', [308, 1240])
+            ->assertJsonMissingPath('keywords.1.competition_index')->assertJsonMissingPath('keywords.1.top_bid_cents')
+            ->assertJsonPath('keywords.0.cpc_cents', null)->assertJsonPath('cpc_cents', null);
+    }
+
     public function test_unrecognised_location_does_not_use_an_unrelated_default(): void
     {
         $this->app->bind(PlannerLocation::class, fn () => $this->createStub(PlannerLocation::class));

@@ -13,6 +13,7 @@ final class WebsiteDiscovery
     public function __construct(
         private readonly PublicWebsiteFetcher $fetcher,
         private readonly WebsiteInsights $insights,
+        private readonly WebsitePageEvidence $evidence,
     ) {}
 
     public static function address(mixed $website): ?string
@@ -32,7 +33,7 @@ final class WebsiteDiscovery
         return $url;
     }
 
-    /** @return array{business: ?string, products: list<string>, services: list<string>, locations: list<string>}|null */
+    /** @return array{business: ?string, products: list<string>, services: list<string>, locations: list<string>, page: array}|null */
     public function lookup(mixed $website): ?array
     {
         $url = self::address($website);
@@ -46,7 +47,10 @@ final class WebsiteDiscovery
             return null;
         }
         $result = $page['suggestions'];
-        foreach ($this->relatedPages($page['url'], $page['html'], $result) as $group => $link) {
+        $document = trim($page['html']) === '' ? null : HTMLDocument::createFromString($page['html'], LIBXML_NOERROR | LIBXML_COMPACT, 'UTF-8');
+        $links = $this->relatedPages($page['url'], $document, $result);
+        $result['page'] = $this->evidence->extract($document, $result);
+        foreach ($links as $group => $link) {
             if (microtime(true) >= $deadline) {
                 break;
             }
@@ -85,13 +89,12 @@ final class WebsiteDiscovery
     }
 
     /** At most one contact/locations page and one catalogue. Never guess URLs. */
-    private function relatedPages(string $url, string $html, array $found): array
+    private function relatedPages(string $url, ?HTMLDocument $page, array $found): array
     {
-        if (trim($html) === '' || ($found['locations'] && ($found['products'] || $found['services']))) {
+        if (! $page || ($found['locations'] && ($found['products'] || $found['services']))) {
             return [];
         }
         $links = [];
-        $page = HTMLDocument::createFromString($html, LIBXML_NOERROR | LIBXML_COMPACT, 'UTF-8');
         foreach ($page->querySelectorAll('a[href]') as $anchor) {
             $text = trim($anchor->textContent);
             $href = trim($anchor->getAttribute('href') ?? '');
