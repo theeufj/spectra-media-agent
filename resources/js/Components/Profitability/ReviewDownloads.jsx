@@ -150,7 +150,7 @@ function CheckPreview({ review }) {
     if (!checks.length) return null;
     const { offer, market, win } = review.context;
     return <section className="mb-4 rounded-2xl border border-[#cfdfd5] bg-[#f1f7f3] px-4 py-3 text-left text-sm text-[#163e32] [overflow-wrap:anywhere] print:hidden">
-        <h3 className="font-bold">What your AI reviewer will check</h3>
+        <h3 className="font-bold">Inside your Claude or Codex file</h3>
         <p className="mt-1">{[review.business, offer, market, review.currency].filter(Boolean).join(' · ')}</p>
         {win && <p className="mt-1"><strong>Your goal</strong> · {win}</p>}
         <ol className="mt-3 grid gap-3" id="agent-checks">
@@ -185,7 +185,7 @@ export default function ReviewDownloads({ review }) {
                         <ArrowDownTrayIcon className="h-5 w-5 shrink-0" aria-hidden />
                         Download agent review
                     </button>
-                    <p className="text-sm text-stone-600">Attach the Markdown file to a fresh Claude or Codex chat for an independent review.</p>
+                    <p className="text-sm text-stone-600">Attach the Markdown file to a fresh Claude or Codex chat for another opinion.</p>
                 </div>
             </div>
         </div>

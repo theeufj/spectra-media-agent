@@ -3,6 +3,8 @@ import { ArrowUpTrayIcon, CheckCircleIcon, ShieldCheckIcon } from '@heroicons/re
 import { symbols, formatMoney } from './estimate';
 import { accountReview, countFields, isBreakdown, platformFields, reviewFields, reviewInputs } from './reviewModel';
 import { readReviewCsv } from './reviewCsv';
+import { ReviewPanel, ReviewSheet, useIndependentReview } from './IndependentReview';
+import { campaignEvidence } from './independentEvidence';
 import ReviewDownloads from './ReviewDownloads';
 import { downloadReport } from './ProfitabilityReport';
 import reportStyles from './report.css?inline';
@@ -10,7 +12,8 @@ import reportStyles from './report.css?inline';
 const empty = { business: '', currency: 'AUD', start: '', end: '', goal: '', tracking: '', change: '', approval: '' };
 const sourceNote = 'Use one export for one period. Campaign and keyword exports can cover the same spend. Never add them together.';
 
-function AccountReport({ review, onEdit }) {
+function AccountReport({ review, onEdit, requestReview, evidence }) {
+    const independent = useIndependentReview(requestReview, evidence);
     const content = useRef(null);
     const agent = review.mode === 'agent';
     const money = n => formatMoney(review.currency, n, true);
@@ -18,15 +21,16 @@ function AccountReport({ review, onEdit }) {
         content.current.focus({ preventScroll: true });
         content.current.parentElement.scrollIntoView?.({ block: 'start' });
     }, []);
-    const header = n => <header><strong>sitetospend</strong><span>{review.date} · {review.currency} · {n} of 2</span></header>;
+    const header = n => <header><strong>sitetospend</strong><span>{review.date} · {review.currency} · {n} of {independent.result ? 3 : 2}</span></header>;
     return <section id="report" aria-label="Your second opinion">
         <div id="report-view" className="mx-auto max-w-[860px] scroll-mt-4 px-4 pb-10">
             <style>{reportStyles}</style>
             <div className="opinion-tools">
                 <button type="button" onClick={onEdit}>Edit review</button>
-                <button type="button" id="report-save" onClick={() => downloadReport(content.current, 'Site-to-Spend-second-opinion.html')}>Save offline</button>
-                <button type="button" id="report-print" onClick={() => window.print()}>Print or save PDF</button>
+                <button type="button" id="report-save" disabled={independent.busy} onClick={() => downloadReport(content.current, 'Site-to-Spend-second-opinion.html')}>Save offline</button>
+                <button type="button" id="report-print" disabled={independent.busy} onClick={() => window.print()}>Print or save PDF</button>
             </div>
+            <ReviewPanel state={independent} />
             <div className="mb-5"><ReviewDownloads review={review} /></div>
             <article id="profitability-report" ref={content} tabIndex={-1} aria-labelledby="profitability-title">
                 <div className="report-sheet">
@@ -79,12 +83,13 @@ function AccountReport({ review, onEdit }) {
                         {review.next.map(([days, action]) => <p key={days}><strong>{days}</strong> · {action}</p>)}
                     </section>
                 </div>
+                {independent.result && <ReviewSheet result={independent.result} header={header(3)} business={review.business} />}
             </article>
         </div>
     </section>;
 }
 
-export default function AccountReview({ mode }) {
+export default function AccountReview({ mode, requestReview }) {
     const agent = mode === 'agent';
     const [form, setForm] = useState(empty);
     const [file, setFile] = useState(null);
@@ -168,14 +173,14 @@ export default function AccountReview({ mode }) {
                 value={form[key] ?? ''} onChange={update(key)} />
         </div>;
     }
-    if (report) return <AccountReport review={report} onEdit={() => {
+    if (report) return <AccountReport review={report} requestReview={requestReview} evidence={campaignEvidence(report, form)} onEdit={() => {
         setReport(null);
         requestAnimationFrame(() => document.getElementById('review-entry')?.scrollIntoView?.({ block: 'start' }));
     }} />;
     return <section id="report" className="px-4 pb-10">
         <form id="review-entry" className="opinion-form" aria-label="Campaign evidence" onSubmit={submit} noValidate>
             <h2>{agent ? 'Review your AI agent’s work' : 'Review your agency’s results'}</h2>
-            <p className="opinion-note">{agent ? 'Compare what the agent changed with what you approved. Get a file for a second reviewer.' :
+            <p className="opinion-note">{agent ? 'Compare what the agent changed with what you approved. Run an independent AI review inside your report or take the file to a separate reviewer.' :
                 'Compare reported conversions with actual customers and fees. Take the questions to your next agency meeting.'}</p>
             <div className="opinion-import">
                 <div>
@@ -251,7 +256,7 @@ export default function AccountReview({ mode }) {
                 {file?.kind === 'keyword' && <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#edf6ef] p-4 text-sm">
                     <input type="checkbox" id="review-includeKeywords" className="mt-1 rounded text-brand-dark" checked={!!form.includeKeywords}
                         onChange={e => setForm({ ...form, includeKeywords: e.target.checked })} />
-                    <span>Include up to 5 keyword names from this export in the AI review file. Check them for personal details before sharing.</span>
+                    <span>Include up to 5 keyword names in the AI file and share them if I run the AI review. Check them for personal details before sharing.</span>
                 </label>}
                 <details id="review-details" className="opinion-help mt-2">
                     <summary>Add timing, payback, sitelink cost and notes</summary>
@@ -267,13 +272,18 @@ export default function AccountReview({ mode }) {
                                 className="w-full rounded-[10px] border-[#d1cfc9] text-base focus:border-[#c33c04] focus:ring-[#c33c04]"
                                 placeholder="The quote page got 12 enquiries. Four became site visits and two are waiting on quotes."
                                 value={form.notes ?? ''} onChange={update('notes')} aria-describedby="review-notes-hint" />
-                            <p id="review-notes-hint">Use totals only. Leave out names, contact details and tracking IDs.</p>
+                            <p id="review-notes-hint">Use totals only. Leave out names, contact details, links and tracking IDs. Notes are included in your local AI file.</p>
                         </div>
                     </div>
+                    {requestReview && form.notes?.trim() && <label className="mt-3 flex items-start gap-2 text-sm">
+                        <input type="checkbox" id="review-includeNotes" checked={!!form.includeNotes}
+                            onChange={event => setForm({ ...form, includeNotes: event.target.checked })} className="mt-1 rounded text-brand-dark" />
+                        Share these notes if I run the independent AI review.
+                    </label>}
                 </details>
             </fieldset>
             <div className="opinion-note flex items-center gap-2"><ShieldCheckIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                Your file and figures stay on this device. No ad account access or changes.</div>
+                Your file stays on this device. Only running the optional AI review shares a summary of your figures. No ad account access or changes.</div>
             <button id="review-submit" disabled={busy} className="opinion-submit" type="submit">Get my free {agent ? 'AI agent' : 'agency'} review</button>
             <p className="opinion-note text-center">US$49 report · Free during review. No signup or payment.</p>
         </form>

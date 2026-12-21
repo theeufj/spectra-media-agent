@@ -157,7 +157,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     'customer_id' => \Illuminate\Support\Facades\Context::get('customer_id')
                         ?? session('active_customer_id'),
                     'context' => [
-                        'input' => $source === 'http' ? $request->except(['password', 'password_confirmation', 'token']) : null,
+                        'input' => $source === 'http' && ! $request->is('partner-review/independent') ? $request->except(['password', 'password_confirmation', 'token']) : null,
                         'headers' => $source === 'http' ? collect($request->headers->all())->only(['user-agent', 'referer', 'accept'])->toArray() : null,
                     ],
                 ]);

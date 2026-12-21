@@ -6,6 +6,8 @@ import { formatMoney } from './estimate';
 import { keywordPlan, offerProfile, spendingPlan } from './searchPlan';
 import { SearchTerms, MonthPlan, PageReview, SearchAdSets } from './ReportActions';
 import CompetitionReview, { ComparisonInputs } from './CompetitionReview';
+import { ReviewPanel, ReviewSheet, useIndependentReview } from './IndependentReview';
+import { planEvidence } from './independentEvidence';
 import ReviewDownloads from './ReviewDownloads';
 import { planReview } from './reviewModel';
 import { searchAds } from './searchAds';
@@ -190,7 +192,7 @@ function ResearchStatus({ research, retry, skip }) {
     </div>;
 }
 
-export default function ProfitabilityReport({ plan, state: { inputs, result }, close, ads, setAds, research, retry, skip }) {
+export default function ProfitabilityReport({ plan, state: { inputs, result }, close, ads, setAds, research, retry, skip, requestReview }) {
     const content = useRef(null);
     const loading = research?.status === 'loading';
     const { website, service, market } = plan.brief;
@@ -201,6 +203,7 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
     const profile = offerProfile(plan);
     const keywords = keywordPlan(plan, policy, profile);
     const details = { plan, inputs, result, money, comparison, policy, profile, keywords };
+    const independent = useIndependentReview(requestReview, planEvidence(details));
     const sections = [
         ['Google Ads profitability report', <>
             <p><strong>{website}</strong> · {service} · {market} · {inputs.currency}</p>
@@ -212,6 +215,7 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
         ['Landing page rewrite', <PageReview {...details} />],
         ['Your 30-day plan', <MonthPlan {...details} />],
     ];
+    const total = sections.length + (independent.result ? 1 : 0);
     useEffect(() => {
         content.current.focus({ preventScroll: true });
         content.current.parentElement.scrollIntoView?.({ block: 'start' });
@@ -222,10 +226,10 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
             <a href="#numbers" onClick={close} className="inline-flex min-h-11 items-center text-brand-darker underline underline-offset-4">Edit numbers</a>
             <div className="flex flex-wrap items-center gap-2">
-                <button id="report-save" type="button" disabled={loading} className="inline-flex min-h-11 items-center gap-2 rounded-xl disabled:opacity-50 border border-stone-300 bg-white px-3" onClick={() => downloadReport(content.current)}>
+                <button id="report-save" type="button" disabled={loading || independent.busy} className="inline-flex min-h-11 items-center gap-2 rounded-xl disabled:opacity-50 border border-stone-300 bg-white px-3" onClick={() => downloadReport(content.current)}>
                     <ArrowDownTrayIcon aria-hidden className="h-4 w-4" /> Save offline
                 </button>
-                <button id="report-print" type="button" disabled={loading} onClick={() => window.print()} className="inline-flex min-h-11 items-center gap-2 rounded-xl disabled:opacity-50 bg-brand-dark px-3 text-white hover:bg-brand-darker">
+                <button id="report-print" type="button" disabled={loading || independent.busy} onClick={() => window.print()} className="inline-flex min-h-11 items-center gap-2 rounded-xl disabled:opacity-50 bg-brand-dark px-3 text-white hover:bg-brand-darker">
                     <PrinterIcon aria-hidden className="h-4 w-4" /> Print or save PDF
                 </button>
             </div>
@@ -239,9 +243,11 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
                 }}>
                 <option disabled value="">Jump to a section</option>
                 {sections.map(([title], i) => <option key={title} value={i}>{i + 1} · {title}</option>)}
+                {independent.result && <option value={sections.length}>{total} · Independent AI review</option>}
             </select>
             <button type="button" onClick={() => downloadAssets(plan, keywords)} className="min-h-11 text-brand-darker underline underline-offset-4">Download ads and keywords (.txt)</button>
         </div>
+        <ReviewPanel state={independent} />
         <div className="mb-5"><ReviewDownloads review={planReview(details, costSource(plan, inputs.currency))} /></div>
         <ResearchStatus {...{ research, retry, skip }} />
         <ComparisonInputs ads={ads} onChange={setAds} />
@@ -250,12 +256,14 @@ export default function ProfitabilityReport({ plan, state: { inputs, result }, c
                 <div className="report-sheet" key={title} tabIndex={-1}>
                     <header>
                         <strong>sitetospend</strong>
-                        <span>{index === 0 ? 'Free automated report · ' + date : website + ' · ' + inputs.currency} · <span style={{ whiteSpace: 'nowrap' }}>{index + 1} of {sections.length}</span></span>
+                        <span>{index === 0 ? 'Free automated report · ' + date : website + ' · ' + inputs.currency} · <span style={{ whiteSpace: 'nowrap' }}>{index + 1} of {total}</span></span>
                     </header>
                     <h2 id={index === 0 ? 'profitability-title' : undefined}>{title}</h2>
                     {body}
                 </div>
             ))}
+            {independent.result && <ReviewSheet result={independent.result} business={website}
+                header={<header><strong>sitetospend</strong><span>{date} · {inputs.currency} · {total} of {total}</span></header>} />}
         </article>
     </div>;
 }

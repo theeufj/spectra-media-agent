@@ -190,13 +190,16 @@ class OpenRouterService
                 ->post(self::BASE.'/chat/completions', $payload);
 
             if ($response->failed()) {
+                $body = ! empty($context['private_input'])
+                    ? (BillingAlert::detect($response->body(), $response->status()) ?? 'Private response omitted')
+                    : $response->body();
                 Log::error('OpenRouterService: text generation failed', [
                     'model' => $model,
                     'status' => $response->status(),
-                    'body' => substr($response->body(), 0, 300),
+                    'body' => substr($body, 0, 300),
                 ]);
 
-                BillingAlert::check('OpenRouter', $response->body(), $response->status());
+                BillingAlert::check('OpenRouter', $body, $response->status());
 
                 return null;
             }
@@ -217,6 +220,11 @@ class OpenRouterService
 
             return ['text' => $text];
         } catch (\Throwable $e) {
+            if (! empty($context['private_input'])) {
+                report(new \RuntimeException('Private fallback text generation failed. '.get_class($e)));
+
+                return null;
+            }
             report($e);
             Log::error('OpenRouterService: text generation exception: '.$e->getMessage());
 

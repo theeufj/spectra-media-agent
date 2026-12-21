@@ -9,12 +9,12 @@ const benefits = [
     'Three Google search ads you can copy and adapt.',
     'A rewritten headline, supporting copy and next step for your page.',
     'A 30-day plan with spending limits and clear reasons to stop.',
-    'A printable agency brief and a review file for Claude or Codex.',
+    'An optional independent AI review, a printable agency brief and a file for Claude or Codex.',
 ];
 
 // The brief is fixed while this form is mounted. Keep completed research
 // and pasted ads when the owner goes back to adjust the numbers.
-function FreeReport({ plan, state, lookupCompetitors }) {
+function FreeReport({ plan, state, lookupCompetitors, requestReview }) {
     const [open, setOpen] = useState(false);
     const [ads, setAds] = useState(['', '']);
     const [research, setResearch] = useState();
@@ -68,14 +68,14 @@ function FreeReport({ plan, state, lookupCompetitors }) {
     if (!state.valid) return <p className="px-4 pb-8 text-center">
         <a href="#numbers" className="font-semibold text-brand-darker underline">Check your numbers to get your free report</a>
     </p>;
-    if (open) return <ProfitabilityReport {...{ plan, state, close, ads, setAds, research }}
+    if (open) return <ProfitabilityReport {...{ plan, state, close, ads, setAds, research, requestReview }}
         retry={researchCompetitors} skip={() => stop('skipped')} />;
 
     return (
         <div className="px-4 pb-8 text-center">
             <p className="mx-auto mb-4 max-w-lg text-base font-semibold">See your keywords, competitor analysis, three ads, page rewrite and 30-day plan.</p>
             {lookupCompetitors && <p id="report-research-notice" className="mx-auto mb-4 max-w-lg text-sm text-stone-600">
-                Requesting the report uses your public domain, offer and location for AI suggestions. Site to Spend checks public websites and Google ad records. Your financial inputs stay on this device.
+                Requesting the report uses your public domain, offer and location for AI suggestions. Site to Spend checks public websites and Google ad records. Your financial inputs stay on this device unless you run the separate AI review.
             </p>}
             <button id="report-generate" type="button" aria-describedby={lookupCompetitors ? 'report-research-notice' : undefined} onClick={requestReport} className="inline-flex min-h-12 items-center justify-center gap-3 rounded-xl bg-brand-dark px-6 py-3.5 font-bold text-white hover:bg-brand-darker">
                 Get my free report <ArrowRightIcon aria-hidden className="h-5 w-5" />
@@ -85,11 +85,11 @@ function FreeReport({ plan, state, lookupCompetitors }) {
     );
 }
 
-export default function ReportOffer({ plan, state, onShowSample, lookupCompetitors }) {
+export default function ReportOffer({ plan, state, onShowSample, lookupCompetitors, requestReview }) {
     const ready = plan.brief && !plan.busy;
     return (
         <section id="report" aria-label="Profitability report" className="scroll-mt-4">
-            {ready && <FreeReport key={JSON.stringify(plan.brief)} {...{ plan, state, lookupCompetitors }} />}
+            {ready && <FreeReport key={JSON.stringify(plan.brief)} {...{ plan, state, lookupCompetitors, requestReview }} />}
             <div className="bg-[#faf0e6]">
                 <div className="mx-auto grid max-w-[1080px] items-center gap-9 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[1.05fr_1fr] lg:gap-16">
                     <div>

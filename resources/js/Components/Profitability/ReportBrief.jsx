@@ -205,7 +205,7 @@ export default function ReportBrief({ website, setWebsite, lookupWebsite, onConf
                         aria-describedby={findings && !findings.locations.length ? 'report-location-hint' : undefined}
                         placeholder="City or country" value={market} onChange={e => change({ market: e.target.value })} />
                     <p className="mt-3 text-sm leading-5 text-stone-600">
-                        We’ll check your offer and location with Google Keyword Planner. If you request the report, we’ll use your public domain, offer and location to suggest competitors and check their websites and Google ad records. Your numbers stay on this device.
+                        We’ll check your offer and location with Google Keyword Planner. If you request the report, we’ll use your public domain, offer and location to suggest competitors and check their websites and Google ad records. Your numbers stay on this device unless you run the separate AI review.
                     </p>
                     <button id="report-confirm" type="submit" className={actionStyle} disabled={busy}>
                         Get Google Ads estimates
