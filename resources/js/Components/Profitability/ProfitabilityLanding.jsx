@@ -15,7 +15,7 @@ const paths = [
 
 const example = { budget_cents: 100000, cpc_cents: 500, profit_cents: 35000, lead_rate_bps: 800, close_rate_bps: 2500, currency: 'AUD' };
 
-function PlanningReview({ onShowSample, lookupWebsite, lookupKeywords, lookupCompetitors }) {
+function PlanningReview({ onShowSample, lookupWebsite, lookupKeywords, lookupCompetitors, requestReview }) {
     const [values, setValues] = useState(() => toForm(example));
     const planner = useKeywordEstimates(lookupKeywords, setValues, example);
     const { brief: confirmedBrief, busy } = planner.plan;
@@ -34,7 +34,7 @@ function PlanningReview({ onShowSample, lookupWebsite, lookupKeywords, lookupCom
                 </div>
             </>}
         </section>
-        <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} lookupCompetitors={lookupCompetitors} />
+        <ReportOffer state={state} plan={planner.plan} onShowSample={onShowSample} lookupCompetitors={lookupCompetitors} requestReview={requestReview} />
     </>;
 }
 
@@ -74,7 +74,7 @@ export default function ProfitabilityLanding(props) {
             <main>
                 <section id="review-options" aria-labelledby="main-title" className="opinion-hero">
                     <h1 id="main-title">Get a second opinion <br className="hidden sm:block" />on <span className="text-brand-dark whitespace-nowrap">Google Ads.</span></h1>
-                    <p>See what you can afford to spend and what to ask whoever runs your ads. Get a report, an agency brief and a review file for Claude or Codex.</p>
+                    <p>See what you can afford to spend and what to ask whoever runs your ads. Get a report, then run an independent AI review to see what to check before spending more.</p>
                     <div className="opinion-choices" role="group" aria-label="Which review would you like?">
                         {paths.map(([id, title, detail, Icon]) => <button type="button" key={id} id={'choose-' + id}
                             aria-pressed={mode === id} onClick={() => choose(id)}>
@@ -84,7 +84,7 @@ export default function ProfitabilityLanding(props) {
                         </button>)}
                     </div>
                 </section>
-                {mode === 'plan' ? <PlanningReview {...props} /> : <AccountReview mode={mode} key={mode} />}
+                {mode === 'plan' ? <PlanningReview {...props} /> : <AccountReview mode={mode} key={mode} requestReview={props.requestReview} />}
                 <section id="management" className="bg-white">
                     <div className="mx-auto flex max-w-[1080px] flex-wrap items-center justify-between gap-6 px-5 py-12 sm:px-8">
                         <div className="max-w-xl">
@@ -100,7 +100,7 @@ export default function ProfitabilityLanding(props) {
             </main>
             <footer className="mx-auto flex max-w-[1080px] flex-wrap justify-between gap-3 px-5 py-6 text-sm text-stone-600 sm:px-8">
                 <span>Site to Spend · support@sitetospend.com</span>
-                <span>Your financial inputs stay on this device</span>
+                <span>Your figures stay on this device unless you run the AI review</span>
             </footer>
         </div>
     );

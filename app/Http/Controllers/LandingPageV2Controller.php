@@ -8,13 +8,14 @@ use Illuminate\Support\Facades\URL;
 
 final class LandingPageV2Controller extends Controller
 {
-    /** A public, unlisted page. Only the read-only lookups use expiring signatures. */
+    /** A public, unlisted page. The read-only requests use expiring signatures. */
     public function __invoke(Request $request): Response
     {
         $expires = now()->addDay();
         $params = ['origin' => $request->getSchemeAndHttpHost()];
 
         return response()->view('landingpage-v2', [
+            'reviewUrl' => URL::temporarySignedRoute('partner-review.independent', $expires, $params),
             'websiteUrl' => URL::temporarySignedRoute('partner-review.website', $expires, $params),
             'competitorsUrl' => URL::temporarySignedRoute('partner-review.competitors', $expires, $params),
             'keywordsUrl' => URL::temporarySignedRoute('partner-review.keywords', $expires, $params),

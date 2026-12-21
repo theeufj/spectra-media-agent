@@ -55,7 +55,7 @@ export async function fetchJson(url, options = {}) {
             Accept: 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
             ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}),
-            ...(rest.method && !['GET', 'HEAD', 'OPTIONS'].includes(rest.method.toUpperCase())
+            ...(rest.credentials !== 'omit' && rest.method && !['GET', 'HEAD', 'OPTIONS'].includes(rest.method.toUpperCase())
                 ? csrfHeaders()
                 : {}),
             ...headers,

@@ -1,7 +1,13 @@
-// The public preview sends only the site origin, with
+import { fetchJson } from '@/utils/http';
+
+// The public preview sends only the site origin in the referrer, with
 // no session, cookies or referring page. Each URL is separately signed.
-export function partnerLookups(scanUrl, keywordUrl, competitorUrl) {
+export function partnerLookups(scanUrl, keywordUrl, competitorUrl, reviewUrl) {
     return {
+        requestReview: reviewUrl ? (evidence, signal) => fetchJson(reviewUrl, {
+            method: 'POST', credentials: 'omit', mode: 'same-origin', redirect: 'error', referrerPolicy: 'origin',
+            signal, json: { consent: true, evidence },
+        }) : undefined,
         lookupWebsite: (website, signal) => read(scanUrl, { website: clean(website) }, signal),
         lookupKeywords: ({ website, service, market }, signal) =>
             read(keywordUrl, { website: clean(website), service, market }, signal),

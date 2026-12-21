@@ -44,6 +44,10 @@ Route::domain('sitetospend.com')->post('/partner-review/competitors', [\App\Http
     ->withoutMiddleware('web')
     ->middleware(['signed', 'throttle:5,1,partner-competitors:'])
     ->name('partner-review.competitors');
+Route::domain('sitetospend.com')->post('/partner-review/independent', \App\Http\Controllers\IndependentReviewController::class)
+    ->withoutMiddleware('web')
+    ->middleware(['signed', 'throttle:5,1,partner-independent:'])
+    ->name('partner-review.independent');
 
 Route::get('/terms-of-service', [LegalController::class, 'terms'])->name('terms');
 Route::get('/privacy-policy', [LegalController::class, 'privacy'])->name('privacy');

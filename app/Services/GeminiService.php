@@ -393,6 +393,8 @@ class GeminiService
         int $startTime
     ): ?array {
         $attempt = 0;
+        // A provider error can echo a visitor's figures. Keep only operational information for private requests.
+        $private = ! empty($context['private_input']);
 
         // Apply task-type preset for temperature/topP, unless caller explicitly set them.
         // Use array access — task types could theoretically contain dots.
@@ -497,7 +499,7 @@ class GeminiService
 
                     Log::error('GeminiService: No text content found in response', [
                         'model' => $model,
-                        'response' => $responseData,
+                        'response' => $private ? null : $responseData,
                     ]);
 
                     return null;
@@ -519,13 +521,16 @@ class GeminiService
                     return null;
                 }
 
+                $errorBody = $private
+                    ? (BillingAlert::detect($response->body(), $statusCode) ?? 'Private response omitted')
+                    : $response->body();
                 if ($this->isRetryableError($statusCode)) {
                     $attempt++;
                     if ($attempt < $maxRetries) {
                         $delayMs = $this->calculateBackoffDelay($attempt);
                         Log::warning("GeminiService: Retryable error ({$statusCode}) on attempt {$attempt}/{$maxRetries}. Retrying in {$delayMs}ms...", [
                             'model' => $model,
-                            'response' => $response->body(),
+                            'response' => $errorBody,
                         ]);
                         usleep($delayMs * 1000);
 
@@ -533,7 +538,7 @@ class GeminiService
                     }
                 }
 
-                Log::error("GeminiService: Failed to generate content from model {$model} (Status: {$statusCode}): ".$response->body(), [
+                Log::error("GeminiService: Failed to generate content from model {$model} (Status: {$statusCode}): ".$errorBody, [
                     'model' => $model,
                     'attempt' => $attempt + 1,
                     'max_retries' => $maxRetries,
@@ -543,15 +548,21 @@ class GeminiService
                 // dashboard entry would say "generation failed" and not why,
                 // which is the difference between "enable billing" and a day of
                 // guessing.
-                $this->lastFailure = "HTTP {$statusCode} from {$model}: ".mb_substr((string) $response->body(), 0, 500);
+                $this->lastFailure = "HTTP {$statusCode} from {$model}: ".mb_substr((string) $errorBody, 0, 500);
 
                 // Money, not a bad request: email the operator now rather than
                 // wait for someone to notice the product has stopped.
-                BillingAlert::check('Gemini', $response->body(), $statusCode);
+                BillingAlert::check('Gemini', $errorBody, $statusCode);
 
                 return null;
 
             } catch (\Throwable $e) {
+                if ($private) {
+                    $this->lastFailure = get_class($e).' from '.$model;
+                    report(new \RuntimeException('Private text generation failed. '.$this->lastFailure));
+
+                    return null;
+                }
                 report($e);
                 $attempt++;
 

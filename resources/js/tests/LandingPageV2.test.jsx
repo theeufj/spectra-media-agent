@@ -46,11 +46,11 @@ describe('Public website-first Google Ads calculator', () => {
         return report();
     };
     const confirmOffer = async () => act(async () => fireEvent.click(button('Get Google Ads estimates')));
-    const openPreview = async (lookupKeywords, market = 'Australia', page) => {
+    const openPreview = async (lookupKeywords, market = 'Australia', page, requestReview) => {
         const lookupWebsite = vi.fn().mockResolvedValue({
             business: 'FollowForth', products: ['AI sales agent for Outlook'], services: ['Track sales follow-ups'], locations: [], page,
         });
-        render(<ProfitabilityLanding lookupKeywords={lookupKeywords} lookupWebsite={lookupWebsite} onShowSample={vi.fn()} />);
+        render(<ProfitabilityLanding lookupKeywords={lookupKeywords} lookupWebsite={lookupWebsite} requestReview={requestReview} onShowSample={vi.fn()} />);
         expect(screen.queryByLabelText('Cost per click')).toBeNull();
         edit('Business website', 'followforth.com?token=omit#private');
         await act(async () => fireEvent.click(button('Read my website')));
@@ -61,6 +61,35 @@ describe('Public website-first Google Ads calculator', () => {
         expect(lookupKeywords).not.toHaveBeenCalled();
         await confirmOffer();
     };
+
+    it('adds the independent opinion as the last page of a planning report only after consent', async () => {
+        const review = vi.fn().mockResolvedValue({
+            reviewedAt: '2026-06-22T05:00:00Z', decision: 'verify', summary: 'A related search is a weak price signal.',
+            findings: [
+                { title: 'Related demand', observation: 'A full-offer price is missing.', evidence: 'Comparison only', action: 'Request a bid forecast.' },
+                { title: 'Margin', observation: 'Check the working figure.', evidence: 'Scenario margin', action: 'Verify first-sale costs.' },
+            ], question: 'Do buyers need this integration?',
+        });
+        await openPreview(vi.fn().mockResolvedValue(comparisons), 'Australia', undefined, review);
+        const article = showReport();
+        expect(article.children).toHaveLength(6);
+        expect(review).not.toHaveBeenCalled();
+        await act(async () => fireEvent.click(document.getElementById('run-independent-review')));
+        expect(review).toHaveBeenCalledTimes(1);
+        const summary = review.mock.calls[0][0];
+        expect(summary).toMatchObject({
+            mode: 'plan', currency: 'AUD', profile: { offer: 'AI sales agent for Outlook', market: 'Australia' },
+            values: { cpc_cents: 2245, budget_cents: 100000 }, priceSource: 'comparison',
+        });
+        expect(JSON.stringify(summary)).not.toMatch(/followforth|private|token|verdict|competitors|signature/i);
+        expect(article.children).toHaveLength(7);
+        expect(article.lastElementChild).toHaveTextContent('7 of 7');
+        expect(article.lastElementChild).toHaveTextContent('Do buyers need this integration?');
+        expect(article.lastElementChild.querySelector('button, input, script')).toBeNull();
+        fireEvent.click(screen.getByText('Edit numbers'));
+        expect(showReport().children).toHaveLength(6);
+        expect(review).toHaveBeenCalledTimes(1);
+    });
 
     it('omits query strings, calculator inputs, cookies and the page path from both requests', async () => {
         const { lookupWebsite, lookupKeywords } = partnerLookups('https://sitetospend.com/partner-review/website', 'https://sitetospend.com/partner-review/keywords');
