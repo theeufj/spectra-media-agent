@@ -14,10 +14,11 @@ class GeminiImagePacer
         return 'gemini:image-pacing:'.hash('sha256', config('services.google.project_id').':'.$model);
     }
 
-    public function awaitTurn(string $model): bool
+    public function awaitTurn(string $model, ?int $maxWaitSeconds = null): bool
     {
         $key = $this->key($model);
-        $deadline = now()->getTimestampMs() + max(0, (int) config('ai.gemini_images.max_wait_seconds')) * 1000;
+        $limit = (int) config('ai.gemini_images.max_wait_seconds');
+        $deadline = now()->getTimestampMs() + max(0, min($limit, $maxWaitSeconds ?? $limit)) * 1000;
 
         do {
             // Only hold the lock while claiming a start time, never while sleeping

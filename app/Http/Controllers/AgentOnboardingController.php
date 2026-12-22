@@ -11,6 +11,7 @@ use App\Models\Invitation;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
+use App\Services\Creative\StudioWorkspace;
 use App\Services\Reporting\ReportPdfService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -56,6 +57,7 @@ final class AgentOnboardingController extends Controller
         $access = [];
         if ($owner && $customer->agent_invite_only && ! $customer->hasAdvertising()) {
             $access = [
+                'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer),
                 'choices' => app(AgentGoogleAccessController::class)->choices($request, $customer),
             ];

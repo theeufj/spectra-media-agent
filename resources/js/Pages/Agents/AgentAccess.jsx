@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { router, useForm, usePage } from '@inertiajs/react';
-import { CheckCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { CheckCircleIcon, LockClosedIcon, PaintBrushIcon } from '@heroicons/react/24/outline';
 import { Field, FIELD, SUBMIT } from '@/Components/Forms';
 
 const button = 'rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-stone-50 disabled:opacity-50';
@@ -147,13 +147,21 @@ const needs = {
     ad_creative_producer: 'Share a creative brief to start.',
 };
 
-export default function AgentAccess({ business, tools, choices, hires, onDone }) {
+export default function AgentAccess({ business, tools, choices, hires, studioUrl, onDone }) {
     const { errors = {} } = usePage().props;
-    if (!business.website) return <ConfirmWebsite business={business} hires={hires} />;
+    const studio = studioUrl && <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-100 bg-orange-50 p-4">
+        <div>
+            <h2 className="font-semibold">Ad Creative Producer</h2>
+            <p className="mt-1 text-sm text-slate-700">Create images now or share a brief for ad copy.</p>
+        </div>
+        <div><Link className={SUBMIT + ' gap-2'} href={studioUrl}><PaintBrushIcon className="h-4 w-4" />Open Creative Studio</Link></div>
+    </div>;
+    if (!business.website) return <>{studio}<ConfirmWebsite business={business} hires={hires} /></>;
     const selected = tools.find((tool) => tool.key === choices?.tool);
-    const pending = hires.filter((hire) => hire.status === 'pending' && needs[hire.role]);
+    const pending = hires.filter((hire) => hire.status === 'pending' && needs[hire.role] && !(studioUrl && hire.role === 'ad_creative_producer'));
     const ordered = selected ? [selected, ...tools.filter((tool) => tool !== selected)] : tools;
     return <section className={panel}>
+        {studio}
         <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-xl font-semibold">Choose what to share</h2>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">

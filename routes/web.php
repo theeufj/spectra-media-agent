@@ -9,6 +9,7 @@ use App\Http\Controllers\AgentToolsController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CampaignController;
+use App\Http\Controllers\CreativeStudioController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\KeywordController;
@@ -27,6 +28,19 @@ Route::middleware('throttle:15,1')->group(function () {
     Route::post('/agent-invitations/{token}', [AgentInvitationController::class, 'accept'])->name('agents.accept');
 });
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::prefix('/businesses/{customer}/agents/studio')->name('agents.studio.')
+        ->controller(CreativeStudioController::class)->whereUuid('asset')->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::get('/logo', 'logo')->name('logo');
+            Route::get('/{asset}/image', 'image')->name('image');
+            Route::match(['get', 'post'], '/{asset}/download', 'download')->middleware('throttle:30,1,studio-export')->name('download');
+            Route::post('/brand', 'brand')->middleware('throttle:15,1,studio-brand')->name('brand');
+            Route::post('/brand/import', 'import')->middleware('throttle:5,1,studio-import')->name('import');
+            Route::post('/brief', 'brief')->middleware('throttle:5,1,studio-copy')->name('brief');
+            Route::post('/generate', 'generate')->middleware('throttle:10,1,studio-generate')->name('generate');
+            Route::post('/upload', 'upload')->middleware('throttle:15,1,studio-upload')->name('upload');
+            Route::post('/{asset}/review', 'review')->middleware('throttle:60,1,studio-review')->name('review');
+        });
     Route::prefix('/businesses/{customer}/agents')->middleware('throttle:25,1')->name('agents.')->group(function () {
         Route::post('/google/{tool}/start', [AgentGoogleAccessController::class, 'start'])->name('google.start');
         Route::post('/google/{tool}/select', [AgentGoogleAccessController::class, 'select'])->name('google.select');
