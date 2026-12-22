@@ -1,6 +1,6 @@
 # Invite-only agent workspaces
 
-Site to Spend staff create workspaces, configure and run agents, and invite businesses. An invited owner can read their business’s reports and approve or decline requests. Members can read reports. Neither can assign agents, edit the inputs, run checks on demand or invite others.
+Site to Spend staff invite a business by email and choose its agents. The owner confirms the website, selects resources, shares inputs and can remove access. Staff control assignments and manual runs. Owners can approve or decline requests. Members can read reports.
 
 Staff handle invoicing separately. Assigning an agent stores operator-managed access. It creates no Stripe customer, subscription, paid period, ad account, credit or campaign. Ordinary checks produce reports or drafts. The only live change available is a separately approved pause or restoration of an identical GA4 tag in a bound GTM container. These agents do not publish ads, edit website content or change budgets.
 
@@ -8,18 +8,42 @@ Staff handle invoicing separately. Assigning an agent stores operator-managed ac
 
 Apply migrations, build the frontend, set `AGENT_WORK_ENABLED=true`, refresh cached configuration and reload queue workers. The Laravel scheduler and the normal default queue must be running. Configure application mail for invitations. The switch defaults to off. The previous `AGENT_WORK_SIGNUP_ENABLED` setting no longer has any effect.
 
-When enabled, the SiteToSpend homepage is a private sign-in page. Direct registration is closed and Google sign-in is limited to existing verified accounts. The old public SEO hiring routes are gone. Other advertising brands keep their advertising onboarding. The operator portal admits existing advertising businesses only if their IDs appear in `AGENT_WORK_CUSTOMER_IDS`. Use their existing members for access. The new invitation flow is for independent workspaces only.
+When enabled, the SiteToSpend homepage is a private sign-in page. Direct registration is closed and Google sign-in requires an existing verified account or a valid invitation for the same verified Google address. The old public SEO hiring routes are gone. Other advertising brands keep their advertising onboarding. The operator portal admits existing advertising businesses only if their IDs appear in `AGENT_WORK_CUSTOMER_IDS`. Use their existing members for access. The new invitation flow is for independent workspaces only.
 
 Turning the switch off stops invitations, assignments, approvals, dispatch and publishing results. Existing members can still review saved work. The legacy advertising homepage and registration return on SiteToSpend when the switch is off. Pause individual assignments to stop work without changing the site.
 
-## Onboard a business
+## Invite a business
 
-1. Sign in as a full administrator. Open **Agent workspaces** in the admin menu or go to `/admin/agents`. The normal admin two-factor and audit controls apply.
-2. Choose **New business** and enter the name, public website and local time zone. Creating a workspace sends no email. It starts with advertising disabled and no business members.
-3. Select an agent and supply the approved URL and any role-specific inputs. Set each action to **Run on request**, **Business approval** or **Off**. Saving never runs the agent immediately. Choose a run action or enable a supported schedule. For Reporting Analyst or Conversion Manager, follow the [connected sources guide](agent-sources.md) to set up recurring imports. For SEO Auditor or Tag Manager, use the [site monitoring guide](agent-monitoring.md) for multi-page checks and optional integrations.
-4. Open **Business access** and send an invitation to the intended owner. An invitation grants access to all reports for that business, including past reports. Links are single-use and expire after seven days. Resending to the same address invalidates the previous link. Revoke an outstanding invitation here if needed.
-5. A new contact sets a name and password through the emailed link. The link determines the verified address. Existing accounts must sign in with that address and accept the invitation. The workspace opens from the dashboard or at `/businesses/{customer}/agents`.
-6. Owners review pending requests in the workspace. Approval permits one run of the exact saved action. Track results under **Recent activity**. A failed check leaves the last successful report available.
+1. Open **Agent workspaces** at `/admin/agents` as a full administrator. Choose **Invite a business**, enter the owner’s Google email and select one or more agents. **Send invitation** creates a separate workspace with advertising disabled. No work starts yet.
+2. The owner follows the single-use link within seven days. They sign in with the matching verified Google account. Signing in only requests identity. A different Google account cannot accept the invitation.
+3. The owner confirms their public website. The hostname and browser time zone supply defaults. Public site checks can start immediately.
+4. The owner sees the tools and inputs relevant to the selected agents. For each Google tool they approve read access, then explicitly select one resource for the listed agents. A provider account with access to that resource may differ from the sign-in account. They can skip tools and return via **Manage tool access**.
+5. Ready agents run automatically. Owners review results and respond to any requests in the workspace. Use **Business access** to revoke or resend an outstanding invitation. Sending a new link to the same address in that workspace invalidates the old link. Additional owners can see all existing reports.
+
+### What starts each agent
+
+| Agent | First run | Other evidence |
+| --- | --- | --- |
+| SEO Auditor | Website | Search Console and GA4 totals |
+| Tag Manager | Website | Selected live GTM container and GA4 totals |
+| Reporting Analyst | GA4, HubSpot or ad performance | Other connected totals |
+| Conversion Manager | GA4, HubSpot or anonymous event references | Live tag inventory and Clarity sessions |
+| Paid Media Manager | Ad performance and a daily budget | GA4 totals |
+| Competitor Analyst | Competitor page | Public page comparison |
+| Ad Creative Producer | Approved brief | Ad performance context |
+
+Live checks repeat weekly. Saved performance or event exports and creative drafts are one-off. A new export takes precedence over managed ad reporting until the owner removes it. GA4 key events and CRM deal counts are separate measures. Individual reconciliation requires anonymous references.
+
+### Provider setup and permissions
+
+- Use the existing Google web OAuth client and its registered HTTPS callback `/auth/google/callback`. Enable the [Analytics Admin](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/accountSummaries/list), [Analytics Data](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport), [Search Console](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) and [Tag Manager](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.versions/live) APIs. Configure the consent screen for `analytics.readonly`, `webmasters.readonly` and `tagmanager.readonly` under `https://www.googleapis.com/auth/`. Check publishing status, required verification and test-user eligibility before inviting external partners. The app requests one tool at a time. Google scopes cover that tool across the authorising account. SiteToSpend limits subsequent reads to the selected resource.
+- The web service and workers need the same application encryption key and shared persistent cache. Selection tickets expire after ten minutes. Removing a tool deletes local credentials, cancels stale work and preserves completed reports. Owners can also revoke SiteToSpend through their Google account, which can affect multiple grants. Read-only credentials never authorise a write. The existing [managed GTM review](agent-monitoring.md) still requires separate owner approval for each exact change.
+- Google Ads reads require a previously verified managed customer account and owner consent. No customer ad OAuth, manager invitation or account provisioning runs during onboarding. If the account is outside SiteToSpend, share the daily performance export instead.
+- [Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-data-export-api) uses a project admin’s Data Export token. HubSpot uses a dedicated private app token with `crm.objects.deals.read`. The agent retrieves aggregate results only. Disconnect in the workspace to remove local credentials. Rotate or revoke the corresponding token at the provider to invalidate the token itself.
+
+### Existing and manually configured workspaces
+
+**Create a workspace without inviting** still supports staff-led setup. Enter the name, website and time zone, configure each assignment and invite the owner via **Business access**. Existing password invitations continue to work. Manual assignments use their configured inputs and schedule. See [connected sources](agent-sources.md) for recurring imports and [site monitoring](agent-monitoring.md) for multi-page checks.
 
 ## Available work
 
@@ -45,7 +69,7 @@ date,spend,clicks,conversions
 2026-12-02,88.00,63,5
 ```
 
-Conversion exports contain one row per confirmed provider record or recorded website event, up to 5,000 rows. Use the same case-sensitive anonymous reference on each side. Exclude names, email addresses, phone numbers and other personal data. Source inputs are saved with the assignment and visible to operators. Reports contain findings and row numbers.
+Conversion exports contain one row per confirmed provider record or recorded website event, up to 5,000 rows. Use the same case-sensitive anonymous reference on each side. Exclude names, email addresses, phone numbers and other personal data. Staff-entered inputs are saved with the manual assignment and visible to operators. Owner-shared exports are encrypted separately. Reports contain findings and row numbers.
 
 ```csv
 source,reference
@@ -68,6 +92,6 @@ provider,A124
 Run against a migrated PostgreSQL test database with external integrations disabled.
 
 ```sh
-php artisan test --filter='Agent(SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
+php artisan test --filter='Agent(BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|AdPerformance|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
 npm test -- agentOnboarding agentAssignment verificationContinuation
 ```

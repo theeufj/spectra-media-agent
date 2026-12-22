@@ -1,0 +1,237 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\AgentInvitationController;
+use App\Jobs\RunAgentWork;
+use App\Mail\AgentWorkspaceInvitation;
+use App\Models\Customer;
+use App\Models\Invitation;
+use App\Models\Role;
+use App\Models\User;
+use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\WorkspaceInvitations;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia as Assert;
+use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\GoogleProvider;
+use Tests\TestCase;
+
+final class AgentGoogleInvitationTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private const EMAIL = 'invited.google@example.test';
+
+    private Customer $business;
+
+    private string $link;
+
+    private MockHandler $google;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['agent_work.enabled' => true]);
+        $this->withoutVite();
+        Mail::fake();
+        $this->business = app(WorkspaceInvitations::class)->create(self::EMAIL, ['seo_auditor', 'tag_manager']);
+        $this->link = Mail::sent(AgentWorkspaceInvitation::class)->sole()->acceptUrl;
+        $this->google = new MockHandler;
+        Socialite::shouldReceive('driver')->with('google')->andReturnUsing(function () {
+            return (new GoogleProvider(request(), 'identity-client', 'identity-secret', route('google.callback')))
+                ->setHttpClient(new Client(['handler' => HandlerStack::create($this->google)]));
+        });
+    }
+
+    public function test_the_invitation_requires_google_and_requests_no_business_data(): void
+    {
+        $this->get($this->link)->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertHeader('Cache-Control', 'no-store, private')->assertInertia(fn (Assert $page) => $page->component('Agents/Invitation')
+            ->where('googleOnly', true)->where('agents', ['SEO Auditor', 'Tag Manager'])->where('email', self::EMAIL))
+            ->assertDontSee('googletagmanager.com');
+        $response = $this->withHeader('X-Inertia', 'true')->post($this->link, [
+            'googleOnly' => false, 'name' => 'Forced owner', 'password' => 'Not-a-password-1!',
+            'password_confirmation' => 'Not-a-password-1!', 'role' => 'admin',
+        ])->assertStatus(409);
+        $url = $response->headers->get('X-Inertia-Location');
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertSame(['openid', 'email', 'profile'], explode(' ', $query['scope']));
+        $this->assertSame('select_account', $query['prompt']);
+        $this->assertSame('online', $query['access_type']);
+        $this->assertSame('S256', $query['code_challenge_method']);
+        $this->assertSame(route('google.callback'), $query['redirect_uri']);
+        $this->assertSame(session('state'), $query['state']);
+        $this->assertStringNotContainsString(basename($this->link), $url);
+        $this->assertStringNotContainsString(basename($this->link), json_encode(session(AgentInvitationController::GOOGLE_INTENT)));
+        $this->assertFalse(User::where('email', self::EMAIL)->exists());
+        $this->assertGuest();
+    }
+
+    public function test_new_google_owner_can_select_a_container_and_receive_a_checked_report_without_a_password(): void
+    {
+        config(['services.google.client_id' => 'client', 'services.google.client_secret' => 'test-secret']);
+        $this->finishGoogle($this->begin())->assertRedirect(route('agents.workspace', $this->business));
+        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $page) => $page->has('tools', 3)->where('canApprove', true));
+        $this->post(route('agents.setup', $this->business), ['website' => 'https://1.1.1.1/shop', 'timezone' => 'UTC'])->assertSessionHasNoErrors();
+        $gtm = 'https://tagmanager.googleapis.com/tagmanager/v2/accounts/123';
+        $path = 'accounts/123/containers/456';
+        $token = ['scope' => 'https://www.googleapis.com/auth/tagmanager.readonly', 'access_token' => 'read-token'];
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::sequence()->push($token + ['refresh_token' => 'offline-secret'])->push($token),
+            'https://tagmanager.googleapis.com/tagmanager/v2/accounts' => Http::response(['account' => [['path' => 'accounts/123']]]),
+            $gtm.'/containers' => Http::response(['container' => [['path' => $path, 'name' => 'Website']]]),
+            $gtm.'/containers/456/versions:live' => Http::response([
+                'containerVersionId' => '13', 'container' => ['path' => $path, 'publicId' => 'GTM-EXPECTED'],
+                'tag' => [['name' => 'private-tag-details']],
+            ]),
+            'https://1.1.1.1/shop' => Http::response('<html><head><script src="https://www.googletagmanager.com/gtm.js?id=GTM-OTHER"></script></head><body><h1>Repairs</h1></body></html>'),
+        ]);
+        $response = $this->post(route('agents.google.start', [$this->business, 'gtm']))->assertRedirect();
+        parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
+        $this->get(route('google.callback', ['state' => $query['state'], 'code' => 'tool-code']))->assertSessionHasNoErrors();
+        $choices = $this->get(route('agents.workspace', $this->business))->inertiaProps('choices');
+        $this->post(route('agents.google.select', [$this->business, 'gtm']), ['selection' => $choices['selection'], 'resource_id' => $path])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $hire = $this->business->agentHires()->where('role', 'tag_manager')->sole();
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        $this->assertSame('completed', $item->refresh()->status);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $this->assertSame('13', array_column($report['metrics'], 'value', 'label')['Live GTM version']);
+        $this->assertStringContainsString('GTM-EXPECTED could not be identified', $report['findings'][0]['detail']);
+        $this->get(route('agents.workspace', $this->business))->assertOk()->assertDontSee('offline-secret')->assertDontSee('private-tag-details');
+        Http::assertNotSent(fn ($request) => str_starts_with($request->url(), 'https://tagmanager.googleapis.com/') && $request->method() !== 'GET');
+    }
+
+    public function test_verified_google_signup_joins_only_the_invited_workspace_and_consumes_the_link_once(): void
+    {
+        $state = $this->begin();
+        $this->finishGoogle($state, ['email' => strtoupper(self::EMAIL)])
+            ->assertRedirect(route('agents.workspace', $this->business))
+            ->assertSessionHas('active_customer_id', $this->business->id)
+            ->assertSessionMissing(AgentInvitationController::GOOGLE_INTENT)->assertSessionMissing('state')->assertSessionMissing('code_verifier');
+        $owner = User::where('email', self::EMAIL)->sole();
+        $this->assertAuthenticatedAs($owner);
+        $this->assertSame('Verified owner', $owner->name);
+        $this->assertSame('google-user-1', $owner->google_id);
+        $this->assertTrue($owner->hasVerifiedEmail());
+        $this->assertTrue($owner->isOwnerOf($this->business));
+        $this->assertFalse($owner->canAccessAdmin());
+        $this->assertFalse($owner->subscriptions()->exists());
+        $this->assertFalse($this->business->campaigns()->exists());
+        $this->assertFalse($this->business->agentHires()->where('status', '!=', 'pending')->exists());
+        $this->assertStringNotContainsString('discard-google-', json_encode([$owner->getAttributes(), session()->all()]));
+        $this->assertDatabaseMissing('invitations', ['customer_id' => $this->business->id]);
+        $this->get($this->link)->assertNotFound();
+        $this->post($this->link)->assertNotFound();
+        $this->post(route('logout'));
+        $this->get(route('google.callback', ['state' => $state, 'code' => 'replay']))->assertRedirect(route('login'));
+        $this->assertGuest();
+        Mail::assertSentCount(1);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_wrong_or_unverified_google_identity_cannot_redeem_but_can_retry(): void
+    {
+        foreach ([['email_verified' => false], ['email' => 'other@example.test'], ['sub' => null]] as $bad) {
+            $this->finishGoogle($this->begin(), $bad)->assertRedirect($this->link)->assertSessionHasErrors('google');
+            $this->assertGuest();
+            $this->assertFalse(User::where('email', self::EMAIL)->exists());
+        }
+        $this->finishGoogle($this->begin())->assertRedirect(route('agents.workspace', $this->business));
+    }
+
+    public function test_cancelled_google_sign_in_can_retry_and_other_states_do_not_redeem(): void
+    {
+        $state = $this->begin();
+        $this->get(route('google.callback', ['state' => $state, 'error' => 'access_denied']))
+            ->assertRedirect($this->link)->assertSessionHasErrors('google')->assertSessionMissing('state');
+        $this->begin();
+        $this->get(route('google.callback', ['state' => 'wrong-state', 'code' => 'unused']))
+            ->assertRedirect(route('login'))->assertSessionMissing(AgentInvitationController::GOOGLE_INTENT);
+        $state = $this->begin();
+        $this->travel(11)->minutes();
+        $this->get(route('google.callback', ['state' => $state, 'code' => 'unused']))
+            ->assertRedirect(route('login'))->assertSessionMissing('state');
+        $this->assertGuest();
+        $this->assertFalse(User::where('email', self::EMAIL)->exists());
+        $this->assertDatabaseHas('invitations', ['customer_id' => $this->business->id]);
+    }
+
+    public function test_revocation_while_at_google_prevents_login_and_account_creation(): void
+    {
+        $state = $this->begin();
+        Invitation::where('customer_id', $this->business->id)->delete();
+        $this->finishGoogle($state)->assertNotFound();
+        $this->assertGuest();
+        $this->assertFalse(User::where('email', self::EMAIL)->exists());
+    }
+
+    public function test_existing_account_retains_password_and_admin_second_factor(): void
+    {
+        $owner = User::factory()->create(['email' => self::EMAIL]);
+        $owner->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+        $owner->forceFill(['two_factor_secret' => 'ABCDEF', 'two_factor_confirmed_at' => now()])->save();
+        $this->get($this->link)->assertOk();
+        $this->withSession(['two_factor_passed_at' => now()->timestamp]);
+        $this->finishGoogle($this->begin())->assertRedirect(route('agents.workspace', $this->business));
+        $this->assertAuthenticatedAs($owner);
+        $this->assertSame($owner->password, $owner->fresh()->password);
+        $this->assertTrue($owner->isOwnerOf($this->business));
+        $this->get(route('admin.agents.index'))->assertRedirect(route('admin.two-factor.challenge'));
+    }
+
+    public function test_google_subject_cannot_be_replaced_or_used_to_sign_in_to_another_account(): void
+    {
+        $owner = User::factory()->create(['email' => self::EMAIL]);
+        $owner->forceFill(['google_id' => 'original-google-id'])->save();
+        $this->finishGoogle($this->begin())->assertForbidden();
+        $this->assertGuest();
+        $this->assertFalse($owner->isOwnerOf($this->business));
+        $this->assertSame('original-google-id', $owner->fresh()->google_id);
+        $this->get(route('google.redirect'))->assertRedirect();
+        $this->finishGoogle(session('state'))->assertRedirect(route('login'))->assertSessionHasErrors('email');
+        $this->assertGuest();
+    }
+
+    public function test_changing_signed_in_user_while_at_google_does_not_switch_accounts(): void
+    {
+        $state = $this->begin();
+        $other = User::factory()->create();
+        $this->actingAs($other)->get(route('google.callback', ['state' => $state, 'code' => 'unused']))
+            ->assertRedirect(route('login'))->assertSessionMissing('state');
+        $this->assertAuthenticatedAs($other);
+        $this->assertFalse($other->isOwnerOf($this->business));
+        $this->assertFalse(User::where('email', self::EMAIL)->exists());
+    }
+
+    private function begin(): string
+    {
+        $this->post($this->link)->assertRedirect();
+
+        return session('state');
+    }
+
+    private function finishGoogle(string $state, array $changes = []): TestResponse
+    {
+        $this->google->append(new Response(200, [], json_encode([
+            'access_token' => 'discard-google-access', 'refresh_token' => 'discard-google-refresh',
+        ], JSON_THROW_ON_ERROR)));
+        $this->google->append(new Response(200, [], json_encode(array_replace([
+            'sub' => 'google-user-1', 'email' => self::EMAIL, 'email_verified' => true,
+            'name' => 'Verified owner',
+        ], $changes), JSON_THROW_ON_ERROR)));
+
+        return $this->get(route('google.callback', ['state' => $state, 'code' => 'identity-code']));
+    }
+}

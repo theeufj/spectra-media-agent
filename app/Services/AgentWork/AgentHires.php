@@ -77,6 +77,27 @@ final class AgentHires
         });
     }
 
+    /** Called under the workspace and hire locks by AgentTools after a change of consent. */
+    public function prepareInvitation(User $owner, Customer $business, AgentHire $hire, array $settings, bool $ready, bool $weekly): void
+    {
+        abort_unless($business->agent_invite_only && $owner->isOwnerOf($business)
+            && $hire->customer_id === $business->id && $hire->operator_managed, 403);
+        $this->invalidate($hire, $owner, 'tool_access_changed');
+        $paused = $hire->status === 'paused';
+        $hire->status = $paused ? 'paused' : ($ready ? 'active' : 'pending');
+        $hire->timezone = $business->timezone ?: 'UTC';
+        $hire->recurrence = $weekly && $ready ? 'weekly' : 'manual';
+        $hire->next_run_at = $weekly && $hire->status === 'active' ? WorkPeriod::nextRun($hire) : null;
+        $role = $this->catalogue->role($hire->role);
+        // Only catalogue reads and drafts. Managed publication always uses
+        // the existing separate, versioned business approval process.
+        $action = $role->actions()[0];
+        $this->saveSettings($hire, $role, $settings, $ready ? [$action => 'automatic'] : []);
+        if ($hire->status === 'active') {
+            app(AgentWork::class)->startInvitation($hire, $action, $owner);
+        }
+    }
+
     public function open(User $owner, Customer $business, string $role, array $input): AgentHire
     {
         $this->authorizeOwner($owner, $business);
@@ -259,7 +280,10 @@ final class AgentHires
             }
 
             $hire->status = $next;
-            if ($next === 'active' && $hire->operator_managed && $hire->recurrence !== 'manual') {
+            if ($next === 'active' && ! empty($hire->settings['invited']) && ! $hire->rules()->exists()) {
+                $hire->status = 'pending';
+            }
+            if ($hire->status === 'active' && $hire->operator_managed && $hire->recurrence !== 'manual') {
                 $hire->next_run_at = WorkPeriod::nextRun($hire);
             }
             if ($next !== 'active') {

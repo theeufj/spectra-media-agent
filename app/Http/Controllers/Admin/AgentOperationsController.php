@@ -11,9 +11,11 @@ use App\Rules\SafePublicUrl;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentHires;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -26,8 +28,8 @@ final class AgentOperationsController extends Controller
         $businesses = Customer::where('is_sandbox', false)
             ->where(fn ($query) => $query->where('advertising_enabled', false)->orWhereIn('id', config('agent_work.customer_ids')))
             ->withCount(['users', 'agentHires as active_count' => fn ($query) => $query->where('status', 'active')])
-            ->orderBy('name')->get(['id', 'uuid', 'name', 'website', 'timezone'])
-            ->map(fn (Customer $business) => $business->only(['uuid', 'name', 'website', 'timezone', 'users_count', 'active_count']));
+            ->orderBy('name')->get(['id', 'uuid', 'name', 'website', 'timezone', 'agent_invite_only'])
+            ->map(fn (Customer $business) => $business->only(['uuid', 'name', 'website', 'timezone', 'agent_invite_only', 'users_count', 'active_count']));
 
         $exceptions = AgentWorkItem::query()
             ->join('agent_hires as h', 'h.id', '=', 'agent_work_items.agent_hire_id')
@@ -53,7 +55,25 @@ final class AgentOperationsController extends Controller
                 'deadline' => $item->deadline_at, 'status' => $item->status,
             ]);
 
-        return Inertia::render('Agents/Operations', compact('businesses', 'exceptions'));
+        $roles = $catalogue->options();
+
+        return Inertia::render('Agents/Operations', compact('businesses', 'exceptions', 'roles'));
+    }
+
+    public function invite(Request $request, AgentCatalogue $catalogue, WorkspaceInvitations $invitations): RedirectResponse
+    {
+        abort_unless(config('agent_work.enabled') && $request->user()->isFullAdmin(), 404);
+        $roles = array_column($catalogue->options(), 'key');
+        $data = $request->validate([
+            'email' => ['required', 'string', 'email', 'max:255'],
+            'agents' => ['required', 'array', 'list', 'min:1', 'max:'.count($roles)],
+            'agents.*' => ['bail', 'required', 'string', 'distinct', Rule::in($roles)],
+        ]);
+        $email = strtolower($data['email']);
+        $business = $invitations->create($email, $data['agents']);
+
+        return redirect()->route('admin.agents.show', $business)
+            ->with('success', 'Invitation sent to '.$email.'. They can now sign in with Google to set up their agents.');
     }
 
     public function store(Request $request): RedirectResponse
@@ -77,6 +97,9 @@ final class AgentOperationsController extends Controller
 
     public function assign(Request $request, Customer $customer, AgentHires $hires): RedirectResponse
     {
+        if ($customer->agent_invite_only && ! $customer->website) {
+            throw ValidationException::withMessages(['hire' => 'Wait for the business to confirm its website before configuring agents.']);
+        }
         $data = $request->validate([
             'role' => ['required', 'string'], 'hire' => ['nullable', 'uuid'],
             'version' => ['nullable', 'integer', 'min:1'], 'actions' => ['required', 'array'], 'weekly' => ['boolean'],

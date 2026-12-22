@@ -103,6 +103,20 @@ class AgentOperationsTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_impersonation_never_confers_business_approval(): void
+    {
+        $customer = $this->business();
+        $hire = $this->assign($customer, self::EVENTS);
+        $owner = $this->member($customer, 'owner');
+        $item = $this->requestWork($customer, $hire, 'reconcile');
+        $this->withSession(['impersonate_user_id' => $owner->id])
+            ->get(route('agents.workspace', $customer))
+            ->assertInertia(fn (Assert $page) => $page->where('canApprove', false));
+        $this->post(route('agents.decide', [$customer, $item]), ['approve' => true])->assertForbidden();
+        $this->assertSame('awaiting_approval', $item->refresh()->status);
+        Queue::assertNothingPushed();
+    }
+
     public function test_only_the_owner_of_the_named_business_can_approve_and_the_client_receives_the_result_without_raw_inputs(): void
     {
         $customer = $this->business();

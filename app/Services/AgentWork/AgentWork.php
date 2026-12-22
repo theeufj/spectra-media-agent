@@ -32,6 +32,9 @@ final class AgentWork
                 'key' => ['required', 'string', 'max:120'],
                 'period_end' => $hire->connected() ? ['nullable', 'date_format:Y-m-d', 'after_or_equal:1970-01-01'] : ['prohibited'],
             ])->validate();
+            if ($hire->status !== 'active') {
+                throw ValidationException::withMessages(['action' => 'This agent is not ready to run.']);
+            }
             $target = $this->catalogue->role($hire->role)->target($hire->settings);
             $mode = $this->mode($hire, $snapshot->scope_version, $action, $target);
             if ($mode === 'blocked' || $action === 'publish_tag') {
@@ -58,6 +61,16 @@ final class AgentWork
 
             return $this->createItem($hire, $action, $target, $mode, $key, $owner);
         });
+    }
+
+    public function startInvitation(AgentHire $hire, string $action, User $owner): void
+    {
+        $target = $this->catalogue->role($hire->role)->target($hire->settings);
+        if (empty($hire->settings['invited']) || $this->mode($hire, $hire->scope_version, $action, $target) !== 'automatic') {
+            return;
+        }
+        $item = $this->createItem($hire, $action, $target, 'automatic', 'access:'.$hire->scope_version, $owner);
+        RunAgentWork::enqueue($item);
     }
 
     public function due(AgentHire $snapshot): ?AgentWorkItem
@@ -161,7 +174,7 @@ final class AgentWork
 
         return DB::transaction(function () use ($owner, $business, $request, $approve) {
             $hire = $this->hires->lockForOwner($owner, $business, $request->agent_hire_id);
-            abort_unless($owner->isOwnerOf($business), 403);
+            abort_unless(! session()->has('impersonate_user_id') && ! $owner->banned_at && $owner->isOwnerOf($business), 403);
             $item = $hire->workItems()->lockForUpdate()->findOrFail($request->id);
             if ($item->status !== 'awaiting_approval' || ! $item->deadline_at->isFuture()
                 || $this->mode($hire, $item->scope_version, $item->action, $item->target) !== 'approval') {
@@ -312,10 +325,10 @@ final class AgentWork
 
         $mode = $this->mode($hire, $item->scope_version, $item->action, $item->target);
         if ($mode === 'automatic' || ($mode === 'approval' && $item->approved_at && $item->approved_by
-            && $hire->customer instanceof Customer && User::find($item->approved_by)?->isOwnerOf($hire->customer))) {
+            && $hire->customer instanceof Customer && User::whereNull('banned_at')->find($item->approved_by)?->isOwnerOf($hire->customer))) {
             return ! $item->period_end || $this->periods->unchanged($hire, $item, $mode) ? $item : null;
         }
-        if ($mode !== 'approval' && ! $hire->monitored()) {
+        if ($mode !== 'approval' && ! $hire->monitored() && empty($hire->settings['invited'])) {
             return null;
         }
 
@@ -337,6 +350,10 @@ final class AgentWork
             return 'blocked';
         }
 
+        if (! empty($hire->settings['invited']) && (! $hire->customer instanceof Customer
+            || ! app(AgentTools::class)->current($hire, $hire->customer))) {
+            return 'blocked';
+        }
         if ($hire->monitored() && (! $hire->customer instanceof Customer || $hire->customer->is_sandbox
             || ! MonitorSettings::matches($hire->customer, $target))) {
             return 'blocked';

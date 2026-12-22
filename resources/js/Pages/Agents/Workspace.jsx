@@ -10,6 +10,7 @@ import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
 import AssignmentForm from './AssignmentForm';
 import DataSources from './DataSources';
+import AgentAccess from './AgentAccess';
 
 const ICONS = {
     seo_auditor: MagnifyingGlassIcon, paid_media_manager: ArrowTrendingUpIcon, tag_manager: TagIcon,
@@ -227,8 +228,8 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                             })}>
                             {mode === 'approval' ? 'Request approval · ' + TITLES[action] : hire.monitored && action === 'recheck' ? 'Recheck pages' : RUN[action]}
                         </button>)}
-                    {enabled && <button className={BUTTON} disabled={busy} onClick={onEdit}>Edit assignment</button>}
-                    {hire.managed && (enabled || hire.status === 'active') && <button className={BUTTON} disabled={busy}
+                    {enabled && business.website && <button className={BUTTON} disabled={busy} onClick={onEdit}>Edit assignment</button>}
+                    {hire.managed && hire.status !== 'pending' && (enabled || hire.status === 'active') && <button className={BUTTON} disabled={busy}
                         onClick={() => transition(hire.status === 'active' ? 'pause' : 'resume')}>{hire.status === 'active' ? 'Pause' : 'Resume'}</button>}
                     {hire.managed && !confirm && <button className="min-h-10 px-3 text-sm font-semibold text-red-700" disabled={busy} onClick={() => setConfirm(true)}>End assignment</button>}
                 </div>}
@@ -273,9 +274,14 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork }) {
-    const { flash = {} } = usePage().props;
-    const [view, setView] = useState(operator && enabled && sourceToken ? 'sources' : 'work');
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices }) {
+    const { flash = {}, errors = {} } = usePage().props;
+    const showTools = !operator && enabled && canApprove && Array.isArray(tools);
+    const [view, setView] = useState(() => {
+        if (operator && enabled && sourceToken) return 'sources';
+        if (showTools && (!business.website || choices || !tools.some((tool) => tool.current) || hires.some((hire) => hire.status === 'pending') || errors.google_access)) return 'tools';
+        return 'work';
+    });
     const [chosen, setChosen] = useState(() => hires.find((hire) =>
         (requestedWork && hire.items.some((item) => item.uuid === requestedWork)) || window.location.hash === '#hire-' + hire.uuid)?.uuid ?? null);
     const active = hires.filter((hire) => hire.status !== 'cancelled');
@@ -312,18 +318,23 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
             <header className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-stone-200 pb-7">
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-brand-darker">{operator ? 'Manage workspace' : 'Your agent workspace'}</p>
-                    <h1 className="mt-2 break-words text-4xl font-semibold tracking-tight">{business.name}</h1>
+                    <h1 className="mt-2 break-words text-4xl font-semibold tracking-tight">{showTools && !business.website ? 'Welcome to SiteToSpend' : business.name}</h1>
                     <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
                 </div>
+                {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
+                    <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}
+                </button>}
                 {operator && <div className="flex flex-wrap gap-2">
                     {enabled && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
                     {!business.advertising_enabled && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
-                    {enabled && !!available.length && !!selected && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
+                    {enabled && !!business.website && !!available.length && !!selected && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
                 </div>}
             </header>
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
-            <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
+            {showTools && (view === 'tools' || !business.website) ? <div className="mx-auto max-w-3xl">
+                <AgentAccess key={business.uuid} tools={tools} choices={choices} hires={active} business={business} onDone={() => setView('work')} />
+            </div> : <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
                 <nav aria-label="Assigned agents" className="min-w-0 space-y-1">
                     <h2 className="mb-3 px-3 text-sm font-semibold text-slate-600">Assigned agents · {active.length}</h2>
                     {active.map(row)}
@@ -353,7 +364,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                         sources={sources} onEdit={() => edit(selected.role)} /> :
                         <p className={PANEL}>Your team will add your agents here. You can sign out and return any time.</p>)}
                 </div>
-            </div>
+            </div>}
         </AgentLayout>
     );
 }

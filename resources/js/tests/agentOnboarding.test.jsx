@@ -59,6 +59,18 @@ describe('operator-managed agent workspaces', () => {
         expect(screen.queryByText(/register|hire|set up SEO|checkout/i)).toBeNull();
     });
 
+    it('accepts a new business invitation through Google without collecting a password or requesting tool access', () => {
+        render(<Invitation googleOnly email="owner@example.test" businessName="owner@example.test" token="invite" agents={['SEO Auditor', 'Tag Manager']} />);
+        expect(screen.getByRole('heading')).toHaveTextContent('Meet your agents');
+        expect(screen.getByText('SEO Auditor')).toBeInTheDocument();
+        expect(screen.getByText('Tag Manager')).toBeInTheDocument();
+        expect(screen.getByText(/Tool access starts read-only/)).toBeInTheDocument();
+        expect(screen.queryByLabelText(/password/i)).toBeNull();
+        expect(screen.queryByRole('textbox')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.accept/invite', {});
+    });
+
     it('only accepts the identity on an existing invitation', () => {
         render(<Invitation existing email="owner@example.test" businessName={business.name} token="invite" />);
         expect(screen.queryByRole('textbox')).toBeNull();
@@ -241,5 +253,92 @@ describe('monitored tag changes', () => {
         expect(screen.getByText('Approve live change')).toBeDisabled();
         fireEvent.click(screen.getByText('Decline'));
         expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,work', { approve: false }, expect.any(Object));
+    });
+});
+
+describe('inviting a business', () => {
+    const roles = [role, { key: 'tag_manager', name: 'Tag Manager' }, { key: 'reporting_analyst', name: 'Reporting Analyst' }];
+
+    it('sends only the recipient and selected agent keys with no business or permission setup', () => {
+        render(<Operations businesses={[]} roles={roles} />);
+        const send = screen.getByRole('button', { name: 'Send invitation' });
+        expect(screen.queryByLabelText('Business name')).toBeNull();
+        expect(screen.queryByLabelText('Website')).toBeNull();
+        expect(send).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Owner email'), { target: { value: 'owner@example.test' } });
+        expect(send).toBeDisabled();
+        fireEvent.click(screen.getByLabelText('Tag Manager'));
+        fireEvent.click(screen.getByLabelText('SEO Auditor'));
+        fireEvent.click(screen.getByLabelText('Reporting Analyst'));
+        fireEvent.click(screen.getByLabelText('SEO Auditor'));
+        fireEvent.click(send);
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invitations.store', {
+            email: 'owner@example.test', agents: ['tag_manager', 'reporting_analyst'],
+        });
+    });
+
+    it('shows the invitation before manual setup and clears it when cancelled', () => {
+        render(<Operations businesses={[{ ...business, users_count: 0, active_count: 0, website: null, agent_invite_only: true }]} roles={roles} />);
+        expect(screen.getByText('Awaiting business setup')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Invite a business' }));
+        fireEvent.click(screen.getByLabelText('Tag Manager'));
+        fireEvent.click(screen.getByText('Cancel'));
+        fireEvent.click(screen.getByRole('button', { name: 'Invite a business' }));
+        expect(screen.getByLabelText('Tag Manager')).not.toBeChecked();
+        fireEvent.click(screen.getByText('Create a workspace without inviting'));
+        expect(screen.getByLabelText('Website')).toBeInTheDocument();
+        expect(post).not.toHaveBeenCalled();
+    });
+});
+
+describe('business tool permissions', () => {
+    const analytics = {
+        key: 'ga4', name: 'Google Analytics', reason: 'Read sessions', agents: ['SEO Auditor', 'Reporting Analyst'],
+        resource: null, current: false,
+    };
+    const props = { business, operator: false, canApprove: true, enabled: true, hires: [hire], tools: [analytics] };
+
+    it('asks the business to confirm the website before requesting private resources', () => {
+        render(<Workspace {...props} business={{ ...business, website: null }} />);
+        expect(screen.queryByText('Google Analytics')).toBeNull();
+        fireEvent.change(screen.getByLabelText('Business website'), { target: { value: 'citycycles.com' } });
+        fireEvent.click(screen.getByText('Confirm and continue'));
+        expect(post).toHaveBeenCalledWith('/agents.setup/one', expect.objectContaining({ website: 'citycycles.com' }));
+    });
+
+    it('requests a tool once for the listed agents and lets the owner skip to existing work', () => {
+        render(<Workspace {...props} />);
+        expect(screen.getByText('Read-only access')).toBeTruthy();
+        expect(screen.getByText('SEO Auditor · Reporting Analyst')).toBeTruthy();
+        expect(screen.queryByText('Google Ads')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Choose access for Google Analytics' }));
+        expect(post).toHaveBeenCalledWith('/agents.google.start/one,ga4', {}, expect.anything());
+        fireEvent.click(screen.getByText('View reports'));
+        expect(screen.getByText('Manage tool access')).toBeTruthy();
+    });
+
+    it('never preselects a Google resource or sends credentials through the browser', () => {
+        render(<Workspace {...props} choices={{ selection: 'once', tool: 'ga4', resources: [{ id: 'properties/1', name: 'City Cycles' }] }} />);
+        expect(screen.getByText('Share read-only access')).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('GA4 property'), { target: { value: 'properties/1' } });
+        fireEvent.click(screen.getByText('Share read-only access'));
+        expect(post).toHaveBeenCalledWith('/agents.google.select/one,ga4', { selection: 'once', resource_id: 'properties/1' });
+    });
+
+    it('requires confirmation to remove an existing permission', () => {
+        render(<Workspace {...props} tools={[{ ...analytics, resource: 'Web', current: true }]} />);
+        fireEvent.click(screen.getByText('Manage tool access'));
+        fireEvent.click(screen.getByRole('button', { name: 'Remove Google Analytics' }));
+        expect(remove).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('Confirm removal'));
+        expect(remove).toHaveBeenCalledWith('/agents.tools.disconnect/one,ga4', expect.anything());
+    });
+
+    it('keeps tool permissions out of the operator and non-owner interfaces', () => {
+        const { rerender } = render(<Workspace {...props} operator={true} />);
+        expect(screen.queryByText('Choose what to share')).toBeNull();
+        rerender(<Workspace {...props} canApprove={false} />);
+        expect(screen.queryByText('Manage tool access')).toBeNull();
+        expect(screen.queryByText('Choose what to share')).toBeNull();
     });
 });

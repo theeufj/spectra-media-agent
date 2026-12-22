@@ -107,6 +107,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief']);
         $exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/agent-sources/*') || $request->expectsJson());
 
         // Log all runtime exceptions to the database for the admin portal.
@@ -144,6 +145,14 @@ return Application::configure(basePath: dirname(__DIR__))
                     }
                 }
 
+                $redactedUrl = match (true) {
+                    $request->is('agent-invitations/*') => '/agent-invitations/[redacted]',
+                    $request->is('auth/google/callback') => '/auth/google/callback',
+                    default => null,
+                };
+                $referer = (string) $request->header('referer');
+                $sensitiveReferer = str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback');
+
                 \App\Models\ExceptionLog::create([
                     'type' => get_class($e),
                     'source' => $source,
@@ -151,7 +160,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     'line' => $e->getLine(),
                     'message' => mb_substr($e->getMessage(), 0, 65535),
                     'trace' => mb_substr($e->getTraceAsString(), 0, 65535),
-                    'url' => $source === 'http' ? ($request->is('agent-invitations/*') ? '/agent-invitations/[redacted]' : $request->fullUrl()) : null,
+                    'url' => $source === 'http' ? ($redactedUrl ?? $request->fullUrl()) : null,
                     'method' => $source === 'http' ? $request->method() : null,
                     'job_class' => $jobClass,
                     'user_id' => $request->user()?->id,
@@ -162,10 +171,9 @@ return Application::configure(basePath: dirname(__DIR__))
                     'customer_id' => \Illuminate\Support\Facades\Context::get('customer_id')
                         ?? session('active_customer_id'),
                     'context' => [
-                        'input' => $source === 'http' && ! $request->is('partner-review/independent', 'api/agent-sources/*') ? $request->except(['password', 'password_confirmation', 'token', 'performance_csv', 'events_csv', 'brief']) : null,
+                        'input' => $source === 'http' && $redactedUrl === null && ! $request->is('partner-review/independent', 'api/agent-sources/*') ? $request->except(['password', 'password_confirmation', 'token', 'tool_token', 'performance_csv', 'events_csv', 'brief']) : null,
                         'headers' => $source === 'http' ? collect($request->headers->all())->only(
-                            str_contains((string) $request->header('referer'), '/agent-invitations/')
-                                ? ['user-agent', 'accept'] : ['user-agent', 'referer', 'accept']
+                            $sensitiveReferer ? ['user-agent', 'accept'] : ['user-agent', 'referer', 'accept']
                         )->toArray() : null,
                     ],
                 ]);
