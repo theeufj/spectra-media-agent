@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\Http\Controllers\AgentGoogleAccessController;
+use App\Http\Controllers\AgentInvitationController;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\CaptureClickIds;
 use App\Jobs\RecordSiteFacebookConversion;
@@ -26,7 +28,7 @@ class GoogleController extends Controller
 {
     public function redirect(Request $request, SavedAdPreview $previews)
     {
-        session()->forget(SetupGoogleIdentity::SESSION_KEY);
+        session()->forget([SetupGoogleIdentity::SESSION_KEY, AgentInvitationController::GOOGLE_INTENT, 'code_verifier']);
         // A login link carries no signup choice. Replace any abandoned OAuth attempt.
         $request->session()->forget(['oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
         if ($request->isMethod('post')) {
@@ -60,8 +62,7 @@ class GoogleController extends Controller
             session(['oauth_demo_url' => $demoUrl]);
         }
 
-        // Only request identity scopes — Google Ads is managed via platform MCC,
-        // GTM is managed via platform service account. No per-user API access needed.
+        // Identity only. Tool access is requested separately inside a workspace.
         $redirect = Socialite::driver('google')->redirect();
 
         return $request->header('X-Inertia') ? \Inertia\Inertia::location($redirect->getTargetUrl()) : $redirect;
@@ -71,11 +72,21 @@ class GoogleController extends Controller
     {
         $this->authorize('update', $customer);
 
+        $request->session()->forget([AgentInvitationController::GOOGLE_INTENT, 'code_verifier']);
+
         return $identity->start($request, $customer);
     }
 
     public function callback(Request $request, SavedAdPreview $previews)
     {
+        $state = $request->query('state');
+        if (is_string($state) && str_starts_with($state, 'agent-tool-')) {
+            return app(AgentGoogleAccessController::class)->callback($request);
+        }
+        if ($request->session()->has(AgentInvitationController::GOOGLE_INTENT)) {
+            return app(AgentInvitationController::class)->googleCallback($request);
+        }
+
         // Confirming a handover identity must never sign the browser into a
         // different SiteToSpend account or create a new signup.
         if ($request->session()->has(SetupGoogleIdentity::SESSION_KEY)) {
@@ -109,10 +120,12 @@ class GoogleController extends Controller
         // Google is identity only. In the portal it can only sign in an
         // existing account. A new contact must first redeem their invitation.
         if (AgentSignIn::inviteOnly($request)) {
-            $existing = User::where('email', strtolower((string) $googleUser->getEmail()))->first();
-            if (! $existing || ! $existing->hasVerifiedEmail()) {
+            $existing = User::whereRaw('lower(email) = ?', [strtolower((string) $googleUser->getEmail())])->first();
+            if (! $existing || ! $existing->hasVerifiedEmail() || $existing->banned_at
+                || ($existing->google_id !== null && $existing->google_id !== $googleUser->getId())) {
                 return redirect()->route('login')->withErrors(['email' => 'Open your invitation to set up access first.']);
             }
+            $request->session()->forget('two_factor_passed_at');
             Auth::login($existing, true);
             $request->session()->regenerate();
 

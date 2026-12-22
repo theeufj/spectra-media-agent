@@ -1,0 +1,117 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Customer;
+use App\Rules\SafePublicUrl;
+use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\ToolInsights;
+use App\Services\AgentWork\WorkUnavailable;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+final class AgentToolsController extends Controller
+{
+    public function __construct(private AgentTools $tools) {}
+
+    public function setup(Request $request, Customer $customer): RedirectResponse
+    {
+        $this->tools->requireOwner($request->user(), $customer);
+        $website = $request->input('website');
+        if (is_string($website) && filled($website) && ! str_contains($website, '://')) {
+            $request->merge(['website' => 'https://'.$website]);
+        }
+        $data = $request->validate([
+            'name' => ['nullable', 'string', 'max:255'],
+            'website' => ['bail', 'required', 'string', 'max:255', 'url:http,https', new SafePublicUrl],
+            'timezone' => ['required', 'timezone'],
+        ]);
+        DB::transaction(function () use ($request, $customer, $data) {
+            $business = Customer::lockForUpdate()->findOrFail($customer->id);
+            $this->tools->requireOwner($request->user(), $business);
+            if ($business->website) {
+                throw ValidationException::withMessages(['website' => 'This website is already confirmed. Reload your workspace.']);
+            }
+            $business->name = $data['name'] ?? (string) parse_url($data['website'], PHP_URL_HOST);
+            $business->website = $data['website'];
+            $business->timezone = $data['timezone'];
+            $business->save();
+            $this->tools->refresh($request->user(), $business);
+        });
+
+        return redirect()->route('agents.workspace', $customer)->with('success', 'Website confirmed. Your agents can start as their inputs become available.');
+    }
+
+    public function share(Request $request, Customer $customer, string $tool, AgentCatalogue $catalogue, ToolInsights $insights): RedirectResponse
+    {
+        $user = $request->user();
+        $this->tools->requireTool($user, $customer, $tool);
+        abort_unless(filled($customer->website), 404);
+        $request->validate(['consent' => 'required|accepted', 'write' => 'prohibited']);
+        $credentials = [];
+        $id = $tool;
+        $base = ['url' => $customer->website];
+        switch ($tool) {
+            case 'clarity':
+            case 'hubspot':
+                $token = $request->validate(['tool_token' => ['required', 'string', 'max:8192', 'regex:/^[a-zA-Z0-9._-]+$/D']])['tool_token'];
+                try {
+                    if ($tool === 'clarity') {
+                        $insights->clarity($token);
+                        $name = 'Clarity project';
+                    } else {
+                        $insights->hubspot($token, $customer->timezone);
+                        $name = 'HubSpot deals';
+                    }
+                } catch (WorkUnavailable $error) {
+                    throw ValidationException::withMessages(['tool_token' => $error->getMessage()]);
+                }
+                $credentials = ['token' => $token];
+                break;
+            case 'google_ads':
+                $account = AgentTools::managedAccount($customer);
+                abort_unless($account && $request->input('account') === $account, 404);
+                $id = $account;
+                $name = 'Google Ads '.$account;
+                break;
+            case 'brief':
+                $credentials = ['brief' => $request->validate(['brief' => 'required|string|min:5|max:3000'])['brief']];
+                $name = 'Approved copy brief';
+                break;
+            case 'competitor':
+                $settings = $catalogue->role('competitor_analyst')->settings($base + $request->only('competitor_url'));
+                $id = $name = $settings['competitor_url'];
+                break;
+            case 'budget':
+                $settings = $catalogue->role('paid_media_manager')->settings($base + $request->only('daily_budget'));
+                $credentials = ['daily_budget' => (string) $settings['daily_budget']];
+                $name = $settings['daily_budget'].' per day';
+                break;
+            case 'performance':
+            case 'events':
+                $field = $tool.'_csv';
+                $request->validate([$field => 'required|string']);
+                $role = $tool === 'events' ? 'conversion_manager' : 'reporting_analyst';
+                $settings = $catalogue->role($role)->settings($base + $request->only($field));
+                $credentials = [$field => $settings[$field]];
+                $name = $tool === 'events' ? 'Booking references' : 'Daily performance';
+                break;
+            default:
+                // Google grants must go through verified resource discovery.
+                abort(404);
+        }
+        $this->tools->grant($user, $customer, $tool, $id, $name, $credentials);
+
+        return redirect()->route('agents.workspace', $customer)->with('success', 'Access saved for the listed agents.');
+    }
+
+    public function disconnect(Request $request, Customer $customer, string $tool): RedirectResponse
+    {
+        $this->tools->disconnect($request->user(), $customer, $tool);
+
+        return redirect()->route('agents.workspace', $customer)->with('success', 'Access removed from SiteToSpend. Completed reports are still available.');
+    }
+}

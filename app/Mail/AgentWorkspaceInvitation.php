@@ -7,11 +7,17 @@ use Illuminate\Mail\Mailables\Envelope;
 
 final class AgentWorkspaceInvitation extends AppMailable
 {
-    public function __construct(public string $businessName, public string $acceptUrl) {}
+    public function __construct(
+        public string $businessName,
+        public string $acceptUrl,
+        public ?array $agents = null,
+    ) {}
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Your invitation to '.$this->businessName.' on Site to Spend');
+        return new Envelope(subject: $this->agents === null
+            ? 'Your invitation to '.$this->businessName.' on Site to Spend'
+            : 'Meet your agents on Site to Spend');
     }
 
     public function content(): Content

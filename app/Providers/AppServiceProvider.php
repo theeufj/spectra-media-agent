@@ -222,6 +222,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(\App\Models\AgentWorkItem::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentSiteIssue::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentWorkEvent::class, \App\Policies\AgentWorkPolicy::class);
+        Gate::policy(\App\Models\AgentToolGrant::class, \App\Policies\AgentToolGrantPolicy::class);
         Gate::policy(\App\Models\AgentSource::class, \App\Policies\AgentSourcePolicy::class);
         Gate::policy(\App\Models\AgentSourceDay::class, \App\Policies\AgentSourcePolicy::class);
         // Recommendation has no customer_id, so it is invisible to both the

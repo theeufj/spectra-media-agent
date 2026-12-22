@@ -2,49 +2,42 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\AgentWorkspaceInvitation;
+use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Models\Invitation;
 use App\Models\LandingLead;
 use App\Models\Scopes\CustomerScope;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\Customers\SetupGoogleIdentity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\GoogleProvider;
+use Laravel\Socialite\Two\User as GoogleUser;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 final class AgentInvitationController extends Controller
 {
+    public const GOOGLE_INTENT = 'agent_invitation_google';
+
     public function __construct(private readonly AgentCatalogue $catalogue) {}
 
-    public function send(Request $request, Customer $customer): RedirectResponse
+    public function send(Request $request, Customer $customer, WorkspaceInvitations $invitations): RedirectResponse
     {
         $this->catalogue->requireEnabled($customer->id);
         abort_if($customer->hasAdvertising() || $customer->is_sandbox, 404);
         $email = strtolower($request->validate(['email' => ['required', 'email', 'max:255']])['email']);
-        $token = Str::random(48);
-        DB::transaction(function () use ($customer, $email, $token) {
-            $business = Customer::where('advertising_enabled', false)->lockForUpdate()->findOrFail($customer->id);
-            if ($business->users()->whereRaw('lower(users.email) = ?', [$email])->exists()) {
-                throw ValidationException::withMessages(['email' => 'This person already has access.']);
-            }
-            // Resending invalidates the old link, even if the previous message was delayed.
-            Invitation::where('customer_id', $business->id)->where('role', 'agent_owner')->where('email', $email)->delete();
-            Invitation::create([
-                'email' => $email, 'customer_id' => $business->id, 'role' => 'agent_owner',
-                'token' => self::digest($token),
-            ]);
-        });
-
-        Mail::to($email)->send((new AgentWorkspaceInvitation($customer->name, route('agents.invitation', $token)))->withTenant($customer->tenant_key));
+        $invitations->send($customer, $email);
 
         return back()->with('success', 'Invitation sent to '.$email.'.');
     }
@@ -59,7 +52,8 @@ final class AgentInvitationController extends Controller
     public function show(Request $request, string $token): RedirectResponse|Response
     {
         $invitation = $this->lookup($token);
-        $existing = User::whereRaw('lower(email) = ?', [$invitation->email])->exists();
+        $googleOnly = $invitation->customer->agent_invite_only;
+        $existing = ! $googleOnly && User::whereRaw('lower(email) = ?', [$invitation->email])->exists();
         if ($existing && ! $request->user()) {
             return redirect()->guest(route('login'));
         }
@@ -69,34 +63,129 @@ final class AgentInvitationController extends Controller
         $this->checkIdentity($request, $invitation);
 
         return Inertia::render('Agents/Invitation', [
-            'businessName' => $invitation->customer?->name, 'email' => $invitation->email,
-            'existing' => $existing, 'token' => $token,
+            'businessName' => $invitation->customer->name, 'email' => $invitation->email,
+            'existing' => $existing, 'token' => $token, 'googleOnly' => $googleOnly,
+            // A verified invitation may disclose role names before membership,
+            // never the assignments' settings, source data, or work history.
+            'agents' => AgentHire::withoutCustomerScope()->where('customer_id', $invitation->customer_id)
+                ->where('operator_managed', true)->where('status', '!=', 'cancelled')->orderBy('id')
+                ->pluck('role')->unique()->map(fn ($role) => $this->catalogue->name($role))->values(),
         ]);
     }
 
-    public function accept(Request $request, string $token): RedirectResponse
+    public function accept(Request $request, string $token): HttpResponse
     {
-        $this->checkIdentity($request, $this->lookup($token));
+        $invitation = $this->lookup($token);
+        $this->checkIdentity($request, $invitation);
+        if ($invitation->customer->agent_invite_only) {
+            return $this->startGoogle($request, $token);
+        }
+
         $profile = $request->user() ? [] : $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'password' => ['required', 'confirmed', Password::defaults()],
         ]);
 
-        [$user, $business] = DB::transaction(function () use ($request, $profile, $token) {
+        return $this->redeem($request, $token, $profile);
+    }
+
+    private function startGoogle(Request $request, string $token): HttpResponse
+    {
+        $session = $request->session();
+        $session->forget([SetupGoogleIdentity::SESSION_KEY, self::GOOGLE_INTENT, 'oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
+        $provider = Socialite::driver('google');
+        abort_unless($provider instanceof GoogleProvider, 503);
+        $redirect = $provider->enablePKCE()->setScopes(['openid', 'email', 'profile'])
+            ->with(['prompt' => 'select_account', 'access_type' => 'online'])->redirect();
+        $state = $session->get('state');
+        abort_unless(is_string($state) && $state !== '', 503);
+        // Only Socialite's random state goes to Google. Keep the invitation
+        // private and bind it to this exact attempt and SiteToSpend session.
+        $session->put(self::GOOGLE_INTENT, [
+            'invitation' => Crypt::encryptString($token), 'user_id' => $request->user()?->id,
+            'state_hash' => hash('sha256', $state), 'expires_at' => now()->addMinutes(10)->timestamp,
+        ]);
+
+        return Inertia::location($redirect->getTargetUrl());
+    }
+
+    public function googleCallback(Request $request): RedirectResponse
+    {
+        $intent = $request->session()->pull(self::GOOGLE_INTENT);
+        $state = $request->query('state');
+        if (! is_string($state) || ! hash_equals($intent['state_hash'], hash('sha256', $state))
+            || $intent['expires_at'] <= now()->timestamp || $intent['user_id'] !== $request->user()?->id) {
+            $request->session()->forget(['state', 'code_verifier']);
+
+            return redirect()->route('login')->withErrors(['email' => 'Sign-in expired. Reopen your invitation to try again.']);
+        }
+
+        $token = Crypt::decryptString($intent['invitation']);
+        $retry = redirect()->route('agents.invitation', $token);
+        if ($request->has('error') || ! is_string($request->query('code')) || ! $request->filled('code')) {
+            $request->session()->forget(['state', 'code_verifier']);
+
+            return $retry->withErrors(['google' => 'Sign-in was cancelled. Your invitation is still available.']);
+        }
+        try {
+            // Socialite also validates and consumes the session state. No
+            // Google access or refresh tokens are saved during sign-in.
+            $provider = Socialite::driver('google');
+            if (! $provider instanceof GoogleProvider) {
+                return $retry->withErrors(['google' => 'Google sign-in is unavailable. Please try again.']);
+            }
+            $identity = $provider->enablePKCE()->user();
+        } catch (\Throwable $error) {
+            // Provider errors can contain OAuth codes and tokens.
+            logger()->warning('Google invitation sign-in failed.', ['type' => $error::class]);
+
+            return $retry->withErrors(['google' => 'Google could not confirm your identity. Please try again.']);
+        } finally {
+            $request->session()->forget(['state', 'code_verifier']);
+        }
+
+        $invite = $this->lookup($token);
+        $claims = $identity instanceof GoogleUser ? $identity->getRaw() : [];
+        $subject = $claims['sub'] ?? null;
+        if (! in_array($claims['email_verified'] ?? null, [true, 'true'], true)
+            || ! is_string($claims['email'] ?? null) || strtolower($claims['email']) !== $invite->email
+            || ! is_string($subject) || $subject === '' || strlen($subject) > 255) {
+            return $retry->withErrors(['google' => 'Choose the verified Google account that received this invitation.']);
+        }
+
+        return $this->redeem($request, $token, [
+            'name' => Str::limit(trim((string) $identity->getName()) ?: $invite->email, 255, ''),
+            'password' => Str::random(64),
+        ], $subject);
+    }
+
+    private function redeem(Request $request, string $token, array $profile, ?string $subject = null): RedirectResponse
+    {
+        [$user, $business] = DB::transaction(function () use ($request, $profile, $token, $subject) {
             $invite = $this->lookup($token, true);
             $business = $invite->customer ?? abort(404);
-            $user = $request->user();
-            if (! $user) {
-                // The one-use emailed token proves control of this exact address.
-                // It must never authenticate or reset an existing account.
-                abort_if(User::whereRaw('lower(email) = ?', [$invite->email])->exists(), 403);
+            abort_unless($business->agent_invite_only === ($subject !== null), 403);
+
+            $user = User::whereRaw('lower(email) = ?', [$invite->email])->lockForUpdate()->first();
+            if ($user) {
+                // A link alone cannot sign in an existing account or reset it.
+                abort_unless($user->hasVerifiedEmail() && ! $user->banned_at
+                    && ($subject !== null || $request->user()?->is($user)), 403);
+            } else {
+                abort_if($request->user() || ! $profile, 403);
                 $user = new User([
                     'name' => $profile['name'], 'email' => $invite->email,
                     'password' => Hash::make($profile['password']), 'tenant_key' => $business->tenant_key,
                 ]);
-                $user->forceFill(['signup_agent_role' => 'invited', 'email_verified_at' => now()])->save();
+                $user->forceFill(['signup_agent_role' => 'invited', 'email_verified_at' => now()]);
             }
-            abort_unless(strtolower($user->email) === $invite->email, 403);
+            abort_if($request->user() && ! $request->user()->is($user), 403);
+            if ($subject !== null) {
+                abort_if($user->google_id !== null && $user->google_id !== $subject, 403);
+                abort_if(User::where('google_id', $subject)->where('email', '!=', $user->email)->exists(), 403);
+                $user->google_id = $subject;
+            }
+            $user->save();
             $user->customers()->syncWithoutDetaching([$business->id => ['role' => 'owner']]);
             LandingLead::where('email', $invite->email)->whereNull('converted_at')
                 ->update(['converted_user_id' => $user->id, 'converted_at' => now()]);
@@ -106,6 +195,7 @@ final class AgentInvitationController extends Controller
         });
 
         if (! $request->user()) {
+            $request->session()->forget('two_factor_passed_at');
             Auth::login($user);
             $request->session()->regenerate();
         }
@@ -124,18 +214,12 @@ final class AgentInvitationController extends Controller
 
     private function lookup(string $token, bool $lock = false): Invitation
     {
-        $invite = Invitation::where('role', 'agent_owner')->where('token', self::digest($token))
+        $invite = Invitation::where('role', 'agent_owner')->where('token', WorkspaceInvitations::digest($token))
             ->when($lock, fn ($query) => $query->lockForUpdate())->firstOrFail();
         abort_if(InvitationController::hasExpired($invite), 410);
         $this->catalogue->requireEnabled($invite->customer_id);
         abort_if(! $invite->customer || $invite->customer->hasAdvertising() || $invite->customer->is_sandbox, 404);
 
         return $invite;
-    }
-
-    private static function digest(string $token): string
-    {
-        // The existing invitations.token is 32 characters wide.
-        return substr(hash('sha256', $token), 0, 32);
     }
 }

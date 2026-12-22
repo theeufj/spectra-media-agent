@@ -94,6 +94,7 @@ class Customer extends Model
 
     protected $casts = [
         'advertising_enabled' => 'boolean',
+        'agent_invite_only' => 'boolean',
         'setup_fee_paid_at' => 'datetime',
         'saved_ad_preview' => 'array',
         'setup_handover' => 'array',

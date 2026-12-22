@@ -9,6 +9,7 @@ use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\Invitation;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\Reporting\ReportPdfService;
 use Illuminate\Http\RedirectResponse;
@@ -51,12 +52,23 @@ final class AgentOnboardingController extends Controller
             $secret = null;
         }
 
+        $owner = ! $operator && $enabled && ! $request->session()->has('impersonate_user_id') && $user->isOwnerOf($customer);
+        $access = [];
+        if ($owner && $customer->agent_invite_only && ! $customer->hasAdvertising()) {
+            $access = [
+                'tools' => app(AgentTools::class)->checklist($customer),
+                'choices' => app(AgentGoogleAccessController::class)->choices($request, $customer),
+            ];
+            Inertia::encryptHistory();
+        }
+
         return Inertia::render('Agents/Workspace', [
+            ...$access,
             ...($operator ? ['sources' => $sources, 'sourceToken' => $secret, 'requestedWork' => $requested] : []),
             'business' => $customer->only(['uuid', 'name', 'website', 'timezone', 'advertising_enabled']),
             'operator' => $operator,
             'enabled' => $enabled,
-            'canApprove' => ! $operator && $enabled && $user->isOwnerOf($customer),
+            'canApprove' => $owner,
             'hires' => $hires->map(fn (AgentHire $hire) => $this->present($hire, $operator, $requested)),
             'roles' => $operator ? $this->catalogue->options() : [],
             'contacts' => $operator ? $customer->users()->pluck('users.email') : [],
@@ -68,6 +80,7 @@ final class AgentOnboardingController extends Controller
 
     public function decide(Request $request, Customer $customer, AgentWorkItem $item, AgentWork $work): RedirectResponse
     {
+        abort_if($request->session()->has('impersonate_user_id'), 403);
         abort_unless($customer->id === $item->customer_id && $request->user()->can('view', $customer), 404);
         abort_unless($customer->agentHires()->whereKey($item->agent_hire_id)->where('operator_managed', true)->exists(), 404);
         $request->validate(['approve' => ['required', 'boolean']]);

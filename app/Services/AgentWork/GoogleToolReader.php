@@ -1,0 +1,279 @@
+<?php
+
+namespace App\Services\AgentWork;
+
+use App\Models\AgentToolGrant;
+use App\Models\Customer;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+
+/** Separate from sign-in, the platform GTM credential and the advertising manager. */
+final class GoogleToolReader
+{
+    private const GTM = 'https://tagmanager.googleapis.com/tagmanager/v2';
+
+    private const SITES = 'https://www.googleapis.com/webmasters/v3/sites';
+
+    private const SCOPES = [
+        'ga4' => 'https://www.googleapis.com/auth/analytics.readonly',
+        'gtm' => 'https://www.googleapis.com/auth/tagmanager.readonly',
+        'search_console' => 'https://www.googleapis.com/auth/webmasters.readonly',
+    ];
+
+    public function consentUrl(string $tool, string $state, #[\SensitiveParameter] string $verifier): string
+    {
+        abort_unless(isset(self::SCOPES[$tool]), 404);
+        $app = $this->client();
+
+        return 'https://accounts.google.com/o/oauth2/v2/auth?'.http_build_query([
+            'client_id' => $app['client_id'],
+            'redirect_uri' => route('google.callback'),
+            'response_type' => 'code',
+            'scope' => self::SCOPES[$tool],
+            'access_type' => 'offline',
+            'prompt' => 'consent select_account',
+            'include_granted_scopes' => 'false',
+            'state' => $state,
+            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
+            'code_challenge_method' => 'S256',
+        ], '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** The refresh token is kept only if the owner chooses a listed resource. */
+    public function discover(string $tool, #[\SensitiveParameter] string $code, #[\SensitiveParameter] string $verifier): array
+    {
+        $token = $this->token($tool, [
+            'grant_type' => 'authorization_code',
+            'redirect_uri' => route('google.callback'),
+            'code' => $code,
+            'code_verifier' => $verifier,
+        ]);
+        if (! is_string($token['refresh_token'] ?? null) || $token['refresh_token'] === '') {
+            throw new WorkUnavailable('google_access', 'Google did not grant ongoing read access. Please try again.');
+        }
+
+        $resources = $this->resources($tool, $token['access_token']);
+        if (! $resources) {
+            throw new WorkUnavailable('google_access', 'No accessible resources found. Choose a Google account with access to this tool.');
+        }
+
+        return ['resources' => $resources, 'credentials' => [
+            'scope' => self::SCOPES[$tool], 'refresh_token' => $token['refresh_token'],
+        ]];
+    }
+
+    private function client(): array
+    {
+        $id = config('services.google.client_id');
+        $secret = config('services.google.client_secret');
+        if (! $id || ! $secret) {
+            throw new WorkUnavailable('google_access', 'Google tool access is unavailable. Please contact SiteToSpend.');
+        }
+
+        return ['client_id' => $id, 'client_secret' => $secret];
+    }
+
+    private function token(string $tool, #[\SensitiveParameter] array $parameters): array
+    {
+        try {
+            $response = Http::asForm()->withoutRedirecting()->connectTimeout(3)->timeout(7)
+                ->post('https://oauth2.googleapis.com/token', $this->client() + $parameters);
+        } catch (ConnectionException) {
+            throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.');
+        }
+
+        $token = $response->json();
+        // Never persist or use a token covering additional capabilities, even
+        // if this Google account previously authorised another client scope.
+        if (! $response->successful() || ! isset(self::SCOPES[$tool]) || ($token['scope'] ?? null) !== self::SCOPES[$tool]
+            || ! is_string($token['access_token'] ?? null) || $token['access_token'] === '') {
+            throw new WorkUnavailable('google_access', 'Google could not confirm read-only access. Please reconnect this tool.');
+        }
+
+        return $token;
+    }
+
+    /** Aggregate counts only. No event-level fields, search queries or GTM definitions enter the report. */
+    public function ga4(AgentToolGrant $grant, string $start, string $end): array
+    {
+        $result = $this->read($grant, 'ga4', [
+            'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+            'metrics' => [['name' => 'sessions'], ['name' => 'totalUsers'], ['name' => 'keyEvents']],
+        ]);
+        $metrics = $result['rows'][0]['metricValues'] ?? [];
+        if (! is_numeric($metrics[0]['value'] ?? null) || ! is_numeric($metrics[1]['value'] ?? null)
+            || ! is_numeric($metrics[2]['value'] ?? null)) {
+            throw new WorkUnavailable('google_access', 'Google Analytics returned no usable totals for this period.');
+        }
+
+        return ['sessions' => (int) $metrics[0]['value'], 'users' => (int) $metrics[1]['value'], 'key_events' => (float) $metrics[2]['value']];
+    }
+
+    public function searchConsole(AgentToolGrant $grant, string $start, string $end): array
+    {
+        $result = $this->read($grant, 'search_console', ['startDate' => $start, 'endDate' => $end]);
+        $row = $result['rows'][0] ?? [];
+        foreach (['clicks', 'impressions', 'ctr', 'position'] as $key) {
+            if (! is_numeric($row[$key] ?? null)) {
+                throw new WorkUnavailable('google_access', 'Search Console returned no usable totals for this period.');
+            }
+        }
+
+        return ['clicks' => (int) $row['clicks'], 'impressions' => (int) $row['impressions'],
+            'ctr_percent' => round(100 * $row['ctr'], 2), 'average_position' => round($row['position'], 2)];
+    }
+
+    public function gtm(AgentToolGrant $grant): array
+    {
+        $result = $this->read($grant, 'gtm');
+        $version = $result['containerVersionId'] ?? null;
+        $tags = $result['tag'] ?? [];
+        $triggers = $result['trigger'] ?? [];
+        if (($result['container']['path'] ?? null) !== $grant->resource_id || ! is_string($version)
+            || ! ctype_digit($version) || ! is_array($tags) || ! is_array($triggers)) {
+            throw new WorkUnavailable('google_access', 'The live Tag Manager container could not be verified.');
+        }
+
+        $summary = ['version' => $version, 'tags' => count($tags), 'triggers' => count($triggers),
+            'paused_tags' => count(array_filter($tags, fn ($tag) => ($tag['paused'] ?? false) === true))];
+        $publicId = $result['container']['publicId'] ?? null;
+        if (is_string($publicId) && preg_match('/^GTM-[A-Z0-9]{1,36}$/D', $publicId)) {
+            $summary['public_id'] = $publicId;
+        }
+
+        return $summary;
+    }
+
+    /** No bearer or HTTP client is exposed outside the fixed read operations. */
+    private function read(AgentToolGrant $grant, string $tool, array $parameters = []): array
+    {
+        $this->requireCurrent($grant, $tool);
+        $token = $this->token($tool, [
+            'grant_type' => 'refresh_token',
+            'refresh_token' => $grant->credentials['refresh_token'],
+        ]);
+        $this->requireCurrent($grant, $tool);
+        $resource = $grant->resource_id;
+        $url = match ($tool) {
+            'ga4' => 'https://analyticsdata.googleapis.com/v1beta/'.$resource.':runReport',
+            'gtm' => self::GTM.'/'.$resource.'/versions:live',
+            'search_console' => self::SITES.'/'.rawurlencode($resource).'/searchAnalytics/query',
+            default => throw new WorkUnavailable('google_access', 'This Google tool is not supported.'),
+        };
+        $data = $this->request($token['access_token'], $url, $tool === 'gtm' ? null : $parameters);
+        $this->requireCurrent($grant, $tool);
+
+        return $data;
+    }
+
+    /** Fail closed on a queued snapshot that has since been replaced or revoked. */
+    private function requireCurrent(AgentToolGrant $grant, string $tool): void
+    {
+        $credentials = $grant->credentials;
+        if ($grant->tool !== $tool || ! $this->validId($tool, $grant->resource_id)
+            || ($credentials['scope'] ?? null) !== self::SCOPES[$tool]
+            || ! is_string($credentials['refresh_token'] ?? null) || $credentials['refresh_token'] === ''
+            || $grant->isDirty(['customer_id', 'tool', 'resource_id', 'user_id', 'credentials'])
+            || ! AgentToolGrant::forCustomer($grant->customer_id)->whereKey($grant->getKey())
+                ->where('tool', $tool)->where('resource_id', $grant->resource_id)->where('user_id', $grant->user_id)
+                ->where('credentials', $grant->getRawOriginal('credentials'))->exists()
+            || ! Customer::whereKey($grant->customer_id)->where('agent_invite_only', true)
+                ->where('advertising_enabled', false)->where('is_sandbox', false)->first()?->users()
+                ->whereKey($grant->user_id)->wherePivot('role', 'owner')->whereNotNull('email_verified_at')->whereNull('banned_at')->exists()) {
+            throw new WorkUnavailable('google_access', 'The selected Google resource is no longer connected.');
+        }
+    }
+
+    private function validId(string $tool, mixed $id): bool
+    {
+        return is_string($id) && strlen($id) <= 2048 && match ($tool) {
+            'ga4' => (bool) preg_match('~^properties/[0-9]+$~D', $id),
+            'gtm' => (bool) preg_match('~^accounts/[0-9]+/containers/[0-9]+$~D', $id),
+            'search_console' => (bool) preg_match('~^(sc-domain:[^/\s]+|https?://\S+)$~D', $id),
+            default => false,
+        };
+    }
+
+    /** @return list<array{id:string, name:string}> */
+    private function resources(string $tool, #[\SensitiveParameter] string $access): array
+    {
+        $resources = [];
+        $add = function ($id, $name) use ($tool, &$resources) {
+            if ($this->validId($tool, $id)) {
+                $resources[$id] = ['id' => $id, 'name' => is_string($name) && trim($name) !== '' ? Str::limit(trim($name), 2048, '') : $id];
+            }
+        };
+        $deadline = microtime(true) + 18;
+        if ($tool === 'ga4') {
+            foreach ($this->listing($access, 'https://analyticsadmin.googleapis.com/v1beta/accountSummaries', 'accountSummaries', $deadline) as $account) {
+                $properties = $account['propertySummaries'] ?? [];
+                if (! is_array($properties)) {
+                    continue;
+                }
+                foreach ($properties as $property) {
+                    $add($property['property'] ?? null, $property['displayName'] ?? null);
+                }
+            }
+        } elseif ($tool === 'gtm') {
+            foreach ($this->listing($access, self::GTM.'/accounts', 'account', $deadline) as $account) {
+                $path = $account['path'] ?? '';
+                if (! is_string($path) || ! preg_match('~^accounts/[0-9]+$~D', $path)) {
+                    continue;
+                }
+                foreach ($this->listing($access, self::GTM.'/'.$path.'/containers', 'container', $deadline) as $container) {
+                    $id = $container['path'] ?? '';
+                    if (is_string($id) && str_starts_with($id, $path.'/')) {
+                        $name = is_string($container['name'] ?? null) ? $container['name'] : '';
+                        $public = is_string($container['publicId'] ?? null) ? $container['publicId'] : '';
+                        $add($id, trim($name.' '.$public));
+                    }
+                }
+            }
+        } elseif ($tool === 'search_console') {
+            foreach ($this->listing($access, self::SITES, 'siteEntry', $deadline) as $site) {
+                if (in_array($site['permissionLevel'] ?? '', ['siteOwner', 'siteFullUser', 'siteRestrictedUser'], true)) {
+                    $add($site['siteUrl'] ?? null, $site['siteUrl'] ?? null);
+                }
+            }
+        }
+
+        return array_values($resources);
+    }
+
+    private function listing(#[\SensitiveParameter] string $token, string $url, string $key, float $deadline): \Generator
+    {
+        $next = null;
+        $seen = [];
+        do {
+            $seconds = (int) ceil($deadline - microtime(true));
+            if ($seconds < 1) {
+                throw new WorkUnavailable('google_access', 'Google took too long to list your resources. Please try again.');
+            }
+            $data = $this->request($token, $next ? $url.'?pageToken='.rawurlencode($next) : $url, null, min(7, $seconds));
+            $rows = $data[$key] ?? [];
+            $next = $data['nextPageToken'] ?? '';
+            if (! is_array($rows) || ! is_string($next) || isset($seen[$next])) {
+                throw new WorkUnavailable('google_access', 'Google returned an incomplete resource list. Please try again.');
+            }
+            $seen[$next] = true;
+            yield from $rows;
+        } while ($next !== '');
+    }
+
+    private function request(#[\SensitiveParameter] string $token, string $url, ?array $parameters, int $seconds = 7): array
+    {
+        try {
+            $client = Http::withToken($token)->withoutRedirecting()->connectTimeout(3)->timeout($seconds);
+            $response = $parameters === null ? $client->get($url) : $client->post($url, $parameters);
+        } catch (ConnectionException) {
+            throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.');
+        }
+
+        if (! $response->successful() || ! is_array($response->json())) {
+            throw new WorkUnavailable('google_access', 'Google could not read this resource. Check your permissions and try again.');
+        }
+
+        return $response->json();
+    }
+}

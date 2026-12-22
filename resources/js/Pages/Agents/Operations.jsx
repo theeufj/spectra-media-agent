@@ -1,5 +1,5 @@
 import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowRightIcon, PlusIcon } from '@heroicons/react/24/outline';
+import { ArrowRightIcon, UserPlusIcon } from '@heroicons/react/24/outline';
 import { useState } from 'react';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
@@ -31,14 +31,66 @@ function Exceptions({ exceptions }) {
     </section>;
 }
 
-export default function Operations({ businesses, exceptions = [] }) {
-    const [creating, setCreating] = useState(!businesses.length);
+function InviteBusiness({ roles, onCancel, onManual }) {
+    const { data, setData, errors, processing, post } = useForm({ email: '', agents: [] });
+    const agentError = errors.agents || Object.entries(errors).find(([key]) => key.startsWith('agents.'))?.[1];
+    const canSend = !processing && !!data.email.trim() && data.agents.length > 0;
+
+    return (
+        <form className="mt-7 space-y-5 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6" onSubmit={(event) => {
+            event.preventDefault();
+            if (canSend) post(route('admin.agents.invitations.store'));
+        }}>
+            <div>
+                <h2 className="text-xl font-semibold">Invite a business</h2>
+                <p className="mt-1 text-sm text-slate-600">The owner signs in with Google and chooses which tools to share. Access starts read-only.</p>
+            </div>
+            <div className="max-w-md">
+                <Field label="Owner email" id="email" type="email" autoComplete="off" placeholder="owner@example.com"
+                    required maxLength={255} value={data.email} disabled={processing} error={errors.email}
+                    onChange={(event) => setData('email', event.target.value)} />
+            </div>
+            <fieldset disabled={processing}>
+                <legend className="text-sm font-medium">Choose agents</legend>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {roles.map(({ key, name, description }) => {
+                        const selected = data.agents.includes(key);
+                        return (
+                            <label key={key} className={'flex cursor-pointer items-start gap-3 rounded-xl border p-3 ' +
+                                (selected ? 'border-brand-dark bg-orange-50' : 'border-stone-200 hover:border-brand-dark')}>
+                                <input type="checkbox" value={key} aria-label={name} checked={selected}
+                                    className="mt-0.5 rounded border-stone-300 text-brand-dark focus:ring-brand-dark"
+                                    onChange={(event) => setData('agents', event.target.checked
+                                        ? [...data.agents, key] : data.agents.filter((id) => id !== key))} />
+                                <span>
+                                    <span className="block text-sm font-semibold">{name}</span>
+                                    <span className="mt-0.5 block text-sm text-slate-600">{description}</span>
+                                </span>
+                            </label>
+                        );
+                    })}
+                </div>
+                {agentError && <p role="alert" className="mt-2 text-sm text-red-700">{agentError}</p>}
+            </fieldset>
+            <div className="flex flex-wrap items-center gap-5">
+                <div><button className={SUBMIT} disabled={!canSend}>{processing ? 'Sending…' : 'Send invitation'}</button></div>
+                {onCancel && <button type="button" disabled={processing} onClick={onCancel}>Cancel</button>}
+                <button type="button" disabled={processing} onClick={onManual} className="text-sm text-slate-600 underline sm:ml-auto">
+                    Create a workspace without inviting
+                </button>
+            </div>
+        </form>
+    );
+}
+
+export default function Operations({ businesses, exceptions = [], roles = [] }) {
+    const [creating, setCreating] = useState(businesses.length ? null : 'invite');
     const [search, setSearch] = useState('');
     const { data, setData, post, processing, errors } = useForm({
         name: '', website: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     });
     const input = (id) => ({ id, value: data[id], onChange: (event) => setData(id, event.target.value), required: true, error: errors[id] });
-    const matches = businesses.filter((business) => (business.name + ' ' + business.website).toLowerCase().includes(search.trim().toLowerCase()));
+    const matches = businesses.filter((business) => (business.name + ' ' + (business.website || '')).toLowerCase().includes(search.trim().toLowerCase()));
 
     return (
         <AgentLayout>
@@ -48,11 +100,13 @@ export default function Operations({ businesses, exceptions = [] }) {
                     <Link className="text-sm font-medium text-brand-darker hover:underline" href={route('admin.revenue.index')}>← Admin console</Link>
                     <h1 className="mt-3 text-4xl font-semibold tracking-tight">Agent workspaces</h1>
                 </div>
-                {!creating && <button onClick={() => setCreating(true)} className="flex items-center gap-2 rounded-xl bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker">
-                    <PlusIcon className="h-5 w-5" /> New business
+                {!creating && <button onClick={() => setCreating('invite')} className="flex items-center gap-2 rounded-xl bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker">
+                    <UserPlusIcon className="h-5 w-5" /> Invite a business
                 </button>}
             </div>
-            {creating && <form className="mt-7 space-y-5 rounded-2xl border border-stone-200 bg-white p-6" onSubmit={(e) => { e.preventDefault(); post(route('admin.agents.store')); }}>
+            {creating === 'invite' && <InviteBusiness roles={roles} onManual={() => setCreating('manual')}
+                onCancel={businesses.length ? () => setCreating(null) : null} />}
+            {creating === 'manual' && <form className="mt-7 space-y-5 rounded-2xl border border-stone-200 bg-white p-6" onSubmit={(e) => { e.preventDefault(); post(route('admin.agents.store')); }}>
                 <h2 className="text-xl font-semibold">Create a private workspace</h2>
                 <p className="text-sm text-slate-600">Assign agents and check their work before inviting the business. No email will be sent yet.</p>
                 <div className="grid gap-4 md:grid-cols-3">
@@ -65,7 +119,7 @@ export default function Operations({ businesses, exceptions = [] }) {
                 </div>
                 <div className="flex flex-wrap items-center gap-5">
                     <div><button className={SUBMIT} disabled={processing}>Create workspace</button></div>
-                    {businesses.length > 0 && <button type="button" onClick={() => setCreating(false)}>Cancel</button>}
+                    <button type="button" onClick={() => setCreating('invite')}>Back to invitation</button>
                 </div>
             </form>}
             {exceptions.length > 0 && <Exceptions exceptions={exceptions} />}
@@ -82,7 +136,7 @@ export default function Operations({ businesses, exceptions = [] }) {
                             className="flex flex-wrap items-center gap-4 rounded-xl p-5 hover:bg-stone-50">
                             <div className="mr-auto min-w-0 flex-1 basis-60">
                                 <h3 className="break-words font-semibold">{business.name}</h3>
-                                <p className="mt-1 truncate text-sm text-slate-600">{business.website}</p>
+                                <p className="mt-1 truncate text-sm text-slate-600">{business.website || (business.agent_invite_only ? 'Awaiting business setup' : '')}</p>
                             </div>
                             <span className="text-sm text-slate-600">{business.users_count} members</span>
                             <span className="rounded-full bg-stone-100 px-3 py-1.5 text-sm font-medium">{business.active_count} active</span>

@@ -15,7 +15,12 @@ class SecurityHeaders
         $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
-        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        // Invitation links and OAuth callbacks contain single-use credentials.
+        $sensitive = $request->routeIs('agents.invitation', 'agents.accept', 'google.callback', 'agents.workspace', 'agents.google.*', 'agents.tools.*');
+        $response->headers->set('Referrer-Policy', $sensitive ? 'no-referrer' : 'strict-origin-when-cross-origin');
+        if ($sensitive) {
+            $response->headers->set('Cache-Control', 'no-store, private');
+        }
         $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
         $response->headers->set('X-XSS-Protection', '1; mode=block');
 

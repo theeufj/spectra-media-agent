@@ -10,6 +10,7 @@ use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Pages\SiteMonitor;
 use App\Services\AgentWork\Pages\TagChange;
 use App\Services\AgentWork\RunnableAgent;
+use App\Services\AgentWork\ToolReport;
 use App\Services\AgentWork\WorkUnavailable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -59,7 +60,9 @@ final class RunAgentWork implements ShouldQueue
             if (! $agent instanceof RunnableAgent) {
                 throw new WorkUnavailable('unavailable', 'This role cannot run yet.');
             }
-            $report = $agent->run($hire, $item);
+            $report = ! empty($hire->settings['invited'])
+                ? app(ToolReport::class)->run($agent, $hire, $item)
+                : $agent->run($hire, $item);
             $work->complete($item, static fn () => $report);
         } catch (WorkUnavailable $e) {
             $work->fail($item, new AgentIssue($e->issueCode, $e->getMessage()));

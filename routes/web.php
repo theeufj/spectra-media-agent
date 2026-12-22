@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
+use App\Http\Controllers\AgentGoogleAccessController;
 use App\Http\Controllers\AgentInvitationController;
 use App\Http\Controllers\AgentOnboardingController;
+use App\Http\Controllers\AgentToolsController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CampaignController;
@@ -25,6 +27,13 @@ Route::middleware('throttle:15,1')->group(function () {
     Route::post('/agent-invitations/{token}', [AgentInvitationController::class, 'accept'])->name('agents.accept');
 });
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::prefix('/businesses/{customer}/agents')->middleware('throttle:25,1')->name('agents.')->group(function () {
+        Route::post('/google/{tool}/start', [AgentGoogleAccessController::class, 'start'])->name('google.start');
+        Route::post('/google/{tool}/select', [AgentGoogleAccessController::class, 'select'])->name('google.select');
+        Route::post('/setup', [AgentToolsController::class, 'setup'])->name('setup');
+        Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
+        Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
+    });
     Route::get('/businesses/{customer}/agents', [AgentOnboardingController::class, 'workspace'])->name('agents.workspace');
     Route::get('/businesses/{customer}/agents/reports/{item}/pdf', [AgentOnboardingController::class, 'pdf'])->middleware('throttle:10,1')->name('agents.pdf');
     Route::post('/businesses/{customer}/agents/requests/{item}', [AgentOnboardingController::class, 'decide'])->name('agents.decide');
@@ -32,6 +41,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 Route::middleware(['auth', 'admin'])->prefix('admin/agents')->name('admin.agents.')->group(function () {
     Route::get('/', [AgentOperationsController::class, 'index'])->name('index');
     Route::post('/', [AgentOperationsController::class, 'store'])->name('store');
+    Route::post('/invitations', [AgentOperationsController::class, 'invite'])->middleware('throttle:10,1')->name('invitations.store');
     Route::get('/{customer}', [AgentOnboardingController::class, 'workspace'])->name('show');
     Route::post('/{customer}/invitations', [AgentInvitationController::class, 'send'])->middleware('throttle:10,1')->name('invite');
     Route::delete('/{customer}/invitations/{id}', [AgentInvitationController::class, 'revoke'])->whereNumber('id')->name('revoke');
