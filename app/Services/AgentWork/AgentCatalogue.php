@@ -15,7 +15,7 @@ final class AgentCatalogue
         'reporting_analyst' => 'Compare weekly or monthly performance with confirmed sales and highlight missing figures.',
         'paid_media_manager' => 'Check spend against a daily budget and flag changes in efficiency.',
         'competitor_analyst' => 'Compare two public pages and track changes to the competing offer.',
-        'ad_creative_producer' => 'Draft search ad copy and visual concepts from an approved brief.',
+        'ad_creative_producer' => 'Draft ad copy, create and refine images, and export designs in Creative Studio.',
     ];
 
     public function name(string $key): string

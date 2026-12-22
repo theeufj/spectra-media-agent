@@ -30,9 +30,19 @@ Turning the switch off stops invitations, assignments, approvals, dispatch and p
 | Conversion Manager | GA4, HubSpot or anonymous event references | Live tag inventory and Clarity sessions |
 | Paid Media Manager | Ad performance and a daily budget | GA4 totals |
 | Competitor Analyst | Competitor page | Public page comparison |
-| Ad Creative Producer | Approved brief | Ad performance context |
+| Ad Creative Producer | Image prompt in Creative Studio or approved brief for ad copy | Brand kit, reference image and ad performance context |
 
 Live checks repeat weekly. Saved performance or event exports and creative drafts are one-off. A new export takes precedence over managed ad reporting until the owner removes it. GA4 key events and CRM deal counts are separate measures. Individual reconciliation requires anonymous references.
+
+### Creative Studio
+
+Invite the business with **Ad Creative Producer** selected. Once a verified owner confirms the website and time zone, **Open Creative Studio** appears in the business workspace. It works before the first copy brief. Pausing or cancelling the assignment closes studio access. No ad account, tool connection or payment setup is required.
+
+- Owners can review suggestions from the confirmed website, save a brand kit and optionally include their logo. Image creation sends the prompt, brand details and selected references to Google. Uploads accept JPEG, PNG and WebP up to 10 MB and 20 megapixels. Each edit creates a separate image.
+- **Ad copy** uses the existing brief and producer report. Changing the brief starts a new draft. Exports include the latest available copy. Favourite and approval flags only organise the private library. They never publish or change ads.
+- Generation uses the existing Vertex credentials, the `AI_MODEL_STUDIO_IMAGE` setting in `config/ai.php`, the default Horizon queue and the shared private disk. Keep the same application key and private disk on web and workers. The model for campaign images is independent.
+- Each workspace has 100 attempts per calendar month and up to three outstanding images. Each variation, edit or failed generation uses one attempt. Uploads and exports do not count. Workers claim each request once and recheck access before and after generation.
+- Look for `Studio image started` and `Studio image ready` in the worker logs. Match on asset ID and inspect `studio_generate` or `studio_refine` in AI costs. After a timeout, check the provider and storage before requesting another generation. Opening the studio marks requests stalled for 15 minutes as failed.
 
 ### Provider setup and permissions
 

@@ -1,6 +1,6 @@
 import { ChangeReview, PagesChecked } from './SiteMonitoring';
 import { useState } from 'react';
-import { Head, router, useForm, usePage, usePoll } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
     ArrowPathIcon, ArrowTrendingUpIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
     CircleStackIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
@@ -274,7 +274,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -321,9 +321,14 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     <h1 className="mt-2 break-words text-4xl font-semibold tracking-tight">{showTools && !business.website ? 'Welcome to SiteToSpend' : business.name}</h1>
                     <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
                 </div>
-                {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
-                    <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}
-                </button>}
+                {!operator && enabled && canApprove && <div className="flex flex-wrap gap-2">
+                    {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
+                        <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}
+                    </button>}
+                    {studioUrl && view === 'work' && <Link className={PRIMARY} href={studioUrl}>
+                        <PaintBrushIcon className="h-4 w-4" />Open Creative Studio
+                    </Link>}
+                </div>}
                 {operator && <div className="flex flex-wrap gap-2">
                     {enabled && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
                     {!business.advertising_enabled && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
@@ -333,7 +338,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
             {showTools && (view === 'tools' || !business.website) ? <div className="mx-auto max-w-3xl">
-                <AgentAccess key={business.uuid} tools={tools} choices={choices} hires={active} business={business} onDone={() => setView('work')} />
+                <AgentAccess key={business.uuid} tools={tools} choices={choices} hires={active} business={business} studioUrl={studioUrl} onDone={() => setView('work')} />
             </div> : <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
                 <nav aria-label="Assigned agents" className="min-w-0 space-y-1">
                     <h2 className="mb-3 px-3 text-sm font-semibold text-slate-600">Assigned agents · {active.length}</h2>

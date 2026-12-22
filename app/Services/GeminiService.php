@@ -1154,23 +1154,32 @@ class GeminiService
     private function sendImageRequest(string $model, array $payload, array $context = []): ?array
     {
         $startTime = hrtime(true);
+        $private = ! empty($context['private_input']);
+        $timeout = isset($context['image_timeout_seconds']) ? max(1, (int) $context['image_timeout_seconds']) : null;
 
         try {
-            $headers = $this->authHeaders();
+            $headers = $this->authHeaders($timeout === null ? null : min(5, $timeout));
             $pacer = app(GeminiImagePacer::class);
-            if (! $pacer->awaitTurn($model)) {
+            if (! $pacer->awaitTurn($model, $context['image_max_wait_seconds'] ?? null)) {
                 Log::warning('GeminiService: image request deferred by shared rate limit', ['model' => $model]);
 
                 return null;
             }
 
             $response = Http::withHeaders($headers)
-                ->timeout(600)
+                ->timeout($timeout ?? 600)
                 ->post("{$this->vertexBaseUrl}{$model}:streamGenerateContent", $payload);
 
             if ($response->failed()) {
                 if ($response->status() === 429) {
                     $pacer->coolDown($model, $response);
+                }
+
+                // Provider errors may echo prompts and inline customer images.
+                if ($private) {
+                    Log::error('GeminiService: private image request failed', ['model' => $model, 'status_code' => $response->status()]);
+
+                    return null;
                 }
 
                 $errorBody = $response->json();
@@ -1210,7 +1219,7 @@ class GeminiService
             }
 
             if (empty($images)) {
-                Log::warning('GeminiService: No inlineData found in image generation response.', ['response' => $responseData]);
+                Log::warning('GeminiService: No inlineData found in image generation response.', $private ? ['model' => $model] : ['response' => $responseData]);
 
                 return null;
             }
@@ -1221,6 +1230,11 @@ class GeminiService
             return $images;
 
         } catch (\Throwable $e) {
+            if ($private) {
+                report(new \RuntimeException('Private image generation failed. '.get_class($e).' from '.$model));
+
+                return null;
+            }
             report($e);
             Log::error("GeminiService: Exception during image generation from model {$model}: ".$e->getMessage(), ['exception' => $e]);
 

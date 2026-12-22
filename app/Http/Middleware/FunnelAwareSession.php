@@ -17,7 +17,9 @@ class FunnelAwareSession extends StartSession
 
     protected function handleStatefulRequest(Request $request, $session, Closure $next)
     {
-        if (! $request->routeIs('public-funnel.stage')) {
+        // Parallel image fetches must not consume validation messages or replace the previous page.
+        $studioFile = $request->isMethod('GET') && $request->routeIs('agents.studio.image', 'agents.studio.logo', 'agents.studio.download');
+        if (! $studioFile && ! $request->routeIs('public-funnel.stage')) {
             return parent::handleStatefulRequest($request, $session, $next);
         }
         // A background diagnostics POST can finish AFTER a real signup or OAuth

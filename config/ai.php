@@ -83,6 +83,7 @@ return [
          * the requested aspect ratio and downscales inline reference images.
          */
         'image' => env('AI_MODEL_IMAGE', 'gemini-nano-banana-2.1'),
+        'studio_image' => env('AI_MODEL_STUDIO_IMAGE', 'gemini-nano-banana-3'),
 
         /*
          * Video generation model. Veo 3.1 is the current generation as of
@@ -278,6 +279,7 @@ return [
         'gemini-3.1-flash-image' => ['input' => 0.50,   'output' => 60.00, 'cached' => 0.05],
         'gemini-3.1-flash-image-preview' => ['input' => 0.50,   'output' => 60.00, 'cached' => 0.05],
         'gemini-nano-banana-2.1' => ['input' => 1.50, 'output' => 7.50, 'image_output' => 30.00, 'cached' => 0.15],
+        'gemini-nano-banana-3' => ['input' => 1.50, 'output' => 7.50, 'image_output' => 30.00, 'cached' => 0.15],
         // TTS: text in at $0.50/1M, audio out at $10/1M tokens.
         'gemini-2.5-flash-preview-tts' => ['input' => 0.50, 'output' => 10.00, 'cached' => 0.00],
         'gemini-3.8-flash-tts' => [
