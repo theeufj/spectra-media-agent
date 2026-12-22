@@ -14,7 +14,7 @@ return [
         '/features' => '2026-12-12',
         '/how-it-works' => '2026-12-12',
         '/about' => '2026-12-12',
-        '/privacy-policy' => '2026-12-12',
+        '/privacy-policy' => '2026-12-22',
         '/google-ads-management' => '2026-12-12',
     ],
 

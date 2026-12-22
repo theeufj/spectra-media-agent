@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
+use App\Services\AgentWork\AgentGoogleClient;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\GoogleToolReader;
 use App\Services\AgentWork\WorkUnavailable;
@@ -43,7 +44,7 @@ final class AgentGoogleAccessController extends Controller
         $request->session()->put(self::INTENT, [
             'customer_id' => $customer->id, 'user_id' => $request->user()->id, 'tool' => $tool,
             'expires_at' => now()->addMinutes(10)->timestamp, 'state' => hash('sha256', $state),
-            'verifier' => Crypt::encryptString($verifier),
+            'verifier' => Crypt::encryptString($verifier), 'portal_id' => AgentGoogleClient::portalId(),
             'assignments' => $this->tools->assignmentIds($customer, $tool),
             'grant_id' => AgentToolGrant::forCustomer($customer)->where('tool', $tool)->value('id'),
         ]);
@@ -150,7 +151,8 @@ final class AgentGoogleAccessController extends Controller
 
     private function current(Customer $customer, array $intent): bool
     {
-        return $this->tools->assignmentIds($customer, $intent['tool']) === $intent['assignments']
+        return AgentGoogleClient::matches($intent['portal_id'] ?? $intent['credentials']['portal_id'] ?? null)
+            && $this->tools->assignmentIds($customer, $intent['tool']) === $intent['assignments']
             && AgentToolGrant::forCustomer($customer)->where('tool', $intent['tool'])->value('id') === $intent['grant_id'];
     }
 }

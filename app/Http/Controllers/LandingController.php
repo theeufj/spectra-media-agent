@@ -18,7 +18,12 @@ class LandingController extends Controller
         $tenant = $request->attributes->get('tenant', config('tenants.'.config('tenants.default')));
 
         if (\App\Support\AgentSignIn::inviteOnly($request)) {
-            return \Inertia\Inertia::render('Agents/Discover');
+            return \Inertia\Inertia::render('Agents/Discover', [
+                'meta' => $this->meta(
+                    'SiteToSpend | Agent workspace',
+                    'SiteToSpend agents help invited businesses find SEO issues, check conversion tracking and review ad spend. Google tool access is optional and read-only.',
+                ),
+            ]);
         }
 
         $plans = Plan::offeredTo($tenant['key'])->where('is_free', false)->ordered()->get();

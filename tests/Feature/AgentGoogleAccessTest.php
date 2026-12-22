@@ -52,6 +52,72 @@ class AgentGoogleAccessTest extends TestCase
         $this->actingAs($this->owner);
     }
 
+    public function test_read_only_consent_exchange_and_refresh_use_only_the_dedicated_client(): void
+    {
+        config(['services.agent_google.client_id' => 'portal-client', 'services.agent_google.client_secret' => 'portal-secret',
+            'services.agent_google_login.client_id' => 'login-client', 'services.agent_google_login.client_secret' => 'login-secret']);
+        Http::fake([
+            self::TOKEN => Http::response($this->token(self::SEARCH)),
+            self::SITES => Http::response(['siteEntry' => [['siteUrl' => 'sc-domain:site.test', 'permissionLevel' => 'siteOwner']]]),
+            self::SITES.'/sc-domain%3Asite.test/searchAnalytics/query' => Http::response(['rows' => [[
+                'clicks' => 5, 'impressions' => 70, 'ctr' => 0.071, 'position' => 3.25,
+            ]]]),
+        ]);
+
+        $auth = $this->begin('search_console', self::SEARCH);
+        $this->assertSame('portal-client', $auth['client_id']);
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'valid']))->assertSessionHasNoErrors();
+        $this->post(route('agents.google.select', [$this->business, 'search_console']), [
+            'resource_id' => 'sc-domain:site.test', 'selection' => $this->choices()['selection'],
+        ])->assertSessionHasNoErrors();
+        $grant = AgentToolGrant::sole();
+        $this->assertSame('portal-client', $grant->credentials['portal_id']);
+        $this->assertStringNotContainsString('portal-secret', json_encode($grant->credentials));
+        $reader = app(GoogleToolReader::class);
+        $this->assertSame(5, $reader->searchConsole($grant, '2026-01-01', '2026-01-07')['clicks']);
+        foreach (['authorization_code', 'refresh_token'] as $type) {
+            Http::assertSent(fn (Request $r) => $r->url() === self::TOKEN && $r['grant_type'] === $type
+                && $r['client_id'] === 'portal-client' && $r['client_secret'] === 'portal-secret');
+        }
+        $this->assertSame('test-client', config('services.google.client_id'));
+
+        // Mark the old resource for review. No refresh tokens cross OAuth projects.
+        config(['services.agent_google.client_id' => '', 'services.agent_google.client_secret' => '',
+            'services.agent_google_login.client_id' => '', 'services.agent_google_login.client_secret' => '']);
+        $checklist = collect(app(AgentTools::class)->checklist($this->business));
+        $this->assertFalse($checklist->firstWhere('key', 'search_console')['current']);
+        $this->expectException(WorkUnavailable::class);
+        try {
+            $reader->searchConsole($grant, '2026-01-01', '2026-01-07');
+        } finally {
+            Http::assertSentCount(4);
+        }
+    }
+
+    public function test_legacy_grants_and_pending_google_consent_cannot_cross_to_another_project(): void
+    {
+        $grant = app(AgentTools::class)->grant($this->owner, $this->business, 'ga4', 'properties/456', 'Site',
+            ['refresh_token' => 'private-refresh', 'scope' => self::GA4]);
+        $auth = $this->begin('ga4', self::GA4);
+        $this->assertSame('test-client', $auth['client_id']);
+        config(['services.agent_google.client_id' => 'portal-client', 'services.agent_google.client_secret' => 'portal-secret',
+            'services.agent_google_login.client_id' => 'login-client', 'services.agent_google_login.client_secret' => 'login-secret']);
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'old']))->assertSessionHasErrors('google_access');
+
+        foreach ([['portal-client', ''], ['', 'portal-secret'], ['', ''], ['login-client', 'portal-secret']] as [$id, $secret]) {
+            config(['services.agent_google.client_id' => $id, 'services.agent_google.client_secret' => $secret]);
+            $this->post(route('agents.google.start', [$this->business, 'ga4']))->assertSessionHasErrors('google_access');
+        }
+        config(['services.agent_google.client_id' => 'portal-client', 'services.agent_google.client_secret' => 'portal-secret',
+            'services.agent_google_login.client_id' => 'login-client', 'services.agent_google_login.client_secret' => 'login-secret']);
+        $this->expectException(WorkUnavailable::class);
+        try {
+            app(GoogleToolReader::class)->ga4($grant, '2026-01-01', '2026-01-07');
+        } finally {
+            Http::assertNothingSent();
+        }
+    }
+
     public function test_only_the_selected_analytics_property_can_be_read_and_disconnect_blocks_a_queued_snapshot(): void
     {
         $auth = $this->begin('ga4', self::GA4);

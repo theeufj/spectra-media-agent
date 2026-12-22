@@ -2,6 +2,12 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowRightIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 
+const tools = [
+    ['Google Analytics', 'Review traffic and key events for one GA4 property.'],
+    ['Google Search Console', 'Track clicks, impressions and search position for one site.'],
+    ['Google Tag Manager', 'Check published tags and triggers in one container.'],
+];
+
 export default function Discover() {
     const user = usePage().props.auth?.user;
     const hasAccess = user?.isAdmin || user?.customers?.length > 0;
@@ -13,15 +19,35 @@ export default function Discover() {
                     <LockClosedIcon className="h-4 w-4" /> Invitation only
                 </span>
                 <h1 className="mt-6 text-5xl font-semibold leading-tight tracking-tight sm:text-6xl">Your agent workspace</h1>
-                <p className="mx-auto mt-5 max-w-lg text-lg leading-8 text-slate-600">
+                {!user && <p className="mx-auto mt-5 max-w-xl text-lg leading-8 text-slate-600">
+                    SiteToSpend’s AI agents help businesses find SEO issues, check conversion tracking and review ad spend.
+                    They deliver reports and recommendations in your private workspace.
+                </p>}
+                <p className={user ? 'mx-auto mt-5 max-w-lg text-lg leading-8 text-slate-600' : 'mt-4 text-sm text-slate-600'}>
                     {hasAccess ? 'Review findings, check progress and respond to requests.' :
-                        'Your Site to Spend contact will set up your agents and email you a private invitation. Open that link to get started.'}
+                        'Open the invitation in your email to get started.'}
                 </p>
-                {(!user || hasAccess) && <Link href={route(user?.isAdmin ? 'admin.agents.index' : user ? 'dashboard' : 'login')}
-                    className="mt-8 inline-flex items-center gap-4 rounded-xl bg-brand-dark px-6 py-4 font-semibold text-white hover:bg-brand-darker">
-                    {user ? 'Open workspace' : 'Sign in'} <ArrowRightIcon className="h-5 w-5" />
-                </Link>}
+                {(!user || hasAccess) && <div className="mt-8 flex flex-wrap items-center justify-center gap-6">
+                    <Link href={route(user?.isAdmin ? 'admin.agents.index' : user ? 'dashboard' : 'login')}
+                        className="inline-flex items-center gap-4 rounded-xl bg-brand-dark px-6 py-4 font-semibold text-white hover:bg-brand-darker">
+                        {user ? 'Open workspace' : 'Sign in'} <ArrowRightIcon className="h-5 w-5" />
+                    </Link>
+                    {!user && <Link href={route('privacy')} className="font-semibold text-brand-darker underline underline-offset-4">Privacy policy</Link>}
+                </div>}
             </section>
+            {!user && <section className="mx-auto mt-12 w-full max-w-2xl rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
+                <h2 className="text-xl font-semibold tracking-tight">Optional Google connections</h2>
+                <p className="mt-2 leading-7 text-slate-600">
+                    Signing in with Google only confirms your identity. You can choose one resource per tool and share it
+                    with just the agents listed for that tool. Access is read-only and you can remove it at any time.
+                </p>
+                <dl className="mt-4 divide-y divide-stone-200">
+                    {tools.map(([name, purpose]) => <div key={name} className="grid gap-1 py-3 text-sm leading-6 last:pb-0 sm:grid-cols-[11rem_1fr] sm:gap-4">
+                        <dt className="font-semibold">{name}</dt>
+                        <dd className="text-slate-600">{purpose}</dd>
+                    </div>)}
+                </dl>
+            </section>}
         </AgentLayout>
     );
 }

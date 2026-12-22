@@ -59,6 +59,18 @@ describe('operator-managed agent workspaces', () => {
         expect(screen.queryByText(/register|hire|set up SEO|checkout/i)).toBeNull();
     });
 
+    it('explains optional read-only Google connections and links the privacy policy before sign-in', () => {
+        render(<Discover />);
+        expect(screen.getByText(/SiteToSpend’s AI agents/)).toHaveTextContent('check conversion tracking');
+        expect(screen.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', '/privacy');
+        expect(screen.getByRole('heading', { name: 'Optional Google connections' })).toBeInTheDocument();
+        expect(screen.getByText(/Signing in with Google only confirms your identity/)).toHaveTextContent('Access is read-only');
+        expect(screen.getByText('Google Analytics').nextElementSibling).toHaveTextContent('one GA4 property');
+        expect(screen.getByText('Google Search Console').nextElementSibling).toHaveTextContent('one site');
+        expect(screen.getByText('Google Tag Manager').nextElementSibling).toHaveTextContent('one container');
+        expect(screen.queryByRole('button')).toBeNull();
+    });
+
     it('accepts a new business invitation through Google without collecting a password or requesting tool access', () => {
         render(<Invitation googleOnly email="owner@example.test" businessName="owner@example.test" token="invite" agents={['SEO Auditor', 'Tag Manager']} />);
         expect(screen.getByRole('heading')).toHaveTextContent('Meet your agents');
@@ -309,6 +321,8 @@ describe('business tool permissions', () => {
     it('requests a tool once for the listed agents and lets the owner skip to existing work', () => {
         render(<Workspace {...props} />);
         expect(screen.getByText('Read-only access')).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'How we use Google data' }).getAttribute('href')).toContain('#google-data');
+        expect(screen.getByText(/Google grants read access across the account for each tool/)).toBeTruthy();
         expect(screen.getByText('SEO Auditor · Reporting Analyst')).toBeTruthy();
         expect(screen.queryByText('Google Ads')).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Choose access for Google Analytics' }));
