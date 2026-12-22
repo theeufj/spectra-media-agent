@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Models\AiCost;
 use App\Models\Customer;
 use App\Services\AgentWork\AdCreativeProducer;
 use App\Services\AgentWork\WorkUnavailable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -71,6 +73,74 @@ class AgentCreativeReportTest extends TestCase
         $this->assertDatabaseHas('ai_costs', ['customer_id' => $hire->customer_id, 'operation' => 'agent_creative_draft', 'campaign_id' => null]);
         $this->assertDatabaseMissing('campaigns', ['customer_id' => $hire->customer_id]);
         Queue::assertNothingPushed();
+    }
+
+    public function test_draft_survives_a_timeout_then_a_truncated_model_response(): void
+    {
+        config(['ai.text_provider' => 'xai', 'services.xai.api_key' => 'test-key',
+            'services.google.credentials_path' => '/dev/null']);
+        Cache::put('gcp_vertex_access_token', 'test-token', 3000);
+        $timeouts = $limits = [];
+        Http::fake(function (Request $request, array $options) use (&$timeouts, &$limits) {
+            $timeouts[] = $options['timeout'];
+            if (str_contains($request->url(), 'api.x.ai/')) {
+                $limits[] = $request['max_tokens'];
+                throw new ConnectionException('Test timeout');
+            }
+            $limits[] = $request['generationConfig']['maxOutputTokens'];
+            $partial = count($timeouts) === 2;
+
+            return Http::response([[
+                'candidates' => [['content' => ['parts' => [['text' => $partial ? '{' : json_encode(self::DRAFT)]]],
+                    'finishReason' => $partial ? 'MAX_TOKENS' : 'STOP']],
+                'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 50],
+            ]]);
+        });
+
+        $hire = $this->hire();
+        $report = app(AdCreativeProducer::class)->run($hire, new AgentWorkItem);
+        $this->assertEquals([25, 25, 25], $timeouts);
+        $this->assertGreaterThanOrEqual(8192, min($limits));
+        $this->assertSame(['5', '3', '2'], array_column($report['metrics'], 'value'));
+        $this->assertSame(2, AiCost::where('customer_id', $hire->customer_id)->where('operation', 'agent_creative_draft')->count());
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $hire->customer_id]);
+    }
+
+    public function test_all_providers_share_the_time_left_after_tool_reads(): void
+    {
+        config(['ai.text_provider' => 'xai', 'services.xai.api_key' => 'test-key',
+            'services.google.credentials_path' => '/dev/null', 'services.openrouter.api_key' => 'test-key']);
+        Cache::put('gcp_vertex_access_token', 'test-token', 3000);
+        $timeouts = [];
+        Http::fake(function (Request $request, array $options) use (&$timeouts) {
+            $timeouts[] = $options['timeout'];
+            if (str_contains($request->url(), 'openrouter.ai/')) {
+                return Http::response(['choices' => [['message' => ['content' => json_encode(self::DRAFT)]]]]);
+            }
+
+            return Http::response([], 503);
+        });
+        $item = new AgentWorkItem;
+        $item->started_at = now()->subSeconds(58);
+        $report = app(AdCreativeProducer::class)->run($this->hire(), $item);
+        $this->assertCount(4, $timeouts);
+        $this->assertGreaterThan(0, min($timeouts));
+        $this->assertLessThanOrEqual(7, max($timeouts));
+        $this->assertSame(['5', '3', '2'], array_column($report['metrics'], 'value'));
+    }
+
+    public function test_an_expired_draft_does_not_start_another_http_request(): void
+    {
+        $this->fakeWriter(json_encode(self::DRAFT, JSON_THROW_ON_ERROR));
+        $item = new AgentWorkItem;
+        $item->started_at = now()->subSeconds(66);
+        try {
+            app(AdCreativeProducer::class)->run($this->hire(), $item);
+            $this->fail('Expired work produced a draft.');
+        } catch (WorkUnavailable $e) {
+            $this->assertSame('creative_provider_unavailable', $e->issueCode);
+        }
+        Http::assertNothingSent();
     }
 
     public function test_no_provider_uses_labelled_offer_templates_without_exposing_notes_or_requesting_the_page(): void

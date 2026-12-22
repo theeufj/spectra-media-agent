@@ -17,6 +17,9 @@ use Illuminate\Support\Facades\Validator;
 /** Produces reviewable assets without a campaign, ad account or publish action. */
 final class AdCreativeProducer implements RunnableAgent
 {
+    // RunAgentWork has 80s. Include input reads and leave room to validate and save.
+    private const DRAFT_BUDGET_SECONDS = 65;
+
     public function __construct(
         private readonly GeminiService $writer,
         private readonly AdCopyFeeScopeValidator $fees,
@@ -46,7 +49,7 @@ final class AdCreativeProducer implements RunnableAgent
         $rules = config('platform_rules.google');
         $generated = $this->writer->isVertexConfigured() || app(OpenRouterService::class)->isConfigured()
             || (config('ai.text_provider') === 'xai' && app(XaiService::class)->isConfigured());
-        $draft = $generated ? $this->generate($hire, $brief, $rules) : $this->localDraft($brief);
+        $draft = $generated ? $this->generate($hire, $item, $brief, $rules) : $this->localDraft($brief);
         $this->checkDraft($draft, $brief, $rules, $generated);
 
         $findings = [];
@@ -82,8 +85,14 @@ final class AdCreativeProducer implements RunnableAgent
         ];
     }
 
-    private function generate(AgentHire $hire, string $brief, array $rules): array
+    private function generate(AgentHire $hire, AgentWorkItem $item, string $brief, array $rules): array
     {
+        $elapsed = $item->started_at === null ? 0 : now()->diffInSeconds($item->started_at, absolute: true);
+        $remaining = self::DRAFT_BUDGET_SECONDS - $elapsed;
+        if ($remaining < 1) {
+            throw new WorkUnavailable('creative_provider_unavailable', 'The draft ran out of time after reading the inputs. Please try again.');
+        }
+
         $schema = AdCopyResponseSchema::forRules($rules);
         $schema['properties']['directions'] = [
             'type' => 'array', 'minItems' => 2, 'maxItems' => 2,
@@ -93,7 +102,7 @@ final class AdCreativeProducer implements RunnableAgent
         $response = $this->writer->generateContent(
             config('ai.models.default'),
             json_encode(['brief' => $brief], JSON_THROW_ON_ERROR),
-            config: ['responseMimeType' => 'application/json', 'responseJsonSchema' => $schema, 'maxOutputTokens' => 2048],
+            config: ['responseMimeType' => 'application/json', 'responseJsonSchema' => $schema, 'maxOutputTokens' => 8192],
             systemInstruction: AdCopyGenerationPolicy::instructions()
                 ."Write Google Search drafts. Use {$rules['headline_count']} distinct headlines up to {$rules['headline_max_length']} characters "
                 ."and {$rules['description_count']} distinct descriptions up to {$rules['description_max_length']} characters. "
@@ -103,7 +112,8 @@ final class AdCreativeProducer implements RunnableAgent
             maxRetries: 1,
             // The provider chain can make multiple requests and exchange OAuth credentials.
             context: ['customer_id' => $hire->customer_id, 'task_type' => 'creative',
-                'operation' => 'agent_creative_draft', 'text_timeout_seconds' => 8],
+                'operation' => 'agent_creative_draft', 'text_timeout_seconds' => 25,
+                'text_deadline' => hrtime(true) / 1e9 + $remaining],
         );
         $draft = is_string($response['text'] ?? null) ? json_decode($response['text'], true, 8) : null;
         if (! is_array($draft)) {
