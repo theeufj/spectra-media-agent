@@ -1,0 +1,356 @@
+<?php
+
+namespace App\Services\AgentWork;
+
+use App\Jobs\RunAgentWork;
+use App\Models\AgentHire;
+use App\Models\AgentWorkItem;
+use App\Models\Customer;
+use App\Models\User;
+use App\Services\Agents\AgentIssue;
+use App\Services\AgentWork\Pages\MonitorSettings;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+
+final class AgentWork
+{
+    public function __construct(
+        private readonly AgentHires $hires,
+        private readonly AgentCatalogue $catalogue,
+        private readonly PeriodWork $periods,
+    ) {}
+
+    public function request(User $owner, Customer $business, AgentHire $snapshot, string $action, string $key, ?string $periodEnd = null): AgentWorkItem
+    {
+        $this->catalogue->requireEnabled($business->id);
+
+        return DB::transaction(function () use ($owner, $business, $snapshot, $action, $key, $periodEnd) {
+            $hire = $this->hires->lockForOwner($owner, $business, $snapshot->id);
+            abort_if($hire->operator_managed && ! $owner->isFullAdmin(), 403);
+            Validator::make(['key' => $key, 'period_end' => $periodEnd], [
+                'key' => ['required', 'string', 'max:120'],
+                'period_end' => $hire->connected() ? ['nullable', 'date_format:Y-m-d', 'after_or_equal:1970-01-01'] : ['prohibited'],
+            ])->validate();
+            $target = $this->catalogue->role($hire->role)->target($hire->settings);
+            $mode = $this->mode($hire, $snapshot->scope_version, $action, $target);
+            if ($mode === 'blocked' || $action === 'publish_tag') {
+                throw ValidationException::withMessages(['action' => 'This action is not allowed for the current hire.']);
+            }
+
+            $existing = $hire->workItems()->where('trigger', 'manual')->where('request_key', $key)->first();
+            if ($existing) {
+                if ($existing->action !== $action || $existing->scope_version !== $hire->scope_version || $existing->target !== $target
+                    || ($periodEnd !== null && $existing->period_end !== $periodEnd)) {
+                    throw ValidationException::withMessages(['key' => 'This request key belongs to different work.']);
+                }
+
+                return $existing;
+            }
+
+            if ($hire->connected()) {
+                return $this->periods->request($hire, WorkPeriod::closed($hire, $periodEnd), $action, $target, $mode, $key, $owner)
+                    ?? throw new \LogicException('Manual work must have a request.');
+            }
+            if ($hire->operator_managed && $this->busy($hire)) {
+                throw ValidationException::withMessages(['action' => 'Wait for the current request to finish first.']);
+            }
+
+            return $this->createItem($hire, $action, $target, $mode, $key, $owner);
+        });
+    }
+
+    public function due(AgentHire $snapshot): ?AgentWorkItem
+    {
+        return DB::transaction(function () use ($snapshot) {
+            $hire = AgentHire::forCustomer($snapshot->customer_id)->where('operator_managed', true)
+                ->whereIn('recurrence', ['daily', 'weekly', 'monthly'])->where('status', 'active')->where('next_run_at', '<=', now())
+                ->lockForUpdate()->find($snapshot->id);
+            if (! $hire || ! $hire->next_run_at || ! $this->catalogue->enabledFor($hire->customer_id) || (! $hire->connected() && $this->busy($hire))) {
+                return null;
+            }
+            $role = $this->catalogue->role($hire->role);
+            $action = $role->actions()[0];
+            $target = $role->target($hire->settings);
+            $mode = $this->mode($hire, $hire->scope_version, $action, $target);
+            $due = $hire->next_run_at;
+            $key = $hire->recurrence.':'.$hire->scope_version.':'.$due->timestamp;
+            $hire->next_run_at = WorkPeriod::nextRun($hire, $due);
+            $hire->save();
+
+            if ($hire->connected() && $mode !== 'blocked') {
+                // Advance a single period per tick so an outage does not skip days.
+                $end = $due->setTimezone($hire->timezone)->subDay()->toDateString();
+
+                return $this->periods->request($hire, WorkPeriod::closed($hire, $end), $action, $target, $mode, $key, null);
+            }
+
+            return $mode === 'blocked' ? null : $this->createItem($hire, $action, $target, $mode, $key, null);
+        });
+    }
+
+    public function revisit(AgentWorkItem $snapshot): ?AgentWorkItem
+    {
+        return DB::transaction(function () use ($snapshot) {
+            $hire = AgentHire::forCustomer($snapshot->customer_id)->where('operator_managed', true)
+                ->where('status', 'active')->lockForUpdate()->find($snapshot->agent_hire_id);
+            if (! $hire || ! $hire->connected() || ! $this->catalogue->enabledFor($hire->customer_id)) {
+                return null;
+            }
+            // Source writers only touch completed rows. Lock sources before changing
+            // completed records to preserve lock ordering with the ingestion path.
+            $item = $hire->workItems()->where('status', $snapshot->status)->find($snapshot->id);
+            if (! $item || ! $item->period_end || ($item->status === 'waiting_for_data' && ! $item->deadline_at->isFuture())) {
+                return null;
+            }
+            $mode = $this->mode($hire, $item->scope_version, $item->action, $item->target);
+
+            return $mode === 'blocked' ? null : $this->periods->retry($hire, $item, $mode);
+        });
+    }
+
+    private function busy(AgentHire $hire): bool
+    {
+        return $hire->workItems()->whereIn('status', AgentWorkItem::OPEN_STATUSES)->where('deadline_at', '>', now())
+            ->where(fn ($q) => $q->where('action', '!=', 'publish_tag')->orWhere('status', '!=', 'awaiting_approval'))->exists();
+    }
+
+    private function createItem(AgentHire $hire, string $action, string $target, string $mode, string $key, ?User $actor): AgentWorkItem
+    {
+        $item = $hire->workItems()->create([
+            'customer_id' => $hire->customer_id, 'trigger' => $actor ? 'manual' : 'scheduled', 'request_key' => $key,
+            'action' => $action, 'target' => $target, 'scope_version' => $hire->scope_version,
+            'deadline_at' => $hire->operator_managed ? now()->addWeek() : $hire->paid_through,
+            'status' => $mode === 'approval' ? 'awaiting_approval' : 'queued',
+        ]);
+        $item->record('requested', $actor, ['mode' => $mode]);
+
+        return $item;
+    }
+
+    /** The browser selects an existing immutable review. It cannot supply a tag, version or diff. */
+    public function requestTagChange(User $operator, Customer $business, AgentWorkItem $review, int $version): AgentWorkItem
+    {
+        $this->catalogue->requireEnabled($business->id);
+        abort_unless($operator->isFullAdmin() && $review->customer_id === $business->id, 404);
+
+        return DB::transaction(function () use ($operator, $business, $review, $version) {
+            $hire = $this->hires->lockForOwner($operator, $business, $review->agent_hire_id);
+            $source = $hire->workItems()->where('status', 'completed')->where('scope_version', $version)
+                ->whereNotNull('change_plan')->findOrFail($review->id);
+            $key = 'gtm:'.$source->uuid;
+            if ($this->mode($hire, $version, 'publish_tag', $source->target) !== 'approval' || $business->hasAdvertising()
+                || ($source->action === 'inspect' && $hire->workItems()->where('status', 'completed')->where('id', '>', $source->id)->exists())
+                || $hire->workItems()->where('action', 'publish_tag')->whereIn('status', AgentWorkItem::OPEN_STATUSES)
+                    ->where('deadline_at', '>', now())->exists()
+                || $hire->workItems()->where('request_key', $key)->exists()) {
+                throw ValidationException::withMessages(['change' => 'This review is unavailable or has already been requested. Check recent activity.']);
+            }
+            $item = $this->createItem($hire, 'publish_tag', $source->target, 'approval', $key, $operator);
+            $item->change_plan = $source->change_plan;
+            $item->save();
+            $item->record('proposed', $operator, ['review' => $source->uuid, 'change' => $item->change_plan]);
+
+            return $item;
+        });
+    }
+
+    public function decide(User $owner, Customer $business, AgentWorkItem $request, bool $approve): AgentWorkItem
+    {
+        $this->catalogue->requireEnabled($business->id);
+
+        return DB::transaction(function () use ($owner, $business, $request, $approve) {
+            $hire = $this->hires->lockForOwner($owner, $business, $request->agent_hire_id);
+            abort_unless($owner->isOwnerOf($business), 403);
+            $item = $hire->workItems()->lockForUpdate()->findOrFail($request->id);
+            if ($item->status !== 'awaiting_approval' || ! $item->deadline_at->isFuture()
+                || $this->mode($hire, $item->scope_version, $item->action, $item->target) !== 'approval') {
+                throw ValidationException::withMessages(['approval' => 'This request is no longer awaiting approval.']);
+            }
+
+            if ($approve) {
+                if ($item->action === 'publish_tag' && ! $item->change_plan) {
+                    throw ValidationException::withMessages(['approval' => 'This change is no longer available.']);
+                }
+                // A publication must be followed by a fresh inspection, never one
+                // which collected some of its pages against the previous live version.
+                if ($item->action === 'publish_tag' && $this->busy($hire)) {
+                    throw ValidationException::withMessages(['approval' => 'Finish or decline the pending inspection before approving publication.']);
+                }
+                if ($item->period_end && ! $this->periods->unchanged($hire, $item, 'approval')) {
+                    return $item;
+                }
+                $item->approved_by = $owner->id;
+                $item->approved_at = now();
+                $item->status = 'queued';
+            } else {
+                $item->status = 'cancelled';
+                $item->finished_at = now();
+            }
+            $item->save();
+            $item->record($approve ? 'approved' : 'denied', $owner);
+
+            return $item;
+        });
+    }
+
+    /**
+     * Workers use explicit IDs, never the active business in the browser.
+     * Only the caller that wins the queued -> running transition may do work.
+     */
+    public function claim(int $customerId, int $hireId, int $itemId): ?AgentWorkItem
+    {
+        return DB::transaction(function () use ($customerId, $hireId, $itemId) {
+            $item = $this->lockRunnable($customerId, $hireId, $itemId, 'queued');
+            if (! $item) {
+                return null;
+            }
+
+            $item->status = 'running';
+            $item->started_at = now();
+            $item->attempts++;
+            $item->save();
+            $item->record('started', null, ['attempt' => $item->attempts]);
+
+            return $item;
+        });
+    }
+
+    /** Before every managed write, renew the same access and owner checks used for publication. */
+    public function checkChange(AgentWorkItem $attempt): void
+    {
+        DB::transaction(function () use ($attempt) {
+            $item = $this->lockRunnable($attempt->customer_id, $attempt->agent_hire_id, $attempt->id, 'running');
+            if (! $item || $item->action !== 'publish_tag' || $item->attempts !== $attempt->attempts
+                || ! $item->change_plan || $item->change_plan !== $attempt->change_plan) {
+                throw new WorkUnavailable('approval_revoked', 'The approved change is no longer authorised. Review the live version before continuing.');
+            }
+        });
+    }
+
+    /** Yield between individual pages. A lost dispatch is recovered by the normal queue sweep. */
+    public function checkpoint(AgentWorkItem $attempt, array $state): ?AgentWorkItem
+    {
+        return DB::transaction(function () use ($attempt, $state) {
+            $item = $this->lockRunnable($attempt->customer_id, $attempt->agent_hire_id, $attempt->id, 'running');
+            if (! $item || $item->attempts !== $attempt->attempts) {
+                return null;
+            }
+            $item->scan_state = $state;
+            $item->status = 'queued';
+            $item->save();
+            $item->record('page_checked', null, ['checked' => count($state['pages']), 'pending' => count($state['pending'])]);
+
+            return $item;
+        });
+    }
+
+    /**
+     * Persist an already verified result inside the final access check. The
+     * callback does database writes only and returns evidence for the event.
+     *
+     * @param  callable(AgentWorkItem): array  $persist
+     */
+    public function complete(AgentWorkItem $attempt, callable $persist): bool
+    {
+        return $this->finish($attempt, $persist);
+    }
+
+    public function fail(AgentWorkItem $attempt, AgentIssue $issue): bool
+    {
+        return $this->finish($attempt, $issue);
+    }
+
+    private function finish(AgentWorkItem $attempt, callable|AgentIssue $result): bool
+    {
+        return DB::transaction(function () use ($attempt, $result) {
+            $item = $this->lockRunnable($attempt->customer_id, $attempt->agent_hire_id, $attempt->id, 'running');
+            if (! $item || $item->attempts !== $attempt->attempts) {
+                return false;
+            }
+
+            if ($result instanceof AgentIssue) {
+                $item->failure = $result->toArray();
+                $item->status = 'failed';
+                $evidence = ['code' => $result->code];
+            } else {
+                $evidence = $result($item);
+                if ($item->period_end) {
+                    $hire = AgentHire::forCustomer($item->customer_id)->findOrFail($item->agent_hire_id);
+                    $evidence = $this->periods->publish($hire, $item, $evidence);
+                }
+                $item->status = 'completed';
+            }
+            $item->finished_at = now();
+            $item->save();
+            $item->record($item->status, null, $evidence);
+            if ($item->is_current || ($item->scan_state['complete'] ?? false)) {
+                $item->record('published', null, ['channel' => 'workspace', 'revision' => $item->revision]);
+            }
+            if ($item->action === 'publish_tag' && $item->status === 'completed') {
+                $hire = AgentHire::forCustomer($item->customer_id)->findOrFail($item->agent_hire_id);
+                $mode = $this->mode($hire, $item->scope_version, 'inspect', $item->target);
+                if ($mode !== 'blocked' && ! $this->busy($hire)) {
+                    RunAgentWork::enqueue($this->createItem($hire, 'inspect', $item->target, $mode, 'verify:'.$item->uuid, null));
+                }
+            }
+
+            return true;
+        });
+    }
+
+    private function lockRunnable(int $customerId, int $hireId, int $itemId, string $status): ?AgentWorkItem
+    {
+        if (! $this->catalogue->enabledFor($customerId)) {
+            return null;
+        }
+        $hire = AgentHire::forCustomer($customerId)->whereHas('customer')->lockForUpdate()->find($hireId);
+        $item = $hire?->workItems()->where('status', $status)->lockForUpdate()->find($itemId);
+        if (! $item || ! $item->deadline_at->isFuture()) {
+            return null;
+        }
+
+        $mode = $this->mode($hire, $item->scope_version, $item->action, $item->target);
+        if ($mode === 'automatic' || ($mode === 'approval' && $item->approved_at && $item->approved_by
+            && $hire->customer instanceof Customer && User::find($item->approved_by)?->isOwnerOf($hire->customer))) {
+            return ! $item->period_end || $this->periods->unchanged($hire, $item, $mode) ? $item : null;
+        }
+        if ($mode !== 'approval' && ! $hire->monitored()) {
+            return null;
+        }
+
+        // Recovery must never replay a former owner's approval. Close the
+        // request under the existing locks so a new owner can review fresh work.
+        if ($hire->operator_managed) {
+            $item->status = 'cancelled';
+            $item->finished_at = now();
+            $item->save();
+            $item->record('cancelled', null, ['reason' => $mode === 'approval' ? 'approval_revoked' : 'monitor_access_changed']);
+        }
+
+        return null;
+    }
+
+    private function mode(AgentHire $hire, int $version, string $action, string $target): string
+    {
+        if ($hire->status !== 'active' || ! $hire->hasWorkAccess() || $hire->scope_version !== $version) {
+            return 'blocked';
+        }
+
+        if ($hire->monitored() && (! $hire->customer instanceof Customer || $hire->customer->is_sandbox
+            || ! MonitorSettings::matches($hire->customer, $target))) {
+            return 'blocked';
+        }
+        if ($action === 'publish_tag') {
+            return $hire->monitored() && $hire->role === 'tag_manager' && $hire->settings['managed_gtm']
+                && $hire->customer instanceof Customer && ! $hire->customer->hasAdvertising()
+                && $this->mode($hire, $version, 'inspect', $target) !== 'blocked' ? 'approval' : 'blocked';
+        }
+        $role = $this->catalogue->role($hire->role);
+        if (! in_array($action, $role->actions(), true) || $target !== $role->target($hire->settings)) {
+            return 'blocked';
+        }
+
+        return $hire->rules()->where('action', $action)->where('target', $target)->value('mode') ?? 'blocked';
+    }
+}

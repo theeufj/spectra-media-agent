@@ -38,6 +38,10 @@ class DashboardController extends Controller
             return redirect()->route('quick-start');
         }
 
+        if (! $activeCustomer->hasAdvertising()) {
+            return redirect()->route('agents.workspace', $activeCustomer);
+        }
+
         // The only proxy this app has for "has this account been seen lately".
         // There is no users.last_login_at column, and activity_logs is archived
         // away at 30 days, so without this row the answer past a month is

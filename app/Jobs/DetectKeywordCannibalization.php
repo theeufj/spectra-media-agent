@@ -36,7 +36,7 @@ class DetectKeywordCannibalization implements ShouldQueue
         $found = 0;
         $errors = 0;
 
-        $googleCustomers = Customer::whereNotNull('google_ads_customer_id')
+        $googleCustomers = Customer::advertising()->whereNotNull('google_ads_customer_id')
             ->whereHas('campaigns', fn ($q) => $q->whereNotNull('google_ads_campaign_id')->where('status', CampaignStatus::Active))
             ->get();
 
@@ -50,7 +50,7 @@ class DetectKeywordCannibalization implements ShouldQueue
             }
         }
 
-        $microsoftCustomers = Customer::whereNotNull('microsoft_ads_customer_id')
+        $microsoftCustomers = Customer::advertising()->whereNotNull('microsoft_ads_customer_id')
             ->whereHas('campaigns', fn ($q) => $q->whereNotNull('microsoft_ads_campaign_id')->where('status', CampaignStatus::Active))
             ->whereNotIn('id', $googleCustomers->pluck('id'))
             ->get();

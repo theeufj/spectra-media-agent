@@ -1,10 +1,15 @@
 import Header from '@/Components/Header';
+import AgentLayout from '@/Layouts/AgentLayout';
 import Footer from '@/Components/Footer';
 import TenantTheme from '@/Components/TenantTheme';
 import { usePage } from '@inertiajs/react';
 
 export default function GuestLayout({ children }) {
-    const { auth } = usePage().props;
+    const { auth, inviteOnly } = usePage().props;
+
+    if (inviteOnly) {
+        return <AgentLayout account><div className="mx-auto w-full max-w-md">{children}</div></AgentLayout>;
+    }
 
     return (
         <div className="flex flex-col min-h-screen bg-gray-50">

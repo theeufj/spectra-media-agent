@@ -1,5 +1,7 @@
 # Spectra Media Agent — System Architecture
 
+For the invite-only SiteToSpend product, see [Agent workspaces](docs/agent-work.md), [Reporting Analyst and Conversion Manager setup](docs/agent-sources.md) and [SEO Auditor and Tag Manager setup](docs/agent-monitoring.md). The architecture below covers the advertising platform that supplies some of their existing tools.
+
 > A complete guide to the autonomous advertising platform: every agent, job, and service, and how they fit together.
 
 ## High-Level Overview

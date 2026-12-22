@@ -43,6 +43,10 @@ class SearchConsoleService
      */
     private const REPORTING_LAG_DAYS = 3;
 
+    private const AGENT_TIMEOUT = 4;
+
+    private ?int $requestTimeout = null;
+
     private ?string $token = null;
 
     private ?string $sitesError = null;
@@ -53,13 +57,16 @@ class SearchConsoleService
      * @param  string  $dimension  'query', 'page', 'country' or 'device'
      * @return array{success: bool, rows?: list<array<string, mixed>>, error?: string, source?: string, property?: string, verified_host?: string, aggregation?: string, reporting_start?: string, reporting_end?: string}
      */
-    public function performance(Customer $customer, string $dimension = 'query', int $days = 28, int $limit = 100): array
+    public function performance(Customer $customer, string $dimension = 'query', int $days = 28, int $limit = 100, ?string $exactPage = null): array
     {
         $binding = $this->binding($customer);
         if (! $binding) {
             return ['success' => false, 'error' => $customer->website ? 'This customer has no verified Search Console binding for the current website. Verify this customer’s assigned tracking container on their website first.' : 'Customer has no website configured'];
         }
         $site = $binding['property'];
+        if ($exactPage !== null && ($this->websiteHost($exactPage) !== $binding['host'] || ! $this->containsUrl($site, $exactPage))) {
+            return ['success' => false, 'error' => 'This page is outside the bound website.'];
+        }
 
         $token = $this->accessToken();
         if (! $token) {
@@ -74,9 +81,12 @@ class SearchConsoleService
             return ['success' => false, 'error' => 'Unsupported Search Console dimension'];
         }
 
+        $filter = $exactPage !== null
+            ? ['dimension' => 'page', 'operator' => 'equals', 'expression' => $exactPage]
+            : ['dimension' => 'page', 'operator' => 'includingRegex', 'expression' => '^https?://'.preg_quote($binding['host']).'(?::(?:80|443))?/'];
         try {
-            $response = Http::withToken($token)
-                ->timeout(60)
+            $response = Http::withToken($token)->withoutRedirecting()
+                ->timeout($this->requestTimeout ?? 60)
                 ->post(self::SITES_ENDPOINT.'/'.urlencode($site).'/searchAnalytics/query', [
                     'startDate' => $start->toDateString(),
                     'endDate' => $end->toDateString(),
@@ -88,10 +98,7 @@ class SearchConsoleService
                     // subdomains. Customer reports are restricted to the exact
                     // verified host, with page-level aggregation made explicit.
                     'aggregationType' => 'auto',
-                    'dimensionFilterGroups' => [['groupType' => 'and', 'filters' => [[
-                        'dimension' => 'page', 'operator' => 'includingRegex',
-                        'expression' => '^https?://'.preg_quote($binding['host']).'(?::(?:80|443))?/',
-                    ]]]],
+                    'dimensionFilterGroups' => [['groupType' => 'and', 'filters' => [$filter]]],
                 ]);
 
             if (! $response->successful()) {
@@ -112,8 +119,8 @@ class SearchConsoleService
                 'rows' => array_map(fn ($row) => [
                     'key' => $row['keys'][0] ?? null,
                     'page' => $dimension === 'query_page' ? ($row['keys'][1] ?? null) : null,
-                    'clicks' => $row['clicks'] ?? 0,
-                    'impressions' => $row['impressions'] ?? 0,
+                    'clicks' => $row['clicks'] ?? ($exactPage === null ? 0 : null),
+                    'impressions' => $row['impressions'] ?? ($exactPage === null ? 0 : null),
                     'ctr' => $row['ctr'] ?? 0.0,
                     // Google reports position as a float average; keep it that
                     // way rather than rounding, since a move from 8.4 to 7.6 is
@@ -272,6 +279,60 @@ class SearchConsoleService
         return $id;
     }
 
+    /** Check this one property against current Google permissions. Never infer customer ownership from this. */
+    public function canReadProperty(string $property): bool
+    {
+        if (! config('services.google.client_id') || ! config('services.google.client_secret') || ! config('services.gtm.platform_refresh_token')) {
+            return false;
+        }
+        $token = $this->accessToken();
+        if (! $token) {
+            return false;
+        }
+        $response = Http::withToken($token)->withoutRedirecting()->timeout(self::AGENT_TIMEOUT)
+            ->get(self::SITES_ENDPOINT.'/'.rawurlencode($property));
+
+        return $response->successful() && $response->json('siteUrl') === $property
+            && in_array($response->json('permissionLevel'), ['siteOwner', 'siteFullUser', 'siteRestrictedUser'], true);
+    }
+
+    /**
+     * Bound the four Google requests in an agent page check. Keep credentials,
+     * error details, other URLs and arbitrary Search Console strings out of reports.
+     *
+     * @return array{verdict: string, google_canonical: ?string, clicks: ?int, impressions: ?int}|null
+     */
+    public function pageSignals(Customer $customer, string $url): ?array
+    {
+        $reader = clone $this;
+        $reader->requestTimeout = self::AGENT_TIMEOUT;
+        $inspection = $reader->inspectUrl($customer, $url);
+        if (! $inspection['success'] || ! is_string($inspection['verdict'])) {
+            return null;
+        }
+        $performance = $reader->performance($customer, 'page', 28, 1, $url);
+        $binding = $this->binding($customer);
+        if (! $binding || $binding['property'] !== $inspection['property'] || $binding['host'] !== $this->websiteHost($url)) {
+            return null;
+        }
+        $row = $performance['rows'][0] ?? [];
+        if (($row['key'] ?? null) !== $url || ($performance['property'] ?? null) !== $inspection['property']) {
+            $row = [];
+        }
+
+        return [
+            'verdict' => $inspection['verdict'],
+            'google_canonical' => is_string($inspection['google_canonical']) ? $inspection['google_canonical'] : null,
+            'clicks' => $this->count($row['clicks'] ?? null),
+            'impressions' => $this->count($row['impressions'] ?? null),
+        ];
+    }
+
+    private function count(mixed $value): ?int
+    {
+        return (is_int($value) || is_float($value)) && $value >= 0 && $value == (int) $value ? (int) $value : null;
+    }
+
     /** Read the indexed version, not a live crawl; never submit indexing requests. */
     public function inspectUrl(Customer $customer, string $url): array
     {
@@ -284,14 +345,15 @@ class SearchConsoleService
             if ($this->websiteHost($url) !== $binding['host'] || ! $this->containsUrl($site, $url)) {
                 return ['success' => false, 'error' => 'This URL is outside the website’s Search Console property.'];
             }
-            if (! $this->isVerified($customer)) {
+            $verified = $this->requestTimeout !== null ? $this->canReadProperty($site) : $this->isVerified($customer);
+            if (! $verified) {
                 return ['success' => false, 'error' => $this->sitesError ?? 'The platform Google account does not have access to this Search Console property. Grant it property access in Search Console.'];
             }
             $token = $this->accessToken();
             if (! $token) {
                 return ['success' => false, 'error' => 'Could not authenticate with Search Console.'];
             }
-            $response = Http::withToken($token)->timeout(20)
+            $response = Http::withToken($token)->withoutRedirecting()->timeout($this->requestTimeout ?? 20)
                 ->post('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
                     'inspectionUrl' => $url, 'siteUrl' => $site, 'languageCode' => 'en-US',
                 ]);
@@ -387,7 +449,7 @@ class SearchConsoleService
             return $this->token;
         }
 
-        $response = Http::asForm()->timeout(30)->post('https://oauth2.googleapis.com/token', [
+        $response = Http::asForm()->withoutRedirecting()->timeout($this->requestTimeout ?? 30)->post('https://oauth2.googleapis.com/token', [
             'client_id' => config('services.google.client_id'),
             'client_secret' => config('services.google.client_secret'),
             'refresh_token' => config('services.gtm.platform_refresh_token'),

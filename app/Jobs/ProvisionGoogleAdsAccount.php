@@ -59,7 +59,7 @@ class ProvisionGoogleAdsAccount implements ShouldQueue
      */
     public static function dispatchIfNeeded(Customer $customer): void
     {
-        if ($customer->is_sandbox || $customer->google_ads_customer_id) {
+        if (! $customer->hasAdvertising() || $customer->is_sandbox || $customer->google_ads_customer_id) {
             return;
         }
 
@@ -102,7 +102,7 @@ class ProvisionGoogleAdsAccount implements ShouldQueue
     {
         $customer = $this->customer->fresh();
 
-        if (! $customer) {
+        if (! $customer || ! $customer->hasAdvertising()) {
             return;
         }
 
@@ -190,6 +190,13 @@ class ProvisionGoogleAdsAccount implements ShouldQueue
             'google_ads_link_status' => 'managed',
             'google_ads_link_confirmed_at' => now(),
         ]);
+
+        // Retain the created account's identity even if advertising was disabled
+        // during provisioning, but stop before launching work or contacting owners.
+        $customer = Customer::advertising()->find($customer->id);
+        if (! $customer) {
+            return;
+        }
         ResumeCampaignLaunches::dispatch($customer->id);
 
         AgentActivity::record(

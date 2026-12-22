@@ -372,3 +372,5 @@ Schedule::command('admin:warm-usage-dashboard')
 Schedule::job(new \App\Jobs\ArchiveActivityLogs)->dailyAt('02:30')->withoutOverlapping();
 
 Schedule::job(new \App\Jobs\ReconcileSetupHandovers)->everyFifteenMinutes()->withoutOverlapping()->onFailure(notifyAdminOnFailure('ReconcileSetupHandovers'));
+
+Schedule::job(new Scheduled\DispatchAgentWork)->everyFiveMinutes()->withoutOverlapping();

@@ -40,6 +40,10 @@ class RecordSiteConversion implements ShouldQueue
 
     public function handle(): void
     {
+        if (! $this->customer->hasAdvertising()) {
+            return;
+        }
+
         // Fixed here rather than left to each child job: these events happen
         // now, and Google attributes on the conversion timestamp, so a retry
         // tomorrow must not record the conversion as happening tomorrow.

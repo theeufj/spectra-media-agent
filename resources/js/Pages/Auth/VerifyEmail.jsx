@@ -15,7 +15,7 @@ import { SUBMIT } from '@/Components/Forms';
  * and the glyph floated on white. And the page's only heading was an <h2>, on a
  * page with no <h1> above it.
  */
-export default function VerifyEmail({ status, auth }) {
+export default function VerifyEmail({ status, auth, inviteOnly }) {
     const { post, processing } = useForm({});
     const { data: verification } = usePolling(route('verification.notice'), {
         interval: 5000,
@@ -49,7 +49,9 @@ export default function VerifyEmail({ status, auth }) {
                 <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-gray-600">
                     We've sent a verification link to{' '}
                     <strong className="break-all font-semibold">{auth?.user?.email || 'your email address'}</strong>.
-                    {' '}Click it and we'll take you straight to setting up your first campaign.
+                    {' '}{inviteOnly
+                        ? 'Follow the link to verify your email and return to your workspace.'
+                        : "Click it and we'll take you straight to setting up your first campaign."}
                 </p>
                 <p className="mt-3 text-xs text-gray-500">
                     You can open the link in another tab. This page will continue automatically once your email is verified.

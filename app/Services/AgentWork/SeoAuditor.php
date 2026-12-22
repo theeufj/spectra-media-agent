@@ -1,0 +1,186 @@
+<?php
+
+namespace App\Services\AgentWork;
+
+use App\Models\AgentHire;
+use App\Models\AgentWorkItem;
+use App\Models\Customer;
+use App\Services\AgentWork\Pages\LastReport;
+use App\Services\AgentWork\Pages\MonitorSettings;
+use App\Services\AgentWork\Pages\PublicPage;
+use App\Services\AgentWork\Pages\SeoIndexability;
+use App\Services\SEO\SeoAuditService;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+
+final class SeoAuditor implements RunnableAgent
+{
+    public function actions(): array
+    {
+        return ['audit', 'recheck'];
+    }
+
+    public function settings(array $input): array
+    {
+        if (! empty($input['monitor'])) {
+            return MonitorSettings::validate($input, 'seo_auditor');
+        }
+
+        return Validator::make($input, ['url' => PublicPage::rules()])->validate();
+    }
+
+    public function target(array $settings): string
+    {
+        return $settings['url'];
+    }
+
+    public function run(AgentHire $hire, AgentWorkItem $item): array
+    {
+        $this->business($hire);
+        $page = PublicPage::fetch($hire->settings['url']);
+        $assessment = $this->inspectPage($hire, $page);
+        $findings = $assessment['issues'];
+        $score = $assessment['score'].'/100';
+        $previous = LastReport::before($hire, $item);
+        $last = collect($previous['metrics'] ?? [])->firstWhere('label', 'Page score');
+        $summary = $last ? "The page score was {$last['value']} on the previous check and is now {$score}." : "This page scored {$score} on the source checks.";
+        if ($last) {
+            $prior = array_column($previous['findings'] ?? [], 'title');
+            $current = array_column($findings, 'title');
+            $removed = array_diff($prior, $current);
+            $added = array_diff($current, $prior);
+            if ($removed) {
+                $summary .= ' These checks no longer raise concerns about '.strtolower(implode(', ', $removed)).'.';
+            }
+            if ($added) {
+                $summary .= ' Review the new findings on '.strtolower(implode(', ', $added)).'.';
+            }
+        }
+        $summary .= ' Google indexing remains unverified. The score covers the supplied HTML only.';
+
+        return [
+            'title' => $item->action === 'recheck' ? 'SEO recheck' : 'SEO audit',
+            'summary' => $summary,
+            'metrics' => [
+                ['label' => 'Page score', 'value' => $score],
+                ['label' => 'Critical findings', 'value' => (string) count(array_filter($findings, fn ($f) => $f['severity'] === 'critical'))],
+                ['label' => 'H1 headings', 'value' => (string) $assessment['headings']],
+                ['label' => 'Images missing alt', 'value' => (string) $assessment['missing_alt']],
+            ],
+            'findings' => array_map(static fn ($finding) => array_diff_key($finding, ['code' => true]), $findings),
+        ];
+    }
+
+    private function business(AgentHire $hire): Customer
+    {
+        $customer = $hire->customer;
+        if (! $customer instanceof Customer) {
+            throw new WorkUnavailable('missing_business', 'This business is no longer available for an audit.');
+        }
+
+        return $customer;
+    }
+
+    /** Only codes in checks have been verified well enough to close a previous issue. */
+    public function inspectPage(AgentHire $hire, PublicPage $page): array
+    {
+        $customer = $this->business($hire);
+        $document = $page->readableDocument();
+        $url = $page->url;
+        $audit = (new SeoAuditService($customer))->assessPage($page->html, $url, [
+            'is_https' => str_starts_with(strtolower($url), 'https://'),
+        ]);
+
+        $details = $audit['details'];
+        $findings = [];
+        $monitored = ! empty($hire->settings['monitor']);
+        if (SeoIndexability::restricted($page, $document)) {
+            $findings[] = [
+                'code' => 'indexing_restriction',
+                'title' => 'Indexing restriction found', 'severity' => 'critical',
+                'detail' => 'A response header or robots meta tag asks crawlers to exclude this page.',
+                'recommendation' => 'If this page should appear in search, remove the exclusion and check the published page again.',
+            ];
+        }
+        // A title inside a graphic cannot satisfy the document title check.
+        $titleCount = $monitored ? $document->filter('head > title')->count() : 1;
+        if ($titleCount !== 1) {
+            $findings[] = [
+                'code' => 'page_title', 'title' => 'Page title', 'severity' => $titleCount ? 'warning' : 'critical',
+                'detail' => $titleCount ? 'The page head contains more than one title.' : 'Missing page title tag',
+                'recommendation' => 'Add one distinctive title to the page head describing the service and business.',
+            ];
+        }
+        foreach (['critical', 'warning', 'info'] as $severity) {
+            foreach ($audit['issues'] as $issue) {
+                if ($issue['severity'] !== $severity) {
+                    continue;
+                }
+                $finding = $this->finding($issue, $details, $monitored);
+                if (($monitored && $finding['code'] === 'canonical') || ($titleCount !== 1 && $finding['code'] === 'page_title')) {
+                    continue;
+                }
+                $findings[] = $finding;
+            }
+        }
+        if (! $details['schema']['has_schema']) {
+            $findings[] = [
+                'code' => 'structured_data', 'title' => 'Structured data', 'severity' => 'info',
+                'detail' => 'No JSON-LD type was found in the page source.',
+                'recommendation' => 'Where applicable, add structured data matching the visible business, service or product details.',
+            ];
+        }
+
+        $checks = [
+            'indexing_restriction', 'page_title', 'search_description', 'canonical', 'mobile_viewport',
+            'main_heading', 'heading_order', 'image_descriptions', 'internal_navigation', 'https',
+            'page_depth', 'topic_clarity', 'social_preview', 'structured_data',
+        ];
+        if ($monitored && ($canonical = SeoIndexability::canonicalIssue($page, $document))) {
+            $findings[] = $canonical;
+        }
+        $signals = SeoIndexability::google($customer, $page->url, $monitored && ($hire->settings['search_console'] ?? false));
+
+        return [
+            'score' => (int) $audit['score'],
+            'headings' => $details['headings']['h1_count'],
+            'missing_alt' => $details['images']['missing_alt_count'],
+            'issues' => array_merge($findings, $signals['issues']),
+            'checks' => array_merge($checks, $signals['checks']),
+            'indexing' => $signals['indexing'],
+            'clicks' => $signals['clicks'],
+            'impressions' => $signals['impressions'],
+        ];
+    }
+
+    private function finding(array $issue, array $details, bool $monitored): array
+    {
+        $meta = $details['meta'];
+        $message = $issue['message'];
+        [$code, $title, $recommendation] = match ($issue['category']) {
+            'meta' => match (true) {
+                str_contains($message, 'canonical') => ['canonical', 'Canonical URL', 'Declare the preferred public URL in one canonical link in the page head.'],
+                str_contains($message, 'description') => ['search_description', 'Search description', 'Write a concise description of the offer and how to take the next step.'],
+                default => ['page_title', 'Page title', 'Write a distinctive page title that names the service and business in roughly 30–60 characters.'],
+            },
+            'mobile' => ['mobile_viewport', 'Mobile viewport', 'Include a viewport declaration with width=device-width and initial-scale=1.'],
+            'headings' => str_contains($message, 'hierarchy')
+                ? ['heading_order', 'Heading order', 'Use H2 for sections under the main heading, then H3 for subsections.']
+                : ['main_heading', 'Main heading', 'Use one clear H1 that describes what visitors can do here.'],
+            'images' => ['image_descriptions', 'Image descriptions', 'Describe informative images and use an empty alt attribute for decorative images.'],
+            'links' => ['internal_navigation', 'Internal navigation', 'Link to relevant services or the next step using descriptive anchor text.'],
+            'security' => ['https', 'HTTPS', 'Serve this page over HTTPS and update links to use the secure address.'],
+            'content' => str_contains($message, 'Thin content')
+                ? ['page_depth', 'Page depth', 'Check that the page answers practical questions about the offer, eligibility and next steps.']
+                : ['topic_clarity', 'Topic clarity', 'Name the main service naturally in the title, heading and opening text.'],
+            default => ['social_preview', 'Social preview', 'Add accurate Open Graph title, description and image tags for link previews.'],
+        };
+        $detail = match ($title) {
+            'Page title' => ! $monitored && $meta['title'] ? $message.'. Current title is “'.Str::limit($meta['title'], 100).'”.' : $message,
+            'Page depth' => "The source contains {$details['content']['word_count']} words of three or more letters.",
+            default => $message,
+        };
+
+        return compact('code', 'title', 'detail', 'recommendation') + ['severity' => $issue['severity']];
+    }
+}

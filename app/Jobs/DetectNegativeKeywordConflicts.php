@@ -35,7 +35,7 @@ class DetectNegativeKeywordConflicts implements ShouldQueue
         $found = 0;
         $errors = 0;
 
-        $googleCustomers = Customer::whereNotNull('google_ads_customer_id')
+        $googleCustomers = Customer::advertising()->whereNotNull('google_ads_customer_id')
             ->whereHas('campaigns', fn ($q) => $q->whereNotNull('google_ads_campaign_id')->where('status', 'active'))
             ->get();
 
@@ -49,7 +49,7 @@ class DetectNegativeKeywordConflicts implements ShouldQueue
             }
         }
 
-        $microsoftCustomers = Customer::whereNotNull('microsoft_ads_customer_id')
+        $microsoftCustomers = Customer::advertising()->whereNotNull('microsoft_ads_customer_id')
             ->whereHas('campaigns', fn ($q) => $q->whereNotNull('microsoft_ads_campaign_id')->where('status', 'active'))
             ->whereNotIn('id', $googleCustomers->pluck('id'))
             ->get();

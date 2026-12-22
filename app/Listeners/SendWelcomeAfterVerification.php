@@ -3,6 +3,7 @@
 namespace App\Listeners;
 
 use App\Mail\WelcomeEmail;
+use App\Models\User;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Support\Facades\Mail;
 
@@ -19,6 +20,11 @@ class SendWelcomeAfterVerification
     public function handle(Verified $event): void
     {
         $user = $event->user;
+
+        // This email only describes building and launching an ad campaign.
+        if (($user instanceof User && $user->getAttribute('signup_agent_role')) || \App\Support\AgentSignIn::inviteOnly(request())) {
+            return;
+        }
 
         Mail::to($user->getEmailForVerification())->send(
             (new WelcomeEmail($user->name ?? ''))->withTenant($user->tenant_key ?? null)

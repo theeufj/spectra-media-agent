@@ -23,7 +23,41 @@ class WebsiteRenderer
         return $this->render($url, 'screenshot');
     }
 
+    /** Agent checks must never fall back to the unconstrained legacy renderer. */
+    public function agentHtml(string $url): string
+    {
+        $html = $this->render($url, 'agent_html');
+        if (strlen($html) > PublicWebsiteFetcher::AGENT_PAGE_LIMIT) {
+            throw new \RuntimeException('Rendered page exceeds the limit.');
+        }
+
+        return $html;
+    }
+
+    public function tagJourney(string $url, array $settings): array
+    {
+        $journey = array_intersect_key($settings, array_flip([
+            'event_name', 'container_id', 'destination', 'required_fields', 'value_cents',
+        ]));
+        $result = $this->request($url, 'tag_journey', ['journey' => $journey]);
+        if (! is_array($result)) {
+            throw new \RuntimeException('Invalid tag renderer response.');
+        }
+
+        return $result;
+    }
+
     private function render(string $url, string $action): string
+    {
+        $result = $this->request($url, $action);
+        if (! is_string($result)) {
+            throw new \RuntimeException('Invalid website renderer response.');
+        }
+
+        return $result;
+    }
+
+    private function request(string $url, string $action, array $options = []): mixed
     {
         $endpoint = config('browsershot.renderer_url');
         $token = config('browsershot.renderer_token');
@@ -33,13 +67,16 @@ class WebsiteRenderer
         if (! \App\Rules\SafePublicUrl::isSafe($url)) {
             throw new \InvalidArgumentException('The website must resolve to a public address.');
         }
-        // The renderer validates/pins each navigation, redirect and subresource.
-        $result = Http::withToken($token)->timeout(130)->withOptions(['allow_redirects' => false])
-            ->post(rtrim($endpoint, '/').'/render', compact('url', 'action'))->throw()->json('result');
-        if (! is_string($result)) {
-            throw new \RuntimeException('Invalid website renderer response.');
+        $agent = in_array($action, ['agent_html', 'tag_journey'], true);
+        $response = Http::withToken($token)->timeout($agent ? 32 : 130)->withOptions(['allow_redirects' => false])
+            ->post(rtrim($endpoint, '/').'/render', compact('url', 'action') + $options);
+        if (! $agent) {
+            return $response->throw()->json('result');
+        }
+        if (! $response->successful()) {
+            throw new \RuntimeException('The isolated renderer could not complete the check.');
         }
 
-        return $result;
+        return $response->json('result');
     }
 }

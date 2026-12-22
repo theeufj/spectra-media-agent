@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Rules\CloudflareTurnstile;
 use App\Services\Demo\SavedAdPreview;
 use App\Services\SignupFunnel;
+use App\Support\AgentSignIn;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,8 @@ class RegisteredUserController extends Controller
      */
     public function create(Request $request, SavedAdPreview $previews): Response|RedirectResponse
     {
+        abort_if(AgentSignIn::inviteOnly($request), 404);
+
         if ($request->has('preview_token')) {
             $funnel = app(SignupFunnel::class);
             if ($funnel->isPageNavigation($request)) {
@@ -71,6 +74,8 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request, SavedAdPreview $previews): RedirectResponse
     {
+        abort_if(AgentSignIn::inviteOnly($request), 404);
+
         $rules = [
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:'.User::class,

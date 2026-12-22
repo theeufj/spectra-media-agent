@@ -28,7 +28,7 @@ class VerifyConversionTracking implements ShouldQueue
     {
         $runStart = $this->startRun();
 
-        $customers = Customer::whereNotNull('google_ads_customer_id')
+        $customers = Customer::advertising()->whereNotNull('google_ads_customer_id')
             ->whereHas('campaigns', fn ($q) => $q->where('status', 'active'))
             ->orderBy('id')
             ->get();

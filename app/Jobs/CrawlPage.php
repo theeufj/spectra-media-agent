@@ -106,7 +106,7 @@ class CrawlPage implements ShouldQueue
     public $user;
 
     /**
-     * @var string
+     * @var int|null
      */
     public $customerId;
 
@@ -156,6 +156,10 @@ class CrawlPage implements ShouldQueue
      */
     public function handle(): void
     {
+        if ($this->customerId !== null && ! Customer::advertisingEnabledFor($this->customerId)) {
+            return;
+        }
+
         // Check if the batch has been cancelled
         if ($this->batch()?->cancelled()) {
             Log::info("CrawlPage: Batch cancelled, skipping URL: {$this->url}");
@@ -250,6 +254,11 @@ class CrawlPage implements ShouldQueue
             Log::info("CrawlPage: Detected page type: {$pageType} for URL: {$this->url}");
 
             if ($this->customerId) {
+                $customer = Customer::advertising()->find($this->customerId);
+                if (! $customer) {
+                    return;
+                }
+
                 $metadata = $this->metadata ?? [];
                 $metadata['headings'] = $headings;
 
@@ -263,7 +272,7 @@ class CrawlPage implements ShouldQueue
                     ->prepare($source, $cleanedContent, $title);
                 IndexKnowledgeBase::dispatch($source, $source->source_version);
                 if (! $this->batchId) {
-                    ExtractBrandGuidelines::dispatch(Customer::findOrFail($this->customerId), force: true, sourceRefresh: true);
+                    ExtractBrandGuidelines::dispatch($customer, force: true, sourceRefresh: true);
                 }
 
                 CustomerPage::updateOrCreate(
@@ -287,8 +296,6 @@ class CrawlPage implements ShouldQueue
                 // Run CRO Audit for customer pages (product/money pages)
                 if (in_array($pageType, ['product', 'money', 'landing'])) {
                     try {
-                        $customer = Customer::find($this->customerId);
-
                         // Check subscription limits for CRO audits
                         if (! $this->canRunCROAudit($customer)) {
                             Log::info('CRO audit skipped - limit reached for free users', [
@@ -525,6 +532,10 @@ class CrawlPage implements ShouldQueue
      */
     public function failed(\Throwable $exception): void
     {
+        if ($this->customerId !== null && ! Customer::advertisingEnabledFor($this->customerId)) {
+            return;
+        }
+
         KnowledgeBase::where('customer_id', $this->customerId)->where('url', $this->url)->whereNull('excluded_at')->update([
             'processing_status' => 'failed', 'processing_error' => 'Reading this page failed after retries. Retry from the source details, or upload its text.',
         ]);

@@ -27,7 +27,7 @@ class ManageDSACampaigns implements ShouldQueue
 
     public function handle(DSAManagementAgent $agent): void
     {
-        $customers = Customer::whereNotNull('google_ads_customer_id')
+        $customers = Customer::advertising()->whereNotNull('google_ads_customer_id')
             ->whereHas('campaigns', fn ($q) => $q->where('status', 'active'))
             ->whereHas('users', fn ($q) => $q->whereHas('knowledgeBases', fn ($kq) => $kq->whereNotNull('url')))
             ->get();

@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Services\AgentWork;
+
+use App\Models\Customer;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
+
+final class AgentCatalogue
+{
+    private const DESCRIPTIONS = [
+        'seo_auditor' => 'Audit approved pages, prioritise technical issues and retest fixes.',
+        'tag_manager' => 'Check tag installation, test event triggers and review duplicate GTM tags.',
+        'conversion_manager' => 'Match confirmed conversions to recorded events and find missing or duplicate entries.',
+        'reporting_analyst' => 'Compare weekly or monthly performance with confirmed sales and highlight missing figures.',
+        'paid_media_manager' => 'Check spend against a daily budget and flag changes in efficiency.',
+        'competitor_analyst' => 'Compare two public pages and track changes to the competing offer.',
+        'ad_creative_producer' => 'Draft search ad copy and visual concepts from an approved brief.',
+    ];
+
+    public function name(string $key): string
+    {
+        return $key === 'seo_auditor' ? 'SEO Auditor' : ucwords(str_replace('_', ' ', $key));
+    }
+
+    public function options(): array
+    {
+        $options = [];
+        foreach (self::DESCRIPTIONS as $key => $description) {
+            $options[] = ['key' => $key, 'name' => $this->name($key), 'description' => $description, 'actions' => $this->role($key)->actions()];
+        }
+
+        return $options;
+    }
+
+    public function enabledFor(int $customerId): bool
+    {
+        if (config('agent_work.enabled') !== true) {
+            return false;
+        }
+
+        return in_array((string) $customerId, array_map('strval', config('agent_work.customer_ids', [])), true)
+            || Customer::whereKey($customerId)->where('advertising_enabled', false)->where('is_sandbox', false)->exists();
+    }
+
+    public function requireEnabled(int $customerId): void
+    {
+        if (! $this->enabledFor($customerId)) {
+            throw (new AuthorizationException)->asNotFound();
+        }
+    }
+
+    public function role(string $key): AgentRole
+    {
+        $class = config('agent_work.roles', [])[$key] ?? null;
+        if (! is_string($class) || ! is_subclass_of($class, AgentRole::class)) {
+            throw ValidationException::withMessages(['role' => 'Choose an available agent.']);
+        }
+
+        return app($class);
+    }
+}

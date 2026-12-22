@@ -1,0 +1,245 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import Workspace from '@/Pages/Agents/Workspace';
+import Discover from '@/Pages/Agents/Discover';
+import Invitation from '@/Pages/Agents/Invitation';
+import Operations from '@/Pages/Agents/Operations';
+
+const post = vi.hoisted(() => vi.fn());
+const poll = vi.hoisted(() => vi.fn());
+const replaceProp = vi.hoisted(() => vi.fn());
+const remove = vi.hoisted(() => vi.fn());
+vi.mock('@/Layouts/AgentLayout', () => ({ default: ({ children }) => <main>{children}</main> }));
+vi.mock('@inertiajs/react', () => ({
+    Head: () => null,
+    Link: ({ href, children }) => <a href={href}>{children}</a>,
+    usePage: () => ({ props: {} }),
+    router: { post, replaceProp, delete: remove },
+    usePoll: poll,
+    useForm: (initial) => {
+        const [data, update] = React.useState(initial);
+        return {
+            data, errors: {}, processing: false,
+            clearErrors: () => {},
+            setData: (key, value) => update(typeof key === 'string' ? { ...data, [key]: value } : key),
+            post: (url) => post(url, data),
+        };
+    },
+}));
+
+const business = { uuid: 'one', name: 'City Cycles', website: 'https://example.org', timezone: 'Australia/Sydney' };
+const request = { uuid: 'work', status: 'awaiting_approval', action: 'audit', target: business.website };
+const report = { uuid: 'done', action: 'audit', status: 'completed', report: { title: 'Page audit', summary: 'Two missing descriptions.' } };
+const hire = { uuid: 'abc', role: 'seo_auditor', name: 'SEO Auditor', status: 'active', items: [request, report], url: business.website };
+const role = { key: 'seo_auditor', name: 'SEO Auditor', actions: ['audit', 'recheck'] };
+const source = { uuid: 'store', name: 'Online bookings', kind: 'provider', currency: 'AUD' };
+const sourceToken = { uuid: 'store', token: 'private-token' };
+const connected = {
+    ...hire, role: 'conversion_manager', name: 'Conversion Manager', managed: true, connected: true,
+    settings: { period: 'daily' }, modes: { reconcile: 'automatic' }, version: 3, requestKey: 'once',
+};
+const missing = {
+    ...request, action: 'reconcile', status: 'waiting_for_data', failure: 'Website feed is missing.', period: '20 Dec 2026',
+};
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('route', (name, param) => '/' + name + (param ? '/' + param : ''));
+});
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+});
+
+describe('operator-managed agent workspaces', () => {
+    it('offers sign-in and no public self-service entry points', () => {
+        render(<Discover />);
+        expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('/login');
+        expect(screen.queryByText(/register|hire|set up SEO|checkout/i)).toBeNull();
+    });
+
+    it('only accepts the identity on an existing invitation', () => {
+        render(<Invitation existing email="owner@example.test" businessName={business.name} token="invite" />);
+        expect(screen.queryByRole('textbox')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.accept/invite', {});
+    });
+
+    it('shows an owner the saved report and only allows approval of the proposed request', () => {
+        render(<Workspace enabled canApprove business={business} hires={[hire]} />);
+        expect(screen.getByText('Page audit')).toBeTruthy();
+        expect(screen.queryByText(/Assign agent|Edit assignment|Business access|Run audit|Pause/i)).toBeNull();
+        fireEvent.click(screen.getByText('Approve once'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,work', { approve: true }, expect.any(Object));
+    });
+
+    it('hides approval from ordinary members and preserves the latest report on failure', () => {
+        const { rerender } = render(<Workspace enabled business={business} hires={[hire]} />);
+        expect(screen.queryByText('Approve once')).toBeNull();
+        rerender(<Workspace business={business} hires={[{ ...hire, items: [{ ...request, status: 'failed', failure: 'Fetch failed.' }, report] }]} />);
+        expect(screen.getByText('Fetch failed.')).toBeTruthy();
+        expect(screen.getByText('Page audit')).toBeTruthy();
+        expect(screen.queryByText('Run audit')).toBeNull();
+    });
+
+    it('allows the operator to configure a private workspace before sending the invitation', () => {
+        render(<Workspace enabled operator business={business} hires={[]} roles={[role]} />);
+        fireEvent.click(screen.getByText('SEO Auditor'));
+        expect(screen.getByLabelText('Public page URL').value).toBe(business.website);
+        fireEvent.click(screen.getByText('Business access'));
+        fireEvent.change(screen.getByLabelText('Owner email'), { target: { value: 'new@example.test' } });
+        fireEvent.click(screen.getByText('Send invitation'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invite/one', { email: 'new@example.test' });
+    });
+
+    it('runs only eligible actions with the version and request key from this hire', () => {
+        const managed = { ...hire, managed: true, modes: { audit: 'automatic', recheck: 'blocked' }, version: 4, items: [], requestKey: 'once' };
+        render(<Workspace enabled operator business={business} hires={[managed]} roles={[role]} />);
+        expect(screen.queryByText('Recheck page')).toBeNull();
+        fireEvent.click(screen.getByText('Run audit'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.run/one,abc', { action: 'audit', version: 4, key: 'once' }, expect.any(Object));
+    });
+
+    it('refreshes progress while the worker is running', () => {
+        render(<Workspace enabled business={business} hires={[{ ...hire, items: [{ ...request, status: 'running' }] }]} />);
+        expect(poll).toHaveBeenCalledWith(4500, { only: ['hires', 'enabled', 'canApprove'] });
+    });
+
+    it('creates a source, removes the secret from Inertia history and never reveals it again after dismissal', () => {
+        const props = { enabled: true, operator: true, business, hires: [] };
+        const { rerender } = render(<Workspace {...props} />);
+        fireEvent.click(screen.getByText('Data sources'));
+        fireEvent.change(screen.getByLabelText('Source name'), { target: { value: source.name } });
+        fireEvent.click(screen.getByText('Add source'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.sources.store/one', {
+            name: source.name, kind: source.kind, currency: source.currency,
+        });
+        rerender(<Workspace {...props} sources={[source]} sourceToken={sourceToken} />);
+        expect(replaceProp).toHaveBeenCalledExactlyOnceWith('sourceToken', null);
+        rerender(<Workspace {...props} sources={[source]} />);
+        expect(screen.queryByText('private-token')).toBeNull();
+        fireEvent.click(screen.getByText('Reveal token'));
+        expect(screen.getByText('private-token')).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Done'));
+        expect(screen.queryByText('private-token')).toBeNull();
+        expect(screen.queryByText('Reveal token')).toBeNull();
+        expect(screen.getByText(/POST .*\/api\/agent-sources\/store\/days/)).toHaveTextContent('Bearer <token>');
+    });
+
+    it('requires explicit confirmation to rotate or revoke, with rotation unavailable on native imports', () => {
+        const imported = { ...source, name: 'Campaign stats', uuid: 'native', kind: 'performance', native: true };
+        render(<Workspace enabled operator business={business} hires={[]} sources={[source, imported]} />);
+        fireEvent.click(screen.getByText('Data sources'));
+        expect(screen.getByText(/imports this source directly/)).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Rotate token'));
+        expect(post).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('Confirm rotation'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.sources.rotate/one,store', {}, expect.any(Object));
+        fireEvent.click(screen.getByText('Revoke source'));
+        expect(remove).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('Confirm revoke'));
+        expect(remove).toHaveBeenCalledExactlyOnceWith('/admin.agents.sources.revoke/one,native', expect.any(Object));
+    });
+
+    it('shows native import issues and lets the operator stop scheduling without revoking access', () => {
+        const imported = { ...source, uuid: 'native', kind: 'performance', native: true,
+            next_import: '2026-12-20T23:00:00Z', import_issue: 'Campaign data is missing.' };
+        render(<Workspace enabled operator business={business} hires={[]} sources={[imported]} />);
+        fireEvent.click(screen.getByText('Data sources'));
+        expect(screen.getByText(/Next import/)).toHaveTextContent(/21 Dec 2026.*Australia\/Sydney/);
+        expect(screen.getByRole('alert')).toHaveTextContent(imported.import_issue);
+        fireEvent.click(screen.getByText('Stop scheduled imports'));
+        expect(remove).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('Confirm stop'));
+        expect(remove).toHaveBeenCalledExactlyOnceWith('/admin.agents.sources.schedule/one,native', expect.any(Object));
+    });
+
+    it('allows a manual backfill and time entry while another day waits for data', () => {
+        render(<Workspace enabled operator business={business} hires={[{ ...connected, items: [{ ...missing, staff_minutes: 5 }] }]} />);
+        expect(screen.getByText(missing.failure)).toBeInTheDocument();
+        expect(poll).toHaveBeenCalledWith(60000, expect.any(Object));
+        fireEvent.change(screen.getByLabelText('Period end (optional)'), { target: { value: '2026-12-18' } });
+        fireEvent.click(screen.getByText('Check conversions'));
+        expect(post).toHaveBeenCalledWith('/admin.agents.run/one,abc', {
+            action: 'reconcile', key: 'once', version: 3, period_end: '2026-12-18',
+        }, expect.any(Object));
+        expect(screen.getByText('5 min of staff time')).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Log time'));
+        fireEvent.change(screen.getByLabelText('Minutes to add'), { target: { value: '12' } });
+        fireEvent.click(screen.getByText('Add minutes'));
+        expect(post).toHaveBeenCalledWith('/admin.agents.minutes/one,work', { minutes: '12' });
+    });
+
+    it('opens an existing release returned for the requested period instead of the latest run', () => {
+        const latest = { ...report, period: '20 Dec 2026', revision: 1, pdf_url: '/latest.pdf' };
+        const older = { ...latest, period: '02 Dec 2026', uuid: 'older', pdf_url: '/older.pdf' };
+        const props = { enabled: true, operator: true, business };
+        const { rerender } = render(<Workspace {...props} hires={[{ ...connected, items: [latest] }]} />);
+        fireEvent.change(screen.getByLabelText('Period end (optional)'), { target: { value: '2026-12-02' } });
+        fireEvent.click(screen.getByText('Check conversions'));
+        rerender(<Workspace {...props} requestedWork="older" hires={[{ ...connected, items: [latest, older] }]} />);
+        act(() => post.mock.calls[0][2].onSuccess({ props: { requestedWork: 'older' } }));
+        expect(screen.getByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', '/older.pdf');
+        expect(screen.getByLabelText('Period end (optional)')).toHaveValue('');
+    });
+
+    it('shows members a versioned PDF and an older approval without operator controls', () => {
+        const latest = { ...report, period: '19 Dec 2026', revision: 2, pdf_url: '/corrected.pdf' };
+        const previous = { ...latest, uuid: 'previous', revision: 1, outdated: true, pdf_url: '/first.pdf' };
+        const items = [missing, latest, previous, { ...request, uuid: 'approval', period: '18 Dec 2026' }];
+        render(<Workspace enabled canApprove business={business} hires={[{ ...connected, items }]} sources={[source]} sourceToken={sourceToken} />);
+        expect(screen.queryByText(/Data sources|Log time|Check conversions|private-token|Reveal token/)).toBeNull();
+        expect(screen.getByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', '/corrected.pdf');
+        expect(screen.getByText('19 Dec 2026 · Version 2')).toBeInTheDocument();
+        fireEvent.click(screen.getByText('View report'));
+        expect(screen.getByRole('link', { name: 'Download PDF' })).toHaveAttribute('href', '/first.pdf');
+        expect(screen.getByText(/Check for a corrected version/)).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Approve once'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,approval', { approve: true }, expect.any(Object));
+    });
+
+    it('links unresolved work to the correct business and assignment', () => {
+        render(<Operations businesses={[{ ...business, users_count: 1, active_count: 2 }]} exceptions={[{
+            business: business.uuid, name: business.name, role: connected.name, hire: connected.uuid,
+            issue: missing.failure, period: missing.period, status: missing.status,
+        }]} />);
+        expect(screen.getByRole('link', { name: /Website feed is missing/ })).toHaveAttribute('href', '/admin.agents.show/one#hire-abc');
+    });
+});
+
+describe('monitored tag changes', () => {
+    const plan = { title: 'Pause duplicate purchase', before: 'Active', after: 'Paused', version: '4',
+        container_id: 'GTM-TEST', risk: 'May reduce sends.', recovery: 'Restore separately.' };
+    const check = { ...report, action: 'inspect', pdf_url: '/report.pdf', proposal: plan,
+        report: { title: 'Tag review', pages: [{ url: 'https://example.org/shop', result: 'Source HTML' }] } };
+    const tags = { ...hire, managed: true, monitored: true, role: 'tag_manager', name: 'Tag Manager', version: 3,
+        modes: { inspect: 'automatic' }, items: [check], monitorScope: { page_limit: 5, paths: '/shop' } };
+    const publish = { ...request, action: 'publish_tag', proposal: plan };
+    it('requests approval using only the saved report and assignment, with page evidence', () => {
+        render(<Workspace enabled operator business={business} hires={[tags]} />);
+        expect(screen.getByText('Source HTML')).toBeInTheDocument();
+        expect(screen.getByText(/Page evidence/)).toBeInTheDocument();
+        expect(screen.getByText('Download PDF').closest('a')).toHaveAttribute('href', '/report.pdf');
+        fireEvent.click(screen.getByText('Request owner approval'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.change/one,done', { version: 3 }, expect.any(Object));
+    });
+    it('shows the business owner the exact proposed live change and distinguishes approval from inspection', () => {
+        render(<Workspace enabled canApprove business={business} hires={[{ ...tags, items: [publish] }]} />);
+        expect(screen.getByText('GTM-TEST · Live version 4')).toBeInTheDocument();
+        expect(screen.getByText('Paused')).toBeInTheDocument();
+        expect(screen.queryByText(/report or draft only|Request owner approval/)).toBeNull();
+        fireEvent.click(screen.getByText('Approve live change'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,work', { approve: true }, expect.any(Object));
+    });
+    it('prevents blind approval and overlapping publication while allowing a decline', () => {
+        const { rerender } = render(<Workspace enabled canApprove business={business}
+            hires={[{ ...tags, items: [{ ...publish, proposal: null }] }]} />);
+        expect(screen.getByText('Approve live change')).toBeDisabled();
+        rerender(<Workspace enabled canApprove business={business}
+            hires={[{ ...tags, items: [publish, { uuid: 'in-flight', action: 'inspect', status: 'running' }] }]} />);
+        expect(screen.getByText('Approve live change')).toBeDisabled();
+        fireEvent.click(screen.getByText('Decline'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,work', { approve: false }, expect.any(Object));
+    });
+});

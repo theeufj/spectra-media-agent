@@ -41,6 +41,11 @@ class GenerateExecutiveReport implements ShouldQueue
         WorkStatus::update($this->customerId, 'report-'.$this->period, $this->workRunId, 'running', 'Preparing the report and PDF.');
         try {
             $customer = Customer::findOrFail($this->customerId);
+            if (! $customer->hasAdvertising()) {
+                WorkStatus::update($this->customerId, 'report-'.$this->period, $this->workRunId, 'failed', 'Ad reports are unavailable for this workspace.');
+
+                return;
+            }
 
             Log::info("Generating {$this->period} executive report for customer {$customer->id}");
 

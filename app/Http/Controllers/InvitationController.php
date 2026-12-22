@@ -62,6 +62,10 @@ class InvitationController extends Controller
      */
     public static function redeem(Invitation $invitation, User $user): bool
     {
+        if ($invitation->role === 'agent_owner') {
+            return false;
+        }
+
         if (self::hasExpired($invitation)) {
             $invitation->delete();
 
@@ -82,7 +86,7 @@ class InvitationController extends Controller
 
     public function accept($token)
     {
-        $invitation = Invitation::where('token', $token)->firstOrFail();
+        $invitation = Invitation::where('token', $token)->where('role', '!=', 'agent_owner')->firstOrFail();
 
         // Checked here as well as inside redeem() so an expired link gets the
         // 410 that explains itself, rather than a bare refusal.

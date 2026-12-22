@@ -41,7 +41,7 @@ class VerifyGtmInstallation implements ShouldQueue
     {
         $runStart = $this->startRun();
 
-        $customers = Customer::whereNotNull('gtm_container_id')
+        $customers = Customer::advertising()->whereNotNull('gtm_container_id')
             ->whereNotNull('website')
             ->where('is_sandbox', false)
             ->where(function ($q) {

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Services\ActivityLogger;
+use App\Support\AgentSignIn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,7 +18,7 @@ class AuthenticatedSessionController extends Controller
     /**
      * Display the login view.
      */
-    public function create(): Response
+    public function create(Request $request): Response
     {
         // OAuth login providers (separate from ad platform EnabledPlatform table)
         $oauthProviders = [
@@ -41,6 +42,10 @@ class AuthenticatedSessionController extends Controller
         $request->session()->regenerate();
 
         ActivityLogger::login();
+
+        if (AgentSignIn::inviteOnly($request) && $request->user()->isFullAdmin() && ! $request->session()->has('url.intended')) {
+            return redirect()->route('admin.agents.index');
+        }
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

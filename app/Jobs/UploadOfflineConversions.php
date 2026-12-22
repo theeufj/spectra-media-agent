@@ -35,7 +35,7 @@ class UploadOfflineConversions implements ShouldQueue
 
     public function handle(): void
     {
-        $customer = Customer::find($this->customerId);
+        $customer = Customer::advertising()->find($this->customerId);
         if (! $customer) {
             return;
         }

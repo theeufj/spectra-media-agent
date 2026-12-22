@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Customers\SetupGoogleIdentity;
 use App\Services\Demo\SavedAdPreview;
 use App\Services\SignupFunnel;
+use App\Support\AgentSignIn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -29,6 +30,7 @@ class GoogleController extends Controller
         // A login link carries no signup choice. Replace any abandoned OAuth attempt.
         $request->session()->forget(['oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
         if ($request->isMethod('post')) {
+            abort_if(AgentSignIn::inviteOnly($request), 404);
             $funnel = app(SignupFunnel::class);
             $funnel->registrationSubmitted($request);
             try {
@@ -53,7 +55,7 @@ class GoogleController extends Controller
             ]);
         }
         // Preserve demo_url across the OAuth round-trip via session.
-        $demoUrl = $request->input('demo_url');
+        $demoUrl = AgentSignIn::inviteOnly($request) ? null : $request->input('demo_url');
         if ($demoUrl && filter_var($demoUrl, FILTER_VALIDATE_URL)) {
             session(['oauth_demo_url' => $demoUrl]);
         }
@@ -102,6 +104,19 @@ class GoogleController extends Controller
             }
 
             return redirect()->route('login')->withErrors(['email' => 'Google must verify your email before you can sign in with it.']);
+        }
+
+        // Google is identity only. In the portal it can only sign in an
+        // existing account. A new contact must first redeem their invitation.
+        if (AgentSignIn::inviteOnly($request)) {
+            $existing = User::where('email', strtolower((string) $googleUser->getEmail()))->first();
+            if (! $existing || ! $existing->hasVerifiedEmail()) {
+                return redirect()->route('login')->withErrors(['email' => 'Open your invitation to set up access first.']);
+            }
+            Auth::login($existing, true);
+            $request->session()->regenerate();
+
+            return redirect()->intended(route($existing->isFullAdmin() ? 'admin.agents.index' : 'dashboard'));
         }
 
         // Best available tenant signal: the host this callback ran on. OAuth

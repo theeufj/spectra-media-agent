@@ -32,6 +32,13 @@
             $tenantCfg = request()->attributes->get('tenant', config('tenants.'.config('tenants.default'), []));
             $tenantBrand = ($tenantCfg['logo_text'] ?? 'sitetospend').' — '.($tenantCfg['tagline'] ?? 'AI-Powered Ad Campaign Management');
             $singlePlan = \App\Support\Tenant::singlePlan($tenantCfg['key'] ?? null);
+            $agentPage = str_starts_with($page['component'] ?? '', 'Agents/')
+                || (data_get($page, 'props.inviteOnly') && str_starts_with($page['component'] ?? '', 'Auth/'))
+                || data_get($page, 'props.auth.user.active_customer.advertising_enabled') === false;
+            if ($agentPage) {
+                $tenantBrand = 'Agent workspace | Site to Spend';
+                $meta['description'] ??= 'Review work and requests from your Site to Spend agents.';
+            }
             $metaTitle = $meta['title'] ?? $tenantBrand;
             $metaDescription = $meta['description'] ?? ($singlePlan ? 'Google Ads management for one small business workspace. Review your ads and budget before launch and track your campaign results.' : 'AI-powered ad campaign management across Google Ads, Facebook Ads, Microsoft Ads, and LinkedIn. 6 autonomous agents optimize your campaigns 24/7.');
             $metaCanonical = $meta['canonical'] ?? str_replace('http://', 'https://', url()->current());
@@ -59,7 +66,9 @@
 
         <!-- SEO Meta Tags -->
         <meta name="description" content="{{ $metaDescription }}">
+        @unless($agentPage)
         <meta name="keywords" content="{{ $singlePlan ? 'Google Ads management, small business advertising, Google Ads automation, conversion tracking' : 'AI ad management, AI marketing platform, Google Ads automation, Facebook Ads AI, automated ad campaigns, digital advertising AI, campaign optimization, ad spend management' }}">
+        @endunless
         <meta name="author" content="{{ $metaBrand }}">
 
         <!-- Open Graph Meta Tags (for social sharing) -->
@@ -122,7 +131,7 @@
         @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])
         @inertiaHead
 
-        @php($trackBrowser = ! $funnel->ignoreBrowserTags(request()))
+        @php($trackBrowser = ! $agentPage && ! $funnel->ignoreBrowserTags(request()))
         @if($trackBrowser)
         <!-- Google Ads tag -->
         {{-- AW-18115663500 owns every conversion action in this account — all seven,

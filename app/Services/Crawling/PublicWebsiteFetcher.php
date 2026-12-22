@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Http;
 /** Validate every hop, then pin the connection to that validated DNS answer. */
 class PublicWebsiteFetcher
 {
+    public const AGENT_PAGE_LIMIT = 2_000_000;
+
     public function get(string $url): Response
     {
         return $this->fetch($url, 'Mozilla/5.0 (compatible; SiteToSpend/1.0)', 30, 10);
@@ -34,13 +36,20 @@ class PublicWebsiteFetcher
         return $this->fetch($url, 'AdsBot-Google (+http://www.google.com/adsbot.html)', 12, 5, true);
     }
 
-    private function fetch(string $url, string $userAgent, float $timeout, float $connectTimeout, bool $boundTotal = false, bool $followRedirects = true): Response
+    /** A hire approves one public page. Do not follow a redirect to another page. */
+    public function getForAgent(string $url): Response
     {
+        return $this->fetch($url, 'Mozilla/5.0 (compatible; SiteToSpend/1.0)', 15, 5, boundTotal: true, singlePage: true);
+    }
+
+    private function fetch(string $url, string $userAgent, float $timeout, float $connectTimeout, bool $boundTotal = false, bool $followRedirects = true, bool $singlePage = false): Response
+    {
+        $limit = $singlePage ? self::AGENT_PAGE_LIMIT : 10_000_000;
         $deadline = microtime(true) + $timeout;
         for ($hop = 0; $hop < 6; $hop++) {
             $addresses = $this->addresses($url);
             $host = parse_url($url, PHP_URL_HOST);
-            $port = parse_url($url, PHP_URL_PORT) ?: (str_starts_with($url, 'https:') ? 443 : 80);
+            $port = parse_url($url, PHP_URL_PORT) ?: (str_starts_with(strtolower($url), 'https:') ? 443 : 80);
             $address = str_contains($addresses[0], ':') ? '['.$addresses[0].']' : $addresses[0];
             $remaining = $boundTotal ? $deadline - microtime(true) : $timeout;
             if ($remaining <= 0) {
@@ -58,13 +67,13 @@ class PublicWebsiteFetcher
                     'proxy' => '',
                     'decode_content' => false,
                     'curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$address}"]],
-                    'on_headers' => function ($response) {
-                        if ((int) $response->getHeaderLine('Content-Length') > 10_000_000) {
+                    'on_headers' => function ($response) use ($limit) {
+                        if ((int) $response->getHeaderLine('Content-Length') > $limit) {
                             throw new \RuntimeException('Website response exceeds the crawl limit.');
                         }
                     },
-                    'progress' => function ($total, $downloaded) {
-                        if ($downloaded > 10_000_000) {
+                    'progress' => function ($total, $downloaded) use ($limit) {
+                        if ($downloaded > $limit) {
                             throw new \RuntimeException('Website response exceeds the crawl limit.');
                         }
                     },
@@ -76,7 +85,18 @@ class PublicWebsiteFetcher
             if (! $location) {
                 throw new \RuntimeException('Website returned a redirect without a destination.');
             }
-            $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
+            $from = new Uri($url);
+            $to = UriResolver::resolve($from, new Uri($location));
+            // Permit HTTPS upgrades and a canonical trailing slash, keeping the
+            // host, query and actual path fixed. Recheck DNS on the next hop.
+            if ($singlePage && ($from->getHost() !== $to->getHost()
+                || $from->getPort() !== $to->getPort()
+                || ($from->getScheme() !== $to->getScheme() && $to->getScheme() !== 'https')
+                || $from->getQuery() !== $to->getQuery()
+                || rtrim($from->getPath(), '/') !== rtrim($to->getPath(), '/'))) {
+                throw new OutsidePageRedirect('Redirect outside the approved page.');
+            }
+            $url = (string) $to;
         }
         throw new \RuntimeException('Website exceeded the redirect limit.');
     }

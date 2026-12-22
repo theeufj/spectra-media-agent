@@ -44,6 +44,10 @@ class DiscoverNavigationUrls implements ShouldQueue
 
     public function handle(): void
     {
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
+
         $websiteUrl = $this->customer->website;
 
         if (empty($websiteUrl)) {
@@ -80,6 +84,10 @@ class DiscoverNavigationUrls implements ShouldQueue
 
                 return;
             }
+        }
+
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
         }
 
         if (empty($html)) {
@@ -169,6 +177,10 @@ class DiscoverNavigationUrls implements ShouldQueue
         Bus::batch($jobs)
             ->name("Discover Navigation: {$websiteUrl}")
             ->finally(function (Batch $batch) use ($customer) {
+                if (! Customer::advertisingEnabledFor($customer->id)) {
+                    return;
+                }
+
                 Log::info('DiscoverNavigationUrls batch completed. Dispatching brand guideline extraction.', [
                     'customer_id' => $customer->id,
                     'pages_crawled' => $batch->totalJobs,
@@ -194,6 +206,10 @@ class DiscoverNavigationUrls implements ShouldQueue
      */
     private function concludeWithoutDiscovery(string $reason): void
     {
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
+
         $hasPages = CustomerPage::where('customer_id', $this->customer->id)->exists();
 
         if ($hasPages) {

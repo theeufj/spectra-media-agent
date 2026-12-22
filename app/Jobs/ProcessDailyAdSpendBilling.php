@@ -306,7 +306,7 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
      */
     private function eligibleCustomers(array $recoverableStatuses): \Illuminate\Database\Eloquent\Collection
     {
-        return Customer::whereHas('adSpendCredit')
+        return Customer::advertising()->whereHas('adSpendCredit')
             ->where(function ($query) use ($recoverableStatuses) {
                 $query->whereExists(fn ($pending) => $pending->selectRaw('1')->from('ad_spend_billing_runs')->whereColumn('customer_id', 'customers.id')->whereIn('status', self::OPEN_STATUSES))
                     ->orWhereExists(fn ($reserve) => $reserve->selectRaw('1')->from('launch_funding_reservations')
@@ -335,7 +335,7 @@ class ProcessDailyAdSpendBilling implements ShouldQueue
             return;
         }
 
-        $couldHaveSpent = Customer::whereHas('adSpendCredit')
+        $couldHaveSpent = Customer::advertising()->whereHas('adSpendCredit')
             ->whereHas('campaigns', fn ($q) => $q->where('platform_status', 'ENABLED'))
             ->count();
 

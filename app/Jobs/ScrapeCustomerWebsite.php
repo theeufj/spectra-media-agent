@@ -56,6 +56,10 @@ class ScrapeCustomerWebsite implements ShouldQueue
      */
     public function handle(GTMDetectionService $gtmDetectionService): void
     {
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
+
         try {
             Log::info('Starting website scrape for customer', [
                 'customer_id' => $this->customer->id,
@@ -91,7 +95,7 @@ class ScrapeCustomerWebsite implements ShouldQueue
             // observation into the current row without changing its pointers.
             $updated = DB::transaction(function () use ($website, $gtmMetadata) {
                 $current = Customer::whereKey($this->customer->id)->lockForUpdate()->firstOrFail();
-                if ($current->website !== $website) {
+                if (! $current->hasAdvertising() || $current->website !== $website) {
                     return false;
                 }
                 $config = $current->gtm_config ?? [];

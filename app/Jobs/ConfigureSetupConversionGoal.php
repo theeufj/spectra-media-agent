@@ -26,12 +26,17 @@ class ConfigureSetupConversionGoal implements ShouldQueue
 
     public function handle(SetupConversionGoal $service): void
     {
+        if (! $this->campaign->customer()->advertising()->exists()) {
+            return;
+        }
+
         $service->configure($this->campaign, $this->requestId);
     }
 
     public function failed(?\Throwable $exception): void
     {
-        if ($campaign = $this->campaign->fresh()) {
+        $campaign = $this->campaign->fresh();
+        if ($campaign?->customer()->advertising()->exists()) {
             app(SetupConversionGoal::class)->failed($campaign, $this->requestId);
         }
     }

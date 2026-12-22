@@ -33,7 +33,8 @@ class SyncCrmConversions implements ShouldBeUnique, ShouldQueue
 
     public function handle(): void
     {
-        $integration = CrmIntegration::find($this->crmIntegrationId);
+        $integration = CrmIntegration::whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true))
+            ->find($this->crmIntegrationId);
         if (! $integration || ! $integration->isSyncable()) {
             return;
         }

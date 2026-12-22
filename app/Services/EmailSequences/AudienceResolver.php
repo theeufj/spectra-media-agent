@@ -63,6 +63,7 @@ class AudienceResolver
         return User::query()
             ->whereNull('banned_at')
             ->whereNotNull('email')
+            ->whereNull('signup_agent_role')
             // Expressed directly rather than through whereDoesntHave: the
             // customers relation is untyped, and typing it makes Larastan
             // resolve chains across a dozen unrelated files that have never

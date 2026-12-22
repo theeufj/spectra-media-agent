@@ -17,6 +17,10 @@ class LandingController extends Controller
     {
         $tenant = $request->attributes->get('tenant', config('tenants.'.config('tenants.default')));
 
+        if (\App\Support\AgentSignIn::inviteOnly($request)) {
+            return \Inertia\Inertia::render('Agents/Discover');
+        }
+
         $plans = Plan::offeredTo($tenant['key'])->where('is_free', false)->ordered()->get();
         $isRealEstate = ($tenant['key'] ?? '') === 'realpropertyads';
         $page = $isRealEstate ? 'RealEstateLanding' : 'Landing';

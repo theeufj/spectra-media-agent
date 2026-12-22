@@ -31,8 +31,14 @@ class CheckSearchIndexing implements ShouldBeUnique, ShouldQueue
 
     public function handle(IndexingHealthService $service): void
     {
-        WorkStatus::update($this->customerId, 'indexing', $this->workRunId, 'running', 'Checking Google’s indexed versions of your sitemap pages.');
         $customer = Customer::find($this->customerId);
+        if ($customer && ! $customer->hasAdvertising()) {
+            WorkStatus::update($this->customerId, 'indexing', $this->workRunId, 'failed', 'Indexing checks are unavailable for this workspace.');
+
+            return;
+        }
+
+        WorkStatus::update($this->customerId, 'indexing', $this->workRunId, 'running', 'Checking Google’s indexed versions of your sitemap pages.');
         if ($customer && $customer->website) {
             $audit = $service->auditSite($customer);
             $checked = $audit->indexing_analysis['checked_pages'];

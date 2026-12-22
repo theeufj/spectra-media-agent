@@ -22,7 +22,7 @@ const SectionHeader = ({ children }) => (
 );
 
 export default function SideNav() {
-    const { url } = usePage();
+    const { url, props } = usePage();
     const [expanded, setExpanded] = useState(false);
 
     /*
@@ -45,6 +45,9 @@ export default function SideNav() {
                 {/* Users & Customers */}
                 <SectionHeader>Users & Customers</SectionHeader>
                 <div className="space-y-2">
+                    {props?.agentOperations && <NavLink href={route('admin.agents.index')} active={url.startsWith('/admin/agents')}>
+                        Agent workspaces
+                    </NavLink>}
                     <NavLink href={route('admin.users.index')} active={url.startsWith('/admin/users')}>
                         <svg className="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M15 21a6 6 0 00-9-5.197m0 0A5.975 5.975 0 005 10a5.975 5.975 0 00-2-3.354m12 0a5.975 5.975 0 00-2-3.354M4 21a6 6 0 009 5.197"></path></svg>
                         <span>Users</span>

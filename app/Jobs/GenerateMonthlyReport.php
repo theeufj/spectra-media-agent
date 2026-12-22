@@ -38,6 +38,11 @@ class GenerateMonthlyReport implements ShouldQueue
         WorkStatus::update($this->customerId, 'report-monthly', $this->workRunId, 'running', 'Preparing the report and PDF.');
         try {
             $customer = Customer::findOrFail($this->customerId);
+            if (! $customer->hasAdvertising()) {
+                WorkStatus::update($this->customerId, 'report-monthly', $this->workRunId, 'failed', 'Ad reports are unavailable for this workspace.');
+
+                return;
+            }
 
             Log::info("Generating monthly report for customer {$customer->id}");
 

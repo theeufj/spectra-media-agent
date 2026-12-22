@@ -34,7 +34,7 @@ class DispatchCompetitorIntelligence implements ShouldQueue
 
     public function handle(): void
     {
-        Customer::whereHas('campaigns', function (Builder $q) {
+        Customer::advertising()->whereHas('campaigns', function (Builder $q) {
             /** @var Builder<Campaign> $q */
             $q->withDeployedPlatforms();
         })->each(function ($customer) {

@@ -28,7 +28,7 @@ class SendDailyPerformanceReports implements ShouldQueue
     {
         $isMonday = now()->dayOfWeek === 1;
 
-        $customers = Customer::whereHas('campaigns', function ($q) {
+        $customers = Customer::advertising()->whereHas('campaigns', function ($q) {
             $q->where('status', 'active');
         })->get();
 

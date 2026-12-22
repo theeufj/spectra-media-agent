@@ -28,7 +28,7 @@ class ProvisionMetaAdAccount implements ShouldQueue
     public function handle(): void
     {
         $campaign = $this->campaign->fresh(['customer', 'strategies']);
-        if (! $campaign?->customer || $campaign->hasPassedEndDate()
+        if (! $campaign?->customer?->hasAdvertising() || $campaign->hasPassedEndDate()
             || ($campaign->search_delivery_state['market_research']['request_id'] ?? null) !== $this->requestId
             || ! $campaign->strategies->contains(fn ($strategy) => DeploymentService::normalizePlatform($strategy->platform) === 'facebook')) {
             return;

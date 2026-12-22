@@ -8,6 +8,7 @@ use App\Models\FacebookAdsPerformanceData;
 use App\Models\GoogleAdsPerformanceData;
 use App\Models\LinkedInAdsPerformanceData;
 use App\Models\MicrosoftAdsPerformanceData;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Cross-Platform Analytics Service.
@@ -17,6 +18,13 @@ use App\Models\MicrosoftAdsPerformanceData;
  */
 class CrossPlatformAnalyticsService
 {
+    private const PERFORMANCE_MODELS = [
+        'google' => GoogleAdsPerformanceData::class,
+        'facebook' => FacebookAdsPerformanceData::class,
+        'microsoft' => MicrosoftAdsPerformanceData::class,
+        'linkedin' => LinkedInAdsPerformanceData::class,
+    ];
+
     /**
      * Summaries already computed on this instance, keyed by customer and window.
      *
@@ -214,15 +222,42 @@ class CrossPlatformAnalyticsService
         ];
     }
 
+    /**
+     * A close needs one account before the dashboard combines channels and
+     * substitutes zeros. Include a day only if every expected campaign reported.
+     *
+     * @param  list<string>  $campaignUuids
+     * @return array<string, array{spend_cents: int, clicks: int, conversions: float}>
+     */
+    public function completePlatformDays(Customer $customer, string $platform, array $campaignUuids, string $from, string $to): array
+    {
+        $model = self::PERFORMANCE_MODELS[$platform] ?? null;
+        if (! $model) {
+            throw ValidationException::withMessages(['platform' => 'Choose google, facebook, microsoft or linkedin.']);
+        }
+        $ids = Campaign::forCustomer($customer)->whereIn('uuid', $campaignUuids)->pluck('id');
+        if ($ids->isEmpty() || $ids->count() !== count($campaignUuids)) {
+            throw ValidationException::withMessages(['campaign' => 'Every campaign must belong to the selected business.']);
+        }
+
+        // Read raw dates and integer cents directly, bypassing the models'
+        // date and float casts. A campaign can have multiple placements.
+        return $model::whereIn('campaign_id', $ids)
+            ->whereBetween('date', [$from, $to])
+            ->selectRaw('date, (SUM(cost) * 100)::bigint AS spend_cents, SUM(clicks) AS clicks, ROUND(SUM(conversions::numeric), 6) AS conversions')
+            ->groupBy('date')
+            ->havingRaw('COUNT(DISTINCT campaign_id) = ?', [$ids->count()])
+            ->toBase()->get()
+            ->mapWithKeys(fn ($row) => [$row->date => [
+                'spend_cents' => (int) $row->spend_cents,
+                'clicks' => (int) $row->clicks,
+                'conversions' => (float) $row->conversions,
+            ]])->all();
+    }
+
     protected function getPlatformMetrics(string $platform, $campaignIds, string $startDate): array
     {
-        $model = match ($platform) {
-            'google' => GoogleAdsPerformanceData::class,
-            'facebook' => FacebookAdsPerformanceData::class,
-            'microsoft' => MicrosoftAdsPerformanceData::class,
-            'linkedin' => LinkedInAdsPerformanceData::class,
-            default => null,
-        };
+        $model = self::PERFORMANCE_MODELS[$platform] ?? null;
 
         if (! $model) {
             return $this->emptyMetrics();

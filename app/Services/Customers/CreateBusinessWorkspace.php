@@ -3,6 +3,7 @@
 namespace App\Services\Customers;
 
 use App\Models\Customer;
+use App\Models\Scopes\CustomerScope;
 use App\Models\User;
 use App\Support\Tenant;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +16,7 @@ class CreateBusinessWorkspace
         return DB::transaction(function () use ($user, $attributes, $quickStart) {
             $user = User::lockForUpdate()->findOrFail($user->id);
             if ($quickStart) {
-                $existing = $user->customers()->whereRaw('lower(website) = ?', [mb_strtolower($attributes['website'])])->first();
+                $existing = $user->customers()->advertising()->whereRaw('lower(website) = ?', [mb_strtolower($attributes['website'])])->first();
                 if ($existing) {
                     return $existing;
                 }
@@ -23,8 +24,8 @@ class CreateBusinessWorkspace
 
             $slug = $user->resolveCurrentPlan()->slug ?? 'free';
             $max = $slug === 'agency' ? 10 : 1;
-            $starterWorkspace = $user->customers()->whereHas('plan', fn ($q) => $q->where('slug', 'starter'))->exists();
-            if ((! $quickStart || $slug === 'starter' || $starterWorkspace) && $user->customers()->count() >= $max) {
+            $starterWorkspace = $user->customers()->advertising()->whereHas('plan', fn ($q) => $q->where('slug', 'starter'))->exists();
+            if ((! $quickStart || $slug === 'starter' || $starterWorkspace) && $user->customers()->advertising()->count() >= $max) {
                 $label = $starterWorkspace && $slug === 'free' ? 'Starter' : ucfirst($slug);
 
                 throw ValidationException::withMessages([
@@ -44,6 +45,7 @@ class CreateBusinessWorkspace
 
             $customer = Customer::create($attributes);
             $user->customers()->attach($customer->id, ['role' => 'owner']);
+            CustomerScope::flush();
             if ($tenantKey !== null && $user->tenant_key === null) {
                 $user->forceFill(['tenant_key' => $tenantKey])->save();
             }

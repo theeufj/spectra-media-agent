@@ -116,7 +116,7 @@ class CheckPMaxAssets extends Command
     {
         $this->info('Checking PMax assets for all customers with active campaigns...');
 
-        $customers = Customer::whereHas('campaigns', function ($q) {
+        $customers = Customer::advertising()->whereHas('campaigns', function ($q) {
             $q->whereNotNull('google_ads_campaign_id')
                 ->where('status', 'active');
         })->get();

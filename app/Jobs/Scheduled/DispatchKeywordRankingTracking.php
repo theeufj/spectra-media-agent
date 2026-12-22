@@ -31,7 +31,7 @@ class DispatchKeywordRankingTracking implements ShouldQueue
 
     public function handle(): void
     {
-        Customer::whereNotNull('website')->where('website', '!=', '')
+        Customer::advertising()->whereNotNull('website')->where('website', '!=', '')
             ->each(function ($customer) {
                 \App\Jobs\TrackKeywordRankings::dispatch($customer->id);
             });

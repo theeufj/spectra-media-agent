@@ -85,8 +85,7 @@ class ReviewGoogleAdsRecommendations implements ShouldQueue
         $runStart = $this->startRun();
 
         $this->repairErrors = 0;
-        $customers = Customer::whereNotNull('google_ads_customer_id')
-            ->where('service_type', '!=', 'setup_only')
+        $customers = Customer::managed()->whereNotNull('google_ads_customer_id')
             ->where(fn ($q) => $q->whereNull('google_ads_link_status')->orWhere('google_ads_link_status', '!=', 'revoked'))
             ->whereHas('campaigns', fn ($q) => $q->where('status', 'active')->whereNotNull('google_ads_campaign_id'))
             ->with(['campaigns' => fn ($q) => $q->where('status', 'active')->whereNotNull('google_ads_campaign_id')])

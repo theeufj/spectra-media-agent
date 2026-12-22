@@ -31,7 +31,7 @@ class VerifyLinkedGoogleAdsAccess implements ShouldQueue
 
     public function handle(): void
     {
-        $linked = Customer::where('google_ads_link_status', 'active')
+        $linked = Customer::advertising()->where('google_ads_link_status', 'active')
             ->whereNotNull('google_ads_customer_id')
             ->get();
 

@@ -50,7 +50,7 @@ class SendGoogleAdsLinkInvitation implements ShouldQueue
     {
         $customer = $this->customer->fresh();
 
-        if (! $customer || $customer->is_sandbox) {
+        if (! $customer || ! $customer->hasAdvertising() || $customer->is_sandbox) {
             return;
         }
 
@@ -179,6 +179,10 @@ class SendGoogleAdsLinkInvitation implements ShouldQueue
             'google_ads_link_requested_at' => now(),
             'google_ads_link_resource_name' => $result['resourceName'],
         ]);
+
+        if (! Customer::advertisingEnabledFor($customer->id)) {
+            return;
+        }
 
         foreach ($customer->users as $user) {
             Mail::to($user->email)->send(

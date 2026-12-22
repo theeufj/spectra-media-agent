@@ -379,6 +379,9 @@ export default function AuthenticatedLayout({ header, children, contained = true
                                     )}
 
                                     {/* Account links */}
+                                    {user.agent_workspace && activeCustomer && (
+                                        <Dropdown.Link href={route('agents.workspace', activeCustomer.uuid)}>Agents</Dropdown.Link>
+                                    )}
                                     <Dropdown.Link href={route('profile.edit')}>Profile</Dropdown.Link>
                                     {activeCustomer && (
                                         <Dropdown.Link href={route('customers.edit', activeCustomer.uuid)}>
@@ -787,6 +790,9 @@ export default function AuthenticatedLayout({ header, children, contained = true
 
                             {/* Drawer footer: user info */}
                             <div className="border-t border-gray-100 p-4">
+                                {user.agent_workspace && activeCustomer && (
+                                    <Link className="mb-4 block font-medium text-brand-darker" href={route('agents.workspace', activeCustomer.uuid)}>Agents</Link>
+                                )}
                                 <div className="flex items-center gap-3 mb-3">
                                     <UserInitials name={user.name} className="h-9 w-9" />
                                     <div className="min-w-0">

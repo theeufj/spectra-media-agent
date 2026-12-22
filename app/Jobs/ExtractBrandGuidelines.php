@@ -89,6 +89,10 @@ class ExtractBrandGuidelines implements ShouldQueue
      */
     public function handle(BrandGuidelineExtractorService $extractor): void
     {
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
+
         Log::info("ExtractBrandGuidelines job started for customer {$this->customer->id}");
 
         // A fresh guideline means another copy of this job already completed
@@ -125,6 +129,11 @@ class ExtractBrandGuidelines implements ShouldQueue
 
         try {
             $brandGuideline = $extractor->extractGuidelines($this->customer);
+
+            // The extraction can outlive the workspace's advertising access.
+            if (! Customer::advertisingEnabledFor($this->customer->id)) {
+                return;
+            }
 
             if ($brandGuideline) {
                 Log::info('Brand guidelines extracted successfully', [
@@ -240,6 +249,10 @@ class ExtractBrandGuidelines implements ShouldQueue
      */
     public function failed(\Throwable $exception): void
     {
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
+
         Log::error('ExtractBrandGuidelines job failed permanently', [
             'customer_id' => $this->customer->id,
             'error' => $exception->getMessage(),

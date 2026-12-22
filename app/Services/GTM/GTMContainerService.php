@@ -26,6 +26,23 @@ class GTMContainerService
      */
     protected function getPlatformAccessToken(): ?string
     {
+        return $this->exchangePlatformToken(15);
+    }
+
+    /** Agent work uses the same managed identity with a single wall-time budget. */
+    public function reviewSession(string $container, int $seconds): ReviewedGtmSession
+    {
+        $deadline = hrtime(true) / 1e9 + $seconds;
+        $token = $this->exchangePlatformToken(8);
+        if (! $token) {
+            throw new \App\Services\AgentWork\WorkUnavailable('gtm_access', 'The managed GTM account could not authenticate.');
+        }
+
+        return new ReviewedGtmSession($this->baseUrl, $container, $token, $deadline);
+    }
+
+    private function exchangePlatformToken(int $seconds): ?string
+    {
         try {
             $refreshToken = app(GTMPlatformCredential::class)->refreshToken();
             $clientId = config('services.google.client_id');
@@ -37,7 +54,7 @@ class GTMContainerService
                 return null;
             }
 
-            $response = Http::asForm()->timeout(15)->post('https://oauth2.googleapis.com/token', [
+            $response = Http::asForm()->withoutRedirecting()->timeout($seconds)->post('https://oauth2.googleapis.com/token', [
                 'client_id' => $clientId,
                 'client_secret' => $clientSecret,
                 'refresh_token' => $refreshToken,
@@ -47,7 +64,6 @@ class GTMContainerService
             if (! $response->successful()) {
                 Log::error('GTMContainerService: Failed to exchange refresh token', [
                     'status' => $response->status(),
-                    'error' => $response->json()['error'] ?? $response->body(),
                 ]);
 
                 return null;

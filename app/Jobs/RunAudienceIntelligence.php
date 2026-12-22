@@ -25,7 +25,7 @@ class RunAudienceIntelligence implements ShouldQueue
         Log::info('RunAudienceIntelligence: Starting agent execution');
         $runStart = $this->startRun();
 
-        $customers = Customer::whereHas('campaigns', function ($q) {
+        $customers = Customer::advertising()->whereHas('campaigns', function ($q) {
             $q->withDeployedPlatforms();
         })->get();
 

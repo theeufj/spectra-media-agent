@@ -113,6 +113,10 @@ class CustomerController extends Controller
         // happened to be in the Referer, which is not a defined destination.
         $this->authorize('update', $customer);
 
+        if (! $customer->hasAdvertising()) {
+            return redirect()->route('agents.workspace', $customer);
+        }
+
         return Inertia::render('Customers/Edit', [
             'customer' => $customer,
         ]);
@@ -163,6 +167,19 @@ class CustomerController extends Controller
         // Check if user has access to this customer
         if (! $user->can('update', $customer)) {
             return redirect()->back()->with('error', 'You do not have permission to update this customer.');
+        }
+
+        if (! $customer->hasAdvertising()) {
+            $this->authorize('manage', [\App\Models\AgentHire::class, $customer]);
+            $customer->update($request->validate([
+                'name' => ['required', 'string', 'max:255'],
+                'website' => ['sometimes', 'nullable', 'url:http,https', 'max:255', new \App\Rules\SafePublicUrl],
+                'timezone' => ['sometimes', 'timezone'],
+                'google_ads_customer_id' => 'prohibited',
+            ]));
+
+            // The separately approved audit target stays pinned to the hire.
+            return redirect()->route('agents.workspace', $customer);
         }
 
         $validated = $request->validate([

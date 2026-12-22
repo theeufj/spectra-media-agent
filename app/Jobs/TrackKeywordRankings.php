@@ -27,8 +27,14 @@ class TrackKeywordRankings implements ShouldQueue
 
     public function handle(): void
     {
-        WorkStatus::update($this->customerId, 'rankings', $this->workRunId, 'running', 'Working on your request.');
         $customer = Customer::find($this->customerId);
+        if ($customer && ! $customer->hasAdvertising()) {
+            WorkStatus::update($this->customerId, 'rankings', $this->workRunId, 'failed', 'Rank tracking is unavailable for this workspace.');
+
+            return;
+        }
+
+        WorkStatus::update($this->customerId, 'rankings', $this->workRunId, 'running', 'Working on your request.');
         if (! $customer || ! $customer->website) {
             WorkStatus::update($this->customerId, 'rankings', $this->workRunId, 'failed', 'The account or website is no longer available.');
 
