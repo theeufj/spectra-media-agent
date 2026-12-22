@@ -5,7 +5,7 @@ namespace App\Services\Creative;
 use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Services\AgentWork\AgentTools;
-use App\Services\AgentWork\Knowledge\CreativeKnowledge;
+use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\Pages\PublicPage;
 use Symfony\Component\DomCrawler\Crawler;
 
@@ -85,7 +85,7 @@ final readonly class StudioContext
 
         $report = $item->events()->forCustomer($business)->where('event', 'completed')->latest('id')->first()?->evidence;
         if ($titles !== null) {
-            $copy['sources'] = CreativeKnowledge::present($report['knowledge_sources'] ?? [], $titles);
+            $copy['sources'] = BusinessKnowledge::present($report['knowledge_sources'] ?? [], $titles);
             $copy['warning'] = $report['knowledge_warning'] ?? null;
         }
         $fields = ['Headline' => 'headlines', 'Description' => 'descriptions', 'Visual concept' => 'directions'];

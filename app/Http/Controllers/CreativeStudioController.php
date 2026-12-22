@@ -6,7 +6,7 @@ use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Models\StudioAsset;
 use App\Services\AgentWork\AgentTools;
-use App\Services\AgentWork\Knowledge\CreativeKnowledge;
+use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\WorkUnavailable;
 use App\Services\Creative\StudioContext;
 use App\Services\Creative\StudioExports;
@@ -33,7 +33,7 @@ final class CreativeStudioController extends Controller
         private readonly StudioFiles $files,
     ) {}
 
-    public function index(Request $request, Customer $customer, CreativeKnowledge $knowledge): \Inertia\Response
+    public function index(Request $request, Customer $customer, BusinessKnowledge $knowledge): \Inertia\Response
     {
         $hire = $this->studio->access($request->user(), $customer);
         $titles = $knowledge->titles($hire);
@@ -77,7 +77,7 @@ final class CreativeStudioController extends Controller
         return [
             ...$asset->only(['uuid', 'format', 'status', 'kind', 'favourite', 'error']),
             'title' => $settings['title'], 'prompt' => $settings['prompt'], 'parentUuid' => $asset->parent_uuid,
-            'sources' => CreativeKnowledge::present($settings['knowledge_sources'] ?? [], $titles),
+            'sources' => BusinessKnowledge::present($settings['knowledge_sources'] ?? [], $titles),
             'warning' => $settings['knowledge_warning'] ?? null,
             'approved' => $asset->approved_at !== null, 'createdAt' => $asset->created_at->toISOString(),
             'imageUrl' => $ready ? route('agents.studio.image', $args) : null,
@@ -130,7 +130,7 @@ final class CreativeStudioController extends Controller
         $data = $request->validate(['brief' => 'required|string|min:5|max:3000']);
         $tools->grant($request->user(), $customer, 'brief', 'brief', 'Approved copy brief', $data);
 
-        return $this->backToStudio($customer)->with('success', 'Your producer is drafting ad copy.');
+        return $this->backToStudio($customer);
     }
 
     public function generate(Request $request, Customer $customer): RedirectResponse

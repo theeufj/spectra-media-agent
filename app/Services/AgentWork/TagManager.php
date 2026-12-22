@@ -4,6 +4,7 @@ namespace App\Services\AgentWork;
 
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use App\Services\AgentWork\Pages\PublicPage;
 use App\Services\AgentWork\Pages\TagJourney;
@@ -44,7 +45,7 @@ final class TagManager implements RunnableAgent
         $source = $this->source($hire, PublicPage::fetch($hire->settings['url']));
         $scripts = $source['scripts'];
 
-        return [
+        $report = [
             'title' => 'Tag installation check',
             'summary' => 'This inspection checks public HTML only. Events, consent behaviour and container publishing remain unverified.',
             'metrics' => [
@@ -54,6 +55,9 @@ final class TagManager implements RunnableAgent
             ],
             'findings' => array_values($source['findings']),
         ];
+
+        return empty($hire->settings['invited']) ? $report
+            : app(ReportKnowledge::class)->apply($hire, $report, ['scripts' => $scripts]);
     }
 
     public function inspectPage(AgentHire $hire, PublicPage $page, ?string $requestedUrl = null): array

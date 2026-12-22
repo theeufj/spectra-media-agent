@@ -103,7 +103,8 @@ class CreativeStudioTest extends TestCase
 
     public function test_brief_only_uses_existing_owner_grant_and_copy_workflow(): void
     {
-        $this->post($this->url('brief'), ['brief' => 'Bicycle repairs'])->assertSessionHasNoErrors()->assertRedirect();
+        $this->post($this->url('brief'), ['brief' => 'Bicycle repairs'])
+            ->assertSessionHasNoErrors()->assertSessionMissing('success')->assertRedirect();
         $grants = app(AgentTools::class)->forHire($this->hire->refresh(), $this->business);
         $this->assertSame(['brief'], array_keys($grants));
         $this->assertSame('Bicycle repairs', $grants['brief']->credentials['brief']);

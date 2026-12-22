@@ -4,6 +4,7 @@ namespace App\Services\AgentWork;
 
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Pages\LastReport;
 use App\Services\AgentWork\Pages\PublicPage;
 use GuzzleHttp\Psr7\Uri;
@@ -82,7 +83,7 @@ final class CompetitorAnalyst implements RunnableAgent
             : 'This first comparison sets a baseline for future checks.';
         $summary .= ' Each finding quotes the competitor first. Public source text may omit dynamic content. Check offer terms before acting.';
 
-        return [
+        $report = [
             'title' => 'Competitor page comparison',
             'summary' => $summary,
             'metrics' => [
@@ -92,6 +93,9 @@ final class CompetitorAnalyst implements RunnableAgent
             ],
             'findings' => $findings,
         ];
+
+        return empty($hire->settings['invited']) ? $report
+            : app(ReportKnowledge::class)->apply($hire, $report, ['own' => $own, 'rival' => $rival]);
     }
 
     /** Bounded excerpts, never the full page or embedded scripts. */

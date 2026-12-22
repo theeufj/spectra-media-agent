@@ -72,6 +72,7 @@ function ContextPreview({ agents, preview, url, sources }) {
         source.uuid === result.uuid && source.version === result.version && source.roles.includes(data.role)
         && source.enabled && source.status === 'ready'));
     const semantic = sources.some((source) => source.enabled && source.semantic && source.roles.includes(data.role));
+    const rates = sources.some((source) => source.enabled && source.kind === 'rate' && source.roles.includes(data.role));
     return <section className={panel}>
         <h2 className="text-lg font-semibold tracking-tight">Preview agent context</h2>
         <p className="mt-1 text-sm leading-6 text-slate-600">See what an agent can use for a task without starting a run.</p>
@@ -90,7 +91,10 @@ function ContextPreview({ agents, preview, url, sources }) {
                         placeholder={'Summer collection\nDescribe our city bikes for commuters.'}
                         onChange={(event) => setData('query', event.target.value)} />
                 </label>
-                <p className="mt-1.5 text-xs leading-5 text-slate-600">To check a rate, put the exact offer name on the first line.</p>
+                {rates && <p className="mt-1.5 text-xs leading-5 text-slate-600">
+                    To check a rate, put the exact offer name on the first line.
+                    {data.role !== creative?.role && ' Rates appear in previews only for this agent.'}
+                </p>}
             </div>
             {semantic && <p className="text-xs leading-5 text-slate-600">Search by meaning can send this task to the AI provider for embeddings.</p>}
             <Errors errors={errors} />
@@ -127,9 +131,10 @@ export default function BusinessKnowledge({ business, workspaceUrl, studioUrl, a
                         <ArrowLeftIcon className="h-4 w-4 shrink-0" /><span className="truncate">{business.name}</span>
                     </Link>
                     <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Business Knowledge</h1>
-                    <p className="mt-2 text-sm leading-6 text-slate-600">Choose what each agent can see. {studioUrl
-                        ? 'The Ad Creative Producer uses shared sources for new copy and images. Other agents support previews for now.'
-                        : 'Preview the notes, passages and rates available to your agents. Only the Ad Creative Producer uses these sources in new work today.'}</p>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">
+                        Choose what each agent can see. Agents use shared notes and documents to tailor recommendations in new reports.
+                        {studioUrl && ' The Ad Creative Producer uses them for new copy and images.'}
+                    </p>
                 </div>
                 {studioUrl && <Link className={BUTTON} href={studioUrl}><PaintBrushIcon className="h-4 w-4" />Open Creative Studio</Link>}
             </header>

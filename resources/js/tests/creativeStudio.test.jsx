@@ -183,6 +183,10 @@ describe('Creative Studio', () => {
         rerender(<CreativeStudio {...studio} copy={{ ...copy, status: 'running' }} />);
         expect(poll).toHaveBeenCalled();
         expect(button('Drafting ad copy…')).toBeDisabled();
+        rerender(<CreativeStudio {...studio} copy={{ ...copy, status: 'completed', descriptions: ['Check your bike.'] }} />);
+        expect(screen.getByText('Check your bike.')).toBeInTheDocument();
+        expect(screen.queryByText(/drafting/i)).toBeNull();
+        expect(button('Share brief and draft copy')).toBeEnabled();
     });
 
     it('keeps original downloads clean and sends overlay text only in a binary POST', async () => {

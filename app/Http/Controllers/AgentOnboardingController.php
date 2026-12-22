@@ -11,6 +11,8 @@ use App\Models\Invitation;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Knowledge\BusinessKnowledge;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\Creative\StudioWorkspace;
 use App\Services\Reporting\ReportPdfService;
 use Illuminate\Http\RedirectResponse;
@@ -65,6 +67,9 @@ final class AgentOnboardingController extends Controller
             Inertia::encryptHistory();
         }
 
+        $knowledge = isset($access['knowledgeUrl']) && $user->hasVerifiedEmail() && ! $user->banned_at
+            ? app(BusinessKnowledge::class) : null;
+
         return Inertia::render('Agents/Workspace', [
             ...$access,
             ...($operator ? ['sources' => $sources, 'sourceToken' => $secret, 'requestedWork' => $requested] : []),
@@ -72,7 +77,7 @@ final class AgentOnboardingController extends Controller
             'operator' => $operator,
             'enabled' => $enabled,
             'canApprove' => $owner,
-            'hires' => $hires->map(fn (AgentHire $hire) => $this->present($hire, $operator, $requested)),
+            'hires' => $hires->map(fn (AgentHire $hire) => $this->present($hire, $operator, $requested, $knowledge)),
             'roles' => $operator ? $this->catalogue->options() : [],
             'contacts' => $operator ? $customer->users()->pluck('users.email') : [],
             'invitations' => $operator ? Invitation::where('role', 'agent_owner')->where('customer_id', $customer->id)
@@ -105,7 +110,7 @@ final class AgentOnboardingController extends Controller
         }
         $report = $item->events()->where('event', 'completed')->firstOrFail()->evidence;
         try {
-            $bytes = $pdf->agentReport($customer, $item, $report);
+            $bytes = $pdf->agentReport($customer, $item, ReportKnowledge::publicReport($report));
         } catch (\Throwable $e) {
             report($e);
             $item->record('download_failed', $user);
@@ -122,7 +127,7 @@ final class AgentOnboardingController extends Controller
         ]);
     }
 
-    private function present(AgentHire $hire, bool $operator, ?string $requested): array
+    private function present(AgentHire $hire, bool $operator, ?string $requested, ?BusinessKnowledge $knowledge): array
     {
         // Always keep the latest successful report accessible after failures.
         $ids = $hire->workItems()->latest('id')->limit(10)->pluck('id');
@@ -140,6 +145,12 @@ final class AgentOnboardingController extends Controller
             ->where(fn ($query) => $query->whereIn('id', $ids->push($last)->filter())->orWhereIn('status', AgentWorkItem::OPEN_STATUSES))
             ->when($operator, fn ($query) => $query->withSum('events', 'staff_minutes'))->latest('id')
             ->with(['events' => fn ($query) => $query->where('event', 'completed')])->get();
+
+        // Re-authorise once per hire, including for historical reports. Only
+        // verified owners see advice derived from currently shared versions.
+        $titles = $knowledge && $items->contains(fn ($item) => isset($item->events->first()?->evidence['knowledge_guidance'])
+            || isset($item->events->first()?->evidence['knowledge_warning']))
+            ? $knowledge->titles($hire) : null;
 
         $requestedChanges = $managedTags ? $hire->workItems()->where('action', 'publish_tag')
             ->whereIn('request_key', $items->map(fn ($entry) => 'gtm:'.$entry->uuid))->pluck('request_key')->all() : [];
@@ -170,9 +181,8 @@ final class AgentOnboardingController extends Controller
                     ? array_intersect_key($item->change_plan, array_flip(['title', 'before', 'after', 'version', 'container_id', 'risk', 'recovery', 'detail', 'kind'])) : null,
                 'pdf_url' => $item->revision || ($item->scan_state['complete'] ?? false) ? route($operator ? 'admin.agents.pdf' : 'agents.pdf', [$hire->customer, $item]) : null,
                 ...($operator ? ['staff_minutes' => (int) $item->getAttribute('events_sum_staff_minutes')] : []),
-                // Only the owner-facing Studio resolves private knowledge references.
                 'report' => ($report = $item->events->first()?->evidence) === null ? null
-                    : \Illuminate\Support\Arr::except($report, ['knowledge_sources', 'knowledge_warning']),
+                    : ReportKnowledge::present($report, $titles),
             ]),
             ...($operator ? [
                 'settings' => $hire->settings, 'modes' => $hire->rules->pluck('mode', 'action'),
