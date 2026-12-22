@@ -129,8 +129,12 @@ class XaiService
         try {
             $started = hrtime(true);
 
+            $timeout = TextRequestTimeout::seconds($context, 120);
+            if ($timeout === null) {
+                return null;
+            }
             $response = Http::withToken(config('services.xai.api_key'))
-                ->timeout(max(1, min(120, (int) ($context['text_timeout_seconds'] ?? 120))))
+                ->timeout($timeout)
                 ->post(self::BASE.'/chat/completions', ['model' => $model] + $payload);
 
             if ($response->failed()) {

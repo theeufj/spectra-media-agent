@@ -94,6 +94,18 @@ class XaiRoutingTest extends TestCase
         $this->assertEquals([45, 120, 1, 120], $timeouts);
     }
 
+    public function test_exhausted_text_deadline_skips_all_remaining_providers(): void
+    {
+        config(['ai.text_provider' => 'xai', 'services.openrouter.api_key' => 'test-key']);
+        Http::fake();
+
+        $result = app(GeminiService::class)->generateContent(config('ai.models.default'), 'Draft an ad.',
+            maxRetries: 1, context: ['text_timeout_seconds' => 25, 'text_deadline' => hrtime(true) / 1e9 - 1]);
+
+        $this->assertNull($result);
+        Http::assertNothingSent();
+    }
+
     public function test_it_uses_xais_own_model_names_not_openrouters(): void
     {
         config(['ai.text_provider' => 'xai']);

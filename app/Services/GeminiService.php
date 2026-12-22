@@ -439,8 +439,17 @@ class GeminiService
                     $payload['tools'] = [['googleSearch' => (object) []]];
                 }
 
-                $timeout = max(1, min(300, (int) ($context['text_timeout_seconds'] ?? 300)));
-                $response = Http::withHeaders($this->authHeaders(isset($context['text_timeout_seconds']) ? $timeout : null))
+                $timeout = TextRequestTimeout::seconds($context, 300);
+                if ($timeout === null) {
+                    return null;
+                }
+                $headers = $this->authHeaders(isset($context['text_timeout_seconds']) || isset($context['text_deadline']) ? $timeout : null);
+                // A Vertex token refresh can itself consume part of the shared budget.
+                $timeout = TextRequestTimeout::seconds($context, 300);
+                if ($timeout === null) {
+                    return null;
+                }
+                $response = Http::withHeaders($headers)
                     ->timeout($timeout)
                     ->post("{$this->vertexBaseUrl}{$model}:streamGenerateContent", $payload);
 
