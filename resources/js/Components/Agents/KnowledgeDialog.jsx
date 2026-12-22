@@ -1,0 +1,132 @@
+import { useState } from 'react';
+import { useForm } from '@inertiajs/react';
+import { Field, FIELD, SUBMIT } from '@/Components/Forms';
+import { BUTTON, CHECKBOX, Errors, StudioDialog, TEXTAREA } from '@/Components/CreativeStudio/StudioControls';
+
+const headings = { note: 'Add note', document: 'Upload document', rate: 'Add rate' };
+const emptyRate = { offer: '', amount: '', currency: 'AUD', valid_from: '', valid_until: '', terms: '' };
+const creative = 'ad_creative_producer';
+const internalOnly = (category) => ['targets', 'measurement'].includes(category);
+
+function RateFields({ rate, change }) {
+    const input = (key) => ({
+        id: 'rate-' + key, value: rate[key] ?? '',
+        onChange: (event) => change({ ...rate, [key]: key === 'currency' ? event.target.value.toUpperCase() : event.target.value }),
+    });
+    return <>
+        <Field {...input('offer')} required label="Offer name" maxLength={100}
+            hint="For Creative Studio, use 5–30 characters and put this exact name on the first line of your brief." />
+        <div className="grid grid-cols-2 gap-3">
+            <Field {...input('amount')} required type="number" inputMode="decimal" min="0.01" step="0.01" label="Amount" />
+            <Field {...input('currency')} required label="Currency" pattern="[A-Z]{3}" maxLength={3} />
+            <Field {...input('valid_from')} required type="date" label="Valid from" />
+            <Field {...input('valid_until')} required type="date" label="Valid until" min={rate.valid_from} />
+        </div>
+        <Field {...input('terms')} label="Terms (optional)" maxLength={400} placeholder="Per person, weekdays only" />
+    </>;
+}
+
+export function DeleteSource({ source, close }) {
+    const form = useForm({ version: source.version });
+    return <StudioDialog title="Delete source?" close={close} busy={form.processing}>
+        <p className="break-words text-sm leading-6">Agents will lose access to “{source.title}”. Existing work will stay in your workspace. You can’t undo this.</p>
+        <Errors errors={form.errors} />
+        <div className="flex justify-end gap-3">
+            <button className={BUTTON} disabled={form.processing} onClick={close}>Cancel</button>
+            <button className="rounded-lg bg-red-700 px-4 text-sm font-semibold text-white hover:bg-red-800" disabled={form.processing}
+                onClick={() => form.delete(source.deleteUrl, { preserveScroll: true, onSuccess: close })}>Delete source</button>
+        </div>
+    </StudioDialog>;
+}
+
+export default function KnowledgeDialog({ kind, source, categories, agents, store, close }) {
+    const eligible = (roles, key) => agents.map((agent) => agent.role)
+        .filter((role) => roles.includes(role) && !(role === creative && internalOnly(key)));
+    const suggested = (key) => {
+        const roles = categories.find((category) => category.key === key)?.roles ?? [];
+        return eligible(roles, key);
+    };
+    const topics = categories.filter((category) => category.key !== 'pricing');
+    const defaultTopic = suggested('brand').length ? 'brand' : topics.find((topic) => suggested(topic.key).length)?.key ?? topics[0]?.key;
+    const category = source?.category ?? (kind === 'rate' ? 'pricing' : defaultTopic);
+    const [manual, setManual] = useState(!!source);
+    const { data, setData, processing, post, errors } = useForm({
+        kind, title: source?.title ?? '', category, enabled: source?.enabled ?? true,
+        roles: source ? eligible(source.roles, category) : suggested(category),
+        ...(source && { version: source.version }),
+        ...(kind === 'note' && { body: source?.body ?? '' }),
+        ...(kind === 'document' && { file: null, semantic: source?.semantic ?? false }),
+        ...(kind === 'rate' && { rate: source?.rate ?? emptyRate }),
+    });
+    const tooBig = data.file?.size > 5 * 1024 * 1024;
+    const needsAgent = !data.roles.length && (!source || data.enabled);
+    const selectCategory = (key) => setData({ ...data, category: key, roles: manual ? eligible(data.roles, key) : suggested(key) });
+    const toggleRole = (role, checked) => {
+        setManual(true);
+        setData('roles', checked ? [...data.roles, role] : data.roles.filter((value) => value !== role));
+    };
+    return <StudioDialog title={source ? 'Edit source' : headings[kind]} close={close} busy={processing}>
+        <form className="space-y-4 text-sm" onSubmit={(event) => {
+            event.preventDefault();
+            post(source?.updateUrl ?? store, { preserveScroll: true, onSuccess: close });
+        }}>
+            <Field id="source-title" label="Source title" required maxLength={100} value={data.title}
+                onChange={(event) => setData('title', event.target.value)} placeholder={kind === 'rate' ? 'Summer pricing' : 'Brand guidelines'} />
+            {kind !== 'rate' && <label className="block font-medium text-gray-700">Category
+                <select className={FIELD + ' mt-1.5'} value={data.category} onChange={(event) => selectCategory(event.target.value)}>
+                    {topics.map((topic) => <option key={topic.key} value={topic.key}>{topic.label}</option>)}
+                </select>
+            </label>}
+            {kind === 'note' && <div>
+                <label className="block font-medium text-gray-700">Note
+                    <textarea required className={TEXTAREA + ' font-normal'} rows={4} maxLength={1200} value={data.body}
+                        placeholder="Use Australian spelling. Describe our bicycles as hand-built."
+                        onChange={(event) => setData('body', event.target.value)} />
+                </label>
+                <p className="mt-1 text-right text-xs text-slate-600">{data.body.length} / 1200</p>
+            </div>}
+            {kind === 'document' && <>
+                {source && <p className="break-words text-slate-600">Current file · {source.filename}</p>}
+                <Field id="source-file" type="file" label={source ? 'Replace document (optional)' : 'Document'} required={!source}
+                    accept=".pdf,.txt,.csv,.md" className="p-2" hint="PDF with selectable text, TXT, CSV or Markdown · Up to 5 MB"
+                    error={tooBig ? 'Choose a file up to 5 MB.' : null}
+                    onChange={(event) => setData('file', event.target.files?.[0] ?? null)} />
+                <p className="text-xs leading-5 text-slate-600">Agents search for relevant passages. Use Products and services for background information from a rate card. Add a separate rate for each price check.</p>
+                <div className="rounded-xl bg-stone-50 p-3">
+                    <label className="flex items-center gap-2 font-medium">
+                        <input type="checkbox" className={CHECKBOX} checked={data.semantic}
+                            onChange={(event) => setData('semantic', event.target.checked)} />Search by meaning
+                    </label>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">This sends passages from the whole file and search queries to an AI provider for embeddings. Leave off to use keyword search.</p>
+                </div>
+            </>}
+            {kind === 'rate' && <RateFields rate={data.rate} change={(rate) => setData('rate', rate)} />}
+            <fieldset>
+                <legend className="font-semibold">Which agents can use this?</legend>
+                <div className="mt-2 grid gap-x-3 gap-y-1 sm:grid-cols-2">
+                    {agents.map(({ role, name }) => <label key={role} className="flex items-center gap-2 py-1.5">
+                        <input className={CHECKBOX} type="checkbox" checked={data.roles.includes(role)} disabled={role === creative && internalOnly(data.category)}
+                            onChange={(event) => toggleRole(role, event.target.checked)} />{name}
+                    </label>)}
+                </div>
+                {internalOnly(data.category) && agents.some((agent) => agent.role === creative) &&
+                    <p className="mt-1 text-xs text-slate-600">Measurement and target data are excluded from Creative Studio.</p>}
+                {needsAgent && <p className="mt-1 text-xs text-amber-900">{source ? 'Select an agent or disable this source.' : 'Choose at least one agent.'}</p>}
+            </fieldset>
+            <label className="flex items-center gap-2 border-t border-stone-200 pt-4 font-semibold">
+                <input type="checkbox" className={CHECKBOX} checked={data.enabled} onChange={(event) => setData('enabled', event.target.checked)} />
+                Enable for new work
+            </label>
+            <p className="text-xs leading-5 text-slate-600">
+                {data.roles.includes(creative) && (kind === 'rate'
+                    ? 'The Ad Creative Producer checks prices locally. We don’t add the rate card to prompts. Anything you write in the brief can go to AI providers. '
+                    : 'The Ad Creative Producer may send ' + (kind === 'note' ? 'this note' : 'matching passages, including prices in uploaded files,') + ' to AI providers when drafting copy or images. ')}
+                Saving leaves existing work unchanged and doesn’t approve or publish ads.
+            </p>
+            <Errors errors={errors} />
+            <button className={SUBMIT} disabled={processing || tooBig || needsAgent}>
+                {processing ? 'Saving…' : source ? 'Save changes' : 'Save source'}
+            </button>
+        </form>
+    </StudioDialog>;
+}

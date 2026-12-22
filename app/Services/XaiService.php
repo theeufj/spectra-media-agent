@@ -138,7 +138,10 @@ class XaiService
                 ->post(self::BASE.'/chat/completions', ['model' => $model] + $payload);
 
             if ($response->failed()) {
-                $this->noteFailure('text generation', $model, $response->status(), $response->body());
+                $body = ! empty($context['private_input'])
+                    ? (BillingAlert::detect($response->body(), $response->status()) ?? 'Private response omitted')
+                    : $response->body();
+                $this->noteFailure('text generation', $model, $response->status(), $body);
 
                 return null;
             }
@@ -164,8 +167,12 @@ class XaiService
 
             return ['text' => $text];
         } catch (\Throwable $e) {
-            report($e);
-            Log::error('XaiService: text generation exception: '.$e->getMessage());
+            if (! empty($context['private_input'])) {
+                report(new \RuntimeException('Private text generation failed ('.$e::class.').'));
+            } else {
+                report($e);
+                Log::error('XaiService: text generation exception: '.$e->getMessage());
+            }
 
             return null;
         }

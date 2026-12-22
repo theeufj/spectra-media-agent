@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useForm } from '@inertiajs/react';
 import { ArrowDownTrayIcon, ArrowUpTrayIcon, SparklesIcon } from '@heroicons/react/24/outline';
 import { Field, SUBMIT } from '@/Components/Forms';
+import KnowledgeSources from '@/Components/Agents/KnowledgeSources';
 import { BUTTON, CHECKBOX, Errors, FormatPicker, ImageField, LINK, NOTICE, StudioDialog, TEXTAREA } from './StudioControls';
 
 export function UploadDialog({ url, close, onUpload }) {
@@ -158,6 +159,8 @@ export function CopyDialog({ copy, url, close, applyDirection }) {
     const { data, setData, errors, processing, post } = useForm({ brief: copy.brief || '' });
     const drafting = ['running', 'queued'].includes(copy.status);
     return <StudioDialog title="Ad copy" close={close} busy={processing}>
+        {copy.warning && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{copy.warning}</p>}
+        <KnowledgeSources label="Ad copy sources" sources={copy.sources} />
         {copy.metrics.length > 0 && <dl className="grid grid-cols-2 gap-3 rounded-xl bg-stone-50 p-4 sm:grid-cols-3">
             {copy.metrics.map(({ label, value }) => <div key={label} className="min-w-0 break-words">
                 <dt className="text-xs text-slate-600">{label}</dt><dd className="font-semibold">{value}</dd>
@@ -185,8 +188,8 @@ export function CopyDialog({ copy, url, close, applyDirection }) {
                 <textarea className={TEXTAREA + ' font-normal'} value={data.brief} required rows={5} minLength={5} maxLength={3000}
                     placeholder={'Spring collection\nDescribe the offer, audience and intended action.'} onChange={(event) => setData('brief', event.target.value)} />
             </label>
-            <p className="text-sm text-slate-600">Start with the offer name on its own line (5–30 characters). Use approved claims only. Sharing your brief gives the Ad Creative Producer access to draft copy.</p>
-            <p className="text-xs leading-5 text-slate-600">{NOTICE}</p>
+            <p className="text-sm text-slate-600">Start with the exact offer name on its own line. Your brief is the only source of claims and prices. If you share rates, include the currency code, amount with two decimals and any terms, or leave pricing out.</p>
+            <p className="text-xs leading-5 text-slate-600">Sharing your brief gives the Ad Creative Producer access to draft copy. {NOTICE} AI providers may also receive relevant content from shared business knowledge.</p>
             {copy.error && <p role="alert" className="text-sm text-red-800">{copy.error}</p>}
             <Errors errors={errors} />
             <button className={SUBMIT} disabled={processing || drafting || data.brief.trim().length < 5}>

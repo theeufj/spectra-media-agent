@@ -57,6 +57,7 @@ final class AgentOnboardingController extends Controller
         $access = [];
         if ($owner && $customer->agent_invite_only && ! $customer->hasAdvertising()) {
             $access = [
+                'knowledgeUrl' => route('agents.knowledge.index', $customer),
                 'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer),
                 'choices' => app(AgentGoogleAccessController::class)->choices($request, $customer),
@@ -169,7 +170,9 @@ final class AgentOnboardingController extends Controller
                     ? array_intersect_key($item->change_plan, array_flip(['title', 'before', 'after', 'version', 'container_id', 'risk', 'recovery', 'detail', 'kind'])) : null,
                 'pdf_url' => $item->revision || ($item->scan_state['complete'] ?? false) ? route($operator ? 'admin.agents.pdf' : 'agents.pdf', [$hire->customer, $item]) : null,
                 ...($operator ? ['staff_minutes' => (int) $item->getAttribute('events_sum_staff_minutes')] : []),
-                'report' => $item->events->first()?->evidence,
+                // Only the owner-facing Studio resolves private knowledge references.
+                'report' => ($report = $item->events->first()?->evidence) === null ? null
+                    : \Illuminate\Support\Arr::except($report, ['knowledge_sources', 'knowledge_warning']),
             ]),
             ...($operator ? [
                 'settings' => $hire->settings, 'modes' => $hire->rules->pluck('mode', 'action'),

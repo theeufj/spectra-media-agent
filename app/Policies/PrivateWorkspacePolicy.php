@@ -2,6 +2,8 @@
 
 namespace App\Policies;
 
+use App\Models\AgentKnowledgeChunk;
+use App\Models\AgentKnowledgeSource;
 use App\Models\Customer;
 use App\Models\StudioAsset;
 use App\Models\StudioBrand;
@@ -9,7 +11,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 
 /** Private workspace assets require an owner, including for staff accounts. */
-final class StudioPolicy extends CustomerOwnedPolicy
+final class PrivateWorkspacePolicy extends CustomerOwnedPolicy
 {
     public function before(User $user, string $ability): ?bool
     {
@@ -18,7 +20,8 @@ final class StudioPolicy extends CustomerOwnedPolicy
 
     protected function owns(User $user, Model $model): bool
     {
-        return ($model instanceof StudioAsset || $model instanceof StudioBrand)
+        return ($model instanceof StudioAsset || $model instanceof StudioBrand
+            || $model instanceof AgentKnowledgeSource || $model instanceof AgentKnowledgeChunk)
             && $model->customer instanceof Customer && $user->isOwnerOf($model->customer);
     }
 }

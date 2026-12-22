@@ -883,7 +883,7 @@ class GeminiService
      * the result has to record which space it is in. Callers that do not care
      * can keep ignoring the parameter.
      */
-    public function embedContent(string $model, string $text, array $context = [], ?string &$usedModel = null): ?array
+    public function embedContent(string $model, #[\SensitiveParameter] string $text, array $context = [], ?string &$usedModel = null): ?array
     {
         $usedModel = null;
         $cloudflare = str_starts_with($model, '@cf/');
@@ -962,12 +962,14 @@ class GeminiService
 
                         return $fbResponse->json()['predictions'][0]['embeddings']['values'] ?? null;
                     }
-                    Log::error("GeminiService: Fallback embedding {$fallbackModel} also failed: ".$fbResponse->body());
+                    Log::error('GeminiService: Fallback embedding failed', [
+                        'model' => $fallbackModel, 'status' => $fbResponse->status(),
+                    ]);
 
                     return null;
                 }
 
-                Log::error("GeminiService: Failed to get embedding from model {$model}: ".$response->body());
+                Log::error('GeminiService: Embedding failed', ['model' => $model, 'status' => $statusCode]);
 
                 return null;
             }
@@ -985,10 +987,9 @@ class GeminiService
             // predict response: predictions[0].embeddings.values
             return $response->json()['predictions'][0]['embeddings']['values'] ?? null;
         } catch (\Throwable $e) {
-            report($e);
-            Log::error("GeminiService: Exception during embedding generation from model {$model}: ".$e->getMessage(), [
-                'exception' => $e,
-            ]);
+            // Embedding provider errors can echo private document text.
+            report(new \RuntimeException("GeminiService: Embedding failed for {$model} (".$e::class.').'));
+            Log::error('GeminiService: Embedding request failed', ['model' => $model, 'exception' => $e::class]);
 
             return null;
         }
