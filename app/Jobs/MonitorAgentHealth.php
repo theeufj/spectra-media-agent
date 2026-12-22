@@ -55,6 +55,7 @@ class MonitorAgentHealth implements ShouldQueue
 
     /** Queue-only schedules without a legacy AgentRun summary. */
     public const TRACE_MAX_GAP_HOURS = [
+        'DispatchAgentWork' => 1,
         'ResumeCampaignLaunches' => 1,
         'ReconcileSetupHandovers' => 1,
         'FetchPlatformPerformanceData' => 3,
