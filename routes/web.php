@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
 use App\Http\Controllers\AgentGoogleAccessController;
 use App\Http\Controllers\AgentInvitationController;
+use App\Http\Controllers\AgentKnowledgeController;
 use App\Http\Controllers\AgentOnboardingController;
 use App\Http\Controllers\AgentToolsController;
 use App\Http\Controllers\AnalyticsController;
@@ -28,6 +29,16 @@ Route::middleware('throttle:15,1')->group(function () {
     Route::post('/agent-invitations/{token}', [AgentInvitationController::class, 'accept'])->name('agents.accept');
 });
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::prefix('/businesses/{customer}/agents/knowledge')->name('agents.knowledge.')
+        ->controller(AgentKnowledgeController::class)->whereUuid('source')->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/preview', 'preview')->middleware('throttle:12,1,knowledge-preview')->name('preview');
+            Route::middleware('throttle:30,1,knowledge-write')->group(function () {
+                Route::post('/', 'store')->name('store');
+                Route::post('/{source}', 'update')->name('update');
+                Route::delete('/{source}', 'destroy')->name('destroy');
+            });
+        });
     Route::prefix('/businesses/{customer}/agents/studio')->name('agents.studio.')
         ->controller(CreativeStudioController::class)->whereUuid('asset')->group(function () {
             Route::get('/', 'index')->name('index');

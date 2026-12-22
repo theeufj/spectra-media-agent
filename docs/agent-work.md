@@ -34,6 +34,18 @@ Turning the switch off stops invitations, assignments, approvals, dispatch and p
 
 Live checks repeat weekly. Saved performance or event exports and creative drafts are one-off. A new export takes precedence over managed ad reporting until the owner removes it. GA4 key events and CRM deal counts are separate measures. Individual reconciliation requires anonymous references.
 
+### Business Knowledge
+
+An invited workspace owner can open **Business Knowledge** before connecting any tools. Add a short note for context that should accompany every task, upload a longer guide for search, or add a dated rate. Review the suggested agents before saving. Each grant records the actual assignments. Replacing a hire requires a new grant. **Preview agent context** shows matches and source versions for all seven roles. Only the Ad Creative Producer currently uses this context automatically in its work.
+
+- Notes stay whole. The resolver prioritises policies and role-specific topics, with a limit of 12 notes and 3,600 characters total. A warning flags omitted notes.
+- Upload selectable PDF, UTF-8 TXT, Markdown or CSV up to 5 MB and 500,000 extracted characters. The worker accepts up to 500 passages. A CSV row with its header must fit 1,200 characters. A failed file can be replaced from **Edit**.
+- Keyword search uses PostgreSQL. **Search by meaning** is optional per document. It sends passages and task queries to the existing embedding provider. Results combine keywords with matching model and dimension vectors, with up to three 1,200-character excerpts. Text search continues during indexing or provider outages.
+- Rates are checked locally. Use the exact offer name on the first line of a priced brief. If rates are shared, include the currency code and two decimal places (for example, `AUD 75.50`) and copy the terms. Conflicting, expired or ambiguous prices block the draft. Uploaded price lists can inform context but cannot approve a price. Always review the resulting claims.
+- Only the owner can manage sources. New copy and images use the latest eligible versions. Creative Studio shows citations while those versions remain accessible. Measurement and targets stay outside creative prompts. Images skip structured rates. Keep credentials, personal records and private analytics out of creative sources.
+
+Run the database migration with pgvector installed. Web and workers need the same private disk and application key as Creative Studio. `IndexAgentDocument` uses the default queue. It publishes searchable text before embedding batches. Editing a document’s sharing settings preserves unchanged text. Disabling removes the searchable index and keeps the original for reactivation. Deleting removes both. Neither action removes completed work.
+
 ### Creative Studio
 
 Invite the business with **Ad Creative Producer** selected. Once a verified owner confirms the website and time zone, **Open Creative Studio** appears in the business workspace. It works before the first copy brief. Pausing or cancelling the assignment closes studio access. No ad account, tool connection or payment setup is required.
@@ -105,5 +117,6 @@ Run against a migrated PostgreSQL test database with external integrations disab
 
 ```sh
 php artisan test --filter='Agent(BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|AdPerformance|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
-npm test -- agentOnboarding agentAssignment verificationContinuation
+php artisan test --filter='AgentKnowledgeWorkspaceTest|AgentDocumentTest|BusinessKnowledgeTest|CreativeStudioTest'
+npm test -- agentOnboarding agentAssignment verificationContinuation businessKnowledge creativeStudio
 ```

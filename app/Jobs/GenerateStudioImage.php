@@ -2,7 +2,9 @@
 
 namespace App\Jobs;
 
+use App\Models\AgentHire;
 use App\Models\StudioAsset;
+use App\Services\AgentWork\Knowledge\CreativeKnowledge;
 use App\Services\Creative\StudioContext;
 use App\Services\Creative\StudioFiles;
 use App\Services\Creative\StudioImages;
@@ -25,7 +27,7 @@ final class GenerateStudioImage implements ShouldQueue
 
     public function __construct(public int $customerId, public int $assetId) {}
 
-    public function handle(StudioWorkspace $studio, StudioFiles $files, StudioImages $images, StudioContext $context): void
+    public function handle(StudioWorkspace $studio, StudioFiles $files, StudioImages $images, StudioContext $context, CreativeKnowledge $knowledge): void
     {
         $query = StudioAsset::forCustomer($this->customerId)->whereKey($this->assetId);
         if (! (clone $query)->where('status', 'queued')->update(['status' => 'running'])) {
@@ -57,16 +59,22 @@ final class GenerateStudioImage implements ShouldQueue
                 $references[] = $files->read($files->logo($this->customerId, $logo));
             }
 
+            $stage = 'knowledge';
+            $hire = AgentHire::forCustomer($this->customerId)->findOrFail($asset->agent_hire_id);
+            $business = $knowledge->forTask($hire, $settings['prompt'], image: true);
             $stage = 'generation';
-            $prompt = $context->prompt($settings['prompt'], $settings['brand'], $settings['variant'], (bool) $asset->parent_uuid, (bool) $logo);
+            $prompt = $context->prompt($settings['prompt'], $settings['brand'], $settings['variant'], (bool) $asset->parent_uuid, (bool) $logo, $business['references']);
             $bytes = $images->generate($this->customerId, $prompt, StudioImages::formats()[$asset->format]['ratio'], $references);
-            if (! $studio->current($asset)) {
+            if (! $studio->current($asset) || ! $knowledge->current($hire, $business['citations'])) {
                 $this->cancel();
 
                 return;
             }
 
             $stage = 'storage';
+            if ($business['citations'] || $business['warning']) {
+                $asset->settings = $settings + ['knowledge_sources' => $business['citations'], 'knowledge_warning' => $business['warning']];
+            }
             $files->finish($asset, $bytes);
             Log::info('Studio image ready', $log + ['elapsed_ms' => (int) ((microtime(true) - $started) * 1000)]);
         } catch (Throwable $e) {
@@ -79,7 +87,7 @@ final class GenerateStudioImage implements ShouldQueue
     private function cancel(): void
     {
         StudioAsset::forCustomer($this->customerId)->whereKey($this->assetId)->where('status', 'running')
-            ->update(['status' => 'failed', 'error' => 'Access, logo or model changed. Please review your settings and try again.']);
+            ->update(['status' => 'failed', 'error' => 'Access, knowledge, logo or model changed. Please review your settings and try again.']);
     }
 
     public function failed(?Throwable $error): void

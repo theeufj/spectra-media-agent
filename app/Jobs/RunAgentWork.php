@@ -7,6 +7,7 @@ use App\Models\AgentWorkItem;
 use App\Services\Agents\AgentIssue;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Knowledge\CreativeKnowledge;
 use App\Services\AgentWork\Pages\SiteMonitor;
 use App\Services\AgentWork\Pages\TagChange;
 use App\Services\AgentWork\RunnableAgent;
@@ -63,7 +64,13 @@ final class RunAgentWork implements ShouldQueue
             $report = ! empty($hire->settings['invited'])
                 ? app(ToolReport::class)->run($agent, $hire, $item)
                 : $agent->run($hire, $item);
-            $work->complete($item, static fn () => $report);
+            $work->complete($item, static function () use ($hire, $report) {
+                if (! empty($report['knowledge_sources']) && ! app(CreativeKnowledge::class)->current($hire, $report['knowledge_sources'])) {
+                    throw new WorkUnavailable('knowledge_changed', 'A source changed during drafting. Review your business knowledge and retry.');
+                }
+
+                return $report;
+            });
         } catch (WorkUnavailable $e) {
             $work->fail($item, new AgentIssue($e->issueCode, $e->getMessage()));
         } catch (Throwable $e) {

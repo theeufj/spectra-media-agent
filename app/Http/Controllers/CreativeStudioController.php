@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Models\StudioAsset;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\Knowledge\CreativeKnowledge;
 use App\Services\AgentWork\WorkUnavailable;
 use App\Services\Creative\StudioContext;
 use App\Services\Creative\StudioExports;
@@ -15,6 +16,7 @@ use App\Services\Creative\StudioWorkspace;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -31,9 +33,10 @@ final class CreativeStudioController extends Controller
         private readonly StudioFiles $files,
     ) {}
 
-    public function index(Request $request, Customer $customer): \Inertia\Response
+    public function index(Request $request, Customer $customer, CreativeKnowledge $knowledge): \Inertia\Response
     {
         $hire = $this->studio->access($request->user(), $customer);
+        $titles = $knowledge->titles($hire);
         $brand = $this->studio->brand($customer);
         $brand['logoUrl'] = $brand['logo_ref'] ? route('agents.studio.logo', [$customer, 'v' => substr(hash('sha256', $brand['logo_ref']), 0, 12)]) : null;
         unset($brand['logo_ref']);
@@ -47,13 +50,14 @@ final class CreativeStudioController extends Controller
         return Inertia::render('Agents/CreativeStudio', [
             'business' => $customer->only('name', 'uuid', 'website'),
             'workspaceUrl' => route('agents.workspace', $customer),
+            'knowledgeUrl' => route('agents.knowledge.index', $customer),
             'modelLabel' => Str::headline(Str::after((string) config('ai.models.studio_image'), 'gemini-')),
             'brand' => $brand,
             'suggestions' => $request->session()->get('studio_suggestions.'.$customer->id),
             'formats' => StudioImages::formats(),
-            'assets' => fn () => $assets->latest('id')->get()->map(fn (StudioAsset $asset) => $this->present($customer, $asset)),
+            'assets' => fn () => $assets->latest('id')->get()->map(fn (StudioAsset $asset) => $this->present($customer, $asset, $titles)),
             'quota' => fn () => $this->studio->quota($customer),
-            'copy' => fn () => $this->context->copy($customer, $hire),
+            'copy' => fn () => $this->context->copy($customer, $hire, $titles),
             'urls' => [
                 'generate' => route('agents.studio.generate', $customer),
                 'upload' => route('agents.studio.upload', $customer),
@@ -64,7 +68,7 @@ final class CreativeStudioController extends Controller
         ]);
     }
 
-    private function present(Customer $customer, StudioAsset $asset): array
+    private function present(Customer $customer, StudioAsset $asset, Collection $titles): array
     {
         $ready = $asset->status === 'ready';
         $settings = $asset->settings;
@@ -73,6 +77,8 @@ final class CreativeStudioController extends Controller
         return [
             ...$asset->only(['uuid', 'format', 'status', 'kind', 'favourite', 'error']),
             'title' => $settings['title'], 'prompt' => $settings['prompt'], 'parentUuid' => $asset->parent_uuid,
+            'sources' => CreativeKnowledge::present($settings['knowledge_sources'] ?? [], $titles),
+            'warning' => $settings['knowledge_warning'] ?? null,
             'approved' => $asset->approved_at !== null, 'createdAt' => $asset->created_at->toISOString(),
             'imageUrl' => $ready ? route('agents.studio.image', $args) : null,
             'thumbnailUrl' => $ready ? route('agents.studio.image', [...$args, 'thumbnail' => 1]) : null,

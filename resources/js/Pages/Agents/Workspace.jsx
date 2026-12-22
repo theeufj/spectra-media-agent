@@ -2,7 +2,7 @@ import { ChangeReview, PagesChecked } from './SiteMonitoring';
 import { useState } from 'react';
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
-    ArrowPathIcon, ArrowTrendingUpIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
+    ArrowPathIcon, ArrowTrendingUpIcon, BookOpenIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
     CircleStackIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
     ScaleIcon, TagIcon, UserPlusIcon,
 } from '@heroicons/react/24/outline';
@@ -274,7 +274,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -322,6 +322,9 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
                 </div>
                 {!operator && enabled && canApprove && <div className="flex flex-wrap gap-2">
+                    {knowledgeUrl && <Link className={BUTTON} href={knowledgeUrl}>
+                        <BookOpenIcon className="h-4 w-4" />Business Knowledge
+                    </Link>}
                     {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
                         <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}
                     </button>}

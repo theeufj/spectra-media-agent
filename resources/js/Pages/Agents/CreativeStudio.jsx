@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import { Head, Link, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
-    ArrowLeftIcon, ArrowUpTrayIcon, DocumentTextIcon, SparklesIcon, XMarkIcon,
+    ArrowLeftIcon, ArrowUpTrayIcon, BookOpenIcon, DocumentTextIcon, SparklesIcon, XMarkIcon,
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
 import { BrandDialog, CopyDialog, ExportDialog, UploadDialog } from '@/Components/CreativeStudio/StudioDialogs';
 import { BUTTON, CHECKBOX, Errors, FormatPicker, LINK, NOTICE, TEXTAREA } from '@/Components/CreativeStudio/StudioControls';
 import { Canvas, Library } from '@/Components/CreativeStudio/StudioGallery';
+import KnowledgeSources from '@/Components/Agents/KnowledgeSources';
 
 const busy = (item) => ['queued', 'running'].includes(item.status);
 
@@ -77,12 +78,12 @@ function Composer({ form, submit, reference, formats, brand, modelLabel, quota, 
                 <span className="text-xs font-medium tabular-nums text-slate-600">{quota.remaining} of {quota.limit} attempts left this month</span>
                 {(reference || data.prompt) && <button type="button" disabled={processing} className={LINK} onClick={reset}>Start over</button>}
             </div>
-            <p className="text-xs leading-5 text-slate-600">{NOTICE}</p>
+            <p className="text-xs leading-5 text-slate-600">{NOTICE} Images may use shared notes and document excerpts. We exclude structured rates.</p>
         </div>
     </form>;
 }
 
-export default function CreativeStudio({ business, workspaceUrl, brand, suggestions, formats, assets, quota, copy, urls, modelLabel }) {
+export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, brand, suggestions, formats, assets, quota, copy, urls, modelLabel }) {
     const { flash = {}, errors = {} } = usePage().props;
     const [dialog, setDialog] = useState(null);
     const [selectedId, setSelected] = useState(assets[0]?.uuid);
@@ -139,6 +140,7 @@ export default function CreativeStudio({ business, workspaceUrl, brand, suggesti
                     <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Creative Studio</h1>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {knowledgeUrl && <Link className={BUTTON} href={knowledgeUrl}><BookOpenIcon className="h-4 w-4" />Business Knowledge</Link>}
                     <button className={BUTTON} onClick={() => setDialog('brand')}>
                         <span className="h-4 w-4 rounded-full border border-black/10" style={{ backgroundColor: brand.colour }} />Brand kit
                     </button>
@@ -154,8 +156,10 @@ export default function CreativeStudio({ business, workspaceUrl, brand, suggesti
                 <Composer form={form} submit={submit} reference={reference} formats={formats} brand={brand} modelLabel={modelLabel} quota={quota}
                     running={running} upload={() => setDialog('upload')} promptRef={promptRef} reset={() => { form.clearErrors(); form.setData(initial); }}
                     suggest={suggest} suggested={direction} />
-                <div ref={canvasRef} className="grid min-w-0">
+                <div ref={canvasRef} className="grid min-w-0 grid-rows-[1fr_auto]">
                     <Canvas asset={selected} formats={formats} colour={brand.colour} onExample={suggest} onEdit={edit} onReuse={reuse} onExport={() => setDialog('export')} />
+                    {selected?.warning && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{selected.warning}</p>}
+                    <KnowledgeSources label="Image sources" sources={selected?.sources} />
                 </div>
             </div>
             <Library assets={assets} selected={selected} select={select} />

@@ -47,18 +47,21 @@ final class AgentTools
         return $this->assignments($customer, $tool)->orderBy('agent_hires.id')->pluck('agent_hires.id')->all();
     }
 
-    private function assignments(Customer $customer, string $tool)
+    public function invitedHires(Customer $customer)
     {
         return $customer->agentHires()->where('operator_managed', true)->whereIn('status', ['pending', 'active'])
-            ->where(fn ($query) => $query->where('status', 'pending')->orWhere('settings->invited', true))
-            ->whereIn('role', self::TOOLS[$tool][2]);
+            ->where(fn ($query) => $query->where('status', 'pending')->orWhere('settings->invited', true));
+    }
+
+    private function assignments(Customer $customer, string $tool)
+    {
+        return $this->invitedHires($customer)->whereIn('role', self::TOOLS[$tool][2]);
     }
 
     public function checklist(Customer $customer): array
     {
         $grants = AgentToolGrant::forCustomer($customer)->get()->keyBy('tool');
-        $hires = $customer->agentHires()->where('operator_managed', true)->whereIn('status', ['pending', 'active'])
-            ->where(fn ($query) => $query->where('status', 'pending')->orWhere('settings->invited', true))->get();
+        $hires = $this->invitedHires($customer)->get();
         $tools = [];
         foreach (self::TOOLS as $key => [$name, $reason, $roles]) {
             $matching = $hires->whereIn('role', $roles);

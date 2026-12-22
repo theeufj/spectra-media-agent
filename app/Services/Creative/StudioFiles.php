@@ -78,7 +78,7 @@ final readonly class StudioFiles
 
             if ($asset->exists) {
                 $saved = StudioAsset::forCustomer($asset->customer_id)->whereKey($asset->id)
-                    ->where('status', 'running')->update(['status' => 'ready']) === 1;
+                    ->where('status', 'running')->update(['status' => 'ready', 'settings' => $asset->getAttributes()['settings']]) === 1;
             } else {
                 $asset->status = 'ready';
                 $saved = $asset->save();

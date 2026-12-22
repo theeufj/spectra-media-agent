@@ -109,9 +109,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief']);
         $exceptions->render(function (\Illuminate\Validation\ValidationException $error, \Illuminate\Http\Request $request) {
-            if ($request->routeIs('agents.studio.*') && ! $request->expectsJson()) {
-                // Studio pages suppress referrers. Return to the editor and keep private inputs out of flash.
-                return redirect()->route('agents.studio.index', $request->route('customer'))->withErrors($error->errors());
+            if ($request->routeIs('agents.studio.*', 'agents.knowledge.*') && ! $request->expectsJson()) {
+                // Private pages suppress referrers. Return to the editor without flashing private inputs.
+                $index = $request->routeIs('agents.knowledge.*') ? 'agents.knowledge.index' : 'agents.studio.index';
+
+                return redirect()->route($index, $request->route('customer'))->withErrors($error->errors());
             }
         });
         $exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/agent-sources/*') || $request->expectsJson());
@@ -154,6 +156,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 $redactedUrl = match (true) {
                     $request->is('agent-invitations/*') => '/agent-invitations/[redacted]',
                     $request->is('businesses/*/agents/studio', 'businesses/*/agents/studio/*') => '/businesses/[redacted]/agents/studio',
+                    $request->is('businesses/*/agents/knowledge', 'businesses/*/agents/knowledge/*') => '/businesses/[redacted]/agents/knowledge',
                     $request->is('auth/google/callback') => '/auth/google/callback',
                     default => null,
                 };
