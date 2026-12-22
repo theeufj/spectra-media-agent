@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Services\AgentWork\Analysis\PerformanceWindow;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\GoogleAds\AgentAdPerformance;
 use Carbon\CarbonImmutable;
 
@@ -127,6 +128,12 @@ final class ToolReport
         }
         $report['metrics'] = [...$report['metrics'], ...$metrics];
         $report['findings'] = [...$report['findings'], ...$findings];
+
+        // These reports can be built entirely from aggregate tool data, without
+        // calling the CSV role. Compare goals only after all metrics are present.
+        if (in_array($hire->role, ['reporting_analyst', 'conversion_manager', 'paid_media_manager'], true)) {
+            return app(ReportKnowledge::class)->apply($hire, $report);
+        }
 
         return $report;
     }

@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Services\GeminiService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Str;
 use Pgvector\Laravel\Distance;
 use Throwable;
@@ -40,6 +41,25 @@ final class BusinessKnowledge
     /** @return array{results:list<Result>, warning:?string} */
     public function resolve(AgentHire $hire, #[\SensitiveParameter] string $query, bool $includeRates = true, ?array $categories = null): array
     {
+        $context = $this->context($hire, $query, $includeRates, $categories, '');
+
+        return ['results' => $context['results'], 'warning' => $context['warning']];
+    }
+
+    /** @return array{results:list<Result>, warning:?string, notesOmitted:bool} */
+    public function forReport(AgentHire $hire, string $task, array $categories, #[\SensitiveParameter] string $localTerms): array
+    {
+        return $this->context($hire, $task, false, $categories, $localTerms);
+    }
+
+    /** @return array{results:list<Result>, warning:?string, notesOmitted:bool} */
+    private function context(
+        AgentHire $hire,
+        #[\SensitiveParameter] string $query,
+        bool $includeRates,
+        ?array $categories,
+        #[\SensitiveParameter] string $localTerms,
+    ): array {
         $sources = $this->eligibleSources($hire, $includeRates, $categories);
         $query = Str::trim(str_replace("\0", '', $query));
         $offer = trim(preg_split('/\R/u', $query, 2)[0]);
@@ -86,10 +106,12 @@ final class BusinessKnowledge
             if (! $embedding && $documents->contains('semantic', true)) {
                 $warnings['search'] = 'Search by meaning was unavailable. Documents were searched by keyword.';
             }
-            array_push($results, ...$this->passages($documents, $query, $offer, $embedding));
+            // Page text and business-specific vocabulary are for local keyword search only.
+            $keywords = trim($query.' '.$localTerms);
+            array_push($results, ...$this->passages($documents, $keywords, $offer, $embedding));
         }
 
-        return ['results' => $results, 'warning' => $warnings ? implode(' ', $warnings) : null];
+        return ['results' => $results, 'warning' => $warnings ? implode(' ', $warnings) : null, 'notesOmitted' => isset($warnings['notes'])];
     }
 
     /** @return Collection<int, AgentKnowledgeSource> */
@@ -294,5 +316,56 @@ final class BusinessKnowledge
     {
         return ['uuid' => $source->uuid, 'title' => $source->title, 'version' => $source->version,
             'category' => $source->category, 'method' => $method, 'excerpt' => $excerpt, 'position' => $position];
+    }
+
+    /** Keep the original passage identity, never its contents, in citation metadata. */
+    public static function citation(array $result): array
+    {
+        return array_intersect_key($result, array_flip(['uuid', 'version', 'method', 'position']));
+    }
+
+    /** Recheck access after provider I/O, including the validity of any exact rate. */
+    public function current(AgentHire $hire, array $citations): bool
+    {
+        if (! $citations) {
+            return true;
+        }
+        $sources = $this->eligibleSources($hire);
+        $byUuid = $sources->keyBy('uuid');
+        foreach ($citations as $citation) {
+            $source = $byUuid->get($citation['uuid']);
+            if (! $source || $source->version !== $citation['version']) {
+                return false;
+            }
+            if ($source->kind === 'rate' && $this->currentRate(
+                $sources->where('kind', 'rate'), $source->details['rate']['offer']
+            )?->id !== $source->id) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Only resolve names for the exact versions the owner can still share. */
+    public function titles(AgentHire $hire): SupportCollection
+    {
+        return $this->eligibleSources($hire)->mapWithKeys(fn (AgentKnowledgeSource $source) => [
+            $source->uuid.'.'.$source->version => $source->title,
+        ]);
+    }
+
+    public static function present(array $citations, SupportCollection $titles): array
+    {
+        $visible = [];
+        foreach ($citations as $citation) {
+            $title = $titles->get($citation['uuid'].'.'.$citation['version']);
+            if ($title !== null) {
+                $visible[] = ['title' => $title, 'version' => $citation['version'],
+                    'position' => $citation['position'], 'method' => $citation['method']];
+            }
+        }
+
+        return $visible;
     }
 }

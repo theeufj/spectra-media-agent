@@ -8,6 +8,7 @@ import {
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
+import { Citation } from '@/Components/Agents/KnowledgeSources';
 import AssignmentForm from './AssignmentForm';
 import DataSources from './DataSources';
 import AgentAccess from './AgentAccess';
@@ -65,7 +66,28 @@ function Access({ business, contacts, invitations, enabled }) {
     );
 }
 
-function Report({ item, timezone }) {
+function BusinessRecommendations({ knowledge }) {
+    const { guidance = [], warning } = knowledge ?? {};
+    if (!guidance.length && !warning) return null;
+
+    return <section aria-label="Business Knowledge" className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm leading-6">
+        <h4 className="flex items-center gap-2 font-semibold">
+            <BookOpenIcon aria-hidden="true" className="h-5 w-5 shrink-0 text-brand-dark" />
+            {guidance.length ? 'Recommendations from Business Knowledge' : 'Business Knowledge'}
+        </h4>
+        {warning && <p role="status" className="mt-2 text-amber-900">{warning}</p>}
+        {guidance.map((entry, i) => <div key={i} className="mt-3 break-words border-t border-stone-200 pt-3">
+            <h5 className="font-semibold">{entry.title}</h5>
+            <p className="text-slate-600">{entry.detail}</p>
+            <p className="mt-1 font-medium">{entry.recommendation}</p>
+            {!!entry.sources?.length && <ul aria-label="Sources" className="mt-2 space-y-1 text-xs leading-5 text-slate-600">
+                {entry.sources.map((source, index) => <li key={index}><Citation source={source} /></li>)}
+            </ul>}
+        </div>)}
+    </section>;
+}
+
+function Report({ item, timezone, owner }) {
     const report = item.report;
     return (
         <article className={PANEL}>
@@ -93,6 +115,7 @@ function Report({ item, timezone }) {
                     <dd className="mt-1 break-words text-xl font-semibold tracking-tight tabular-nums">{metric.value}</dd>
                 </div>)}
             </dl>}
+            {owner && <BusinessRecommendations knowledge={report.knowledge} />}
             {!!report.pages?.length && <PagesChecked pages={report.pages} />}
             <ul className="mt-5 divide-y divide-stone-200">
                 {report.findings?.map((finding, i) => {
@@ -251,7 +274,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                     Request owner approval
                 </button>
             </ChangeReview>}
-            {report && <Report item={report} timezone={hire.timezone} />}
+            {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove} />}
             {!current && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
                 {operator ? 'No runs yet. Use an enabled action above or wait for the next scheduled check.' : 'No reports yet. Your team will share results here after the first run.'}
             </p>}

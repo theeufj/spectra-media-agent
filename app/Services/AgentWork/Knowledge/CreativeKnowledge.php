@@ -3,9 +3,7 @@
 namespace App\Services\AgentWork\Knowledge;
 
 use App\Models\AgentHire;
-use App\Models\AgentKnowledgeSource;
 use App\Services\AgentWork\WorkUnavailable;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Money\Currencies\ISOCurrencies;
 
@@ -39,7 +37,7 @@ final readonly class CreativeKnowledge
                 $warning = $context['warning'];
                 foreach ($context['results'] as $result) {
                     $references[] = ['category' => $result['category'], 'text' => $result['excerpt']];
-                    $citations[] = array_intersect_key($result, array_flip(['uuid', 'version', 'method', 'position']));
+                    $citations[] = BusinessKnowledge::citation($result);
                 }
             }
         }
@@ -87,48 +85,8 @@ final readonly class CreativeKnowledge
             && ($terms === '' || Str::contains($text, $terms, ignoreCase: true)));
     }
 
-    /** Recheck access after provider I/O, including the validity of any exact rate. */
     public function current(AgentHire $hire, array $citations): bool
     {
-        if (! $citations) {
-            return true;
-        }
-        $sources = $this->knowledge->eligibleSources($hire);
-        $byUuid = $sources->keyBy('uuid');
-        foreach ($citations as $citation) {
-            $source = $byUuid->get($citation['uuid']);
-            if (! $source || $source->version !== $citation['version']) {
-                return false;
-            }
-            if ($source->kind === 'rate' && $this->knowledge->currentRate(
-                $sources->where('kind', 'rate'), $source->details['rate']['offer']
-            )?->id !== $source->id) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /** Only resolve names for the exact versions the owner can still share. */
-    public function titles(AgentHire $hire): Collection
-    {
-        return $this->knowledge->eligibleSources($hire)->mapWithKeys(fn (AgentKnowledgeSource $source) => [
-            $source->uuid.'.'.$source->version => $source->title,
-        ]);
-    }
-
-    public static function present(array $citations, Collection $titles): array
-    {
-        $visible = [];
-        foreach ($citations as $citation) {
-            $title = $titles->get($citation['uuid'].'.'.$citation['version']);
-            if ($title !== null) {
-                $visible[] = ['title' => $title, 'version' => $citation['version'],
-                    'position' => $citation['position'], 'method' => $citation['method']];
-            }
-        }
-
-        return $visible;
+        return $this->knowledge->current($hire, $citations);
     }
 }

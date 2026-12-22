@@ -26,6 +26,15 @@ const source = {
     uuid: 'source', title: 'Style guide', version: 3, kind: 'note', body: 'Use Australian spelling.',
     category: 'products', roles: [seo.role], enabled: true, status: 'ready', updateUrl: '/edit', deleteUrl: '/remove',
 };
+function reportWorkspace(context) {
+    const report = {
+        title: 'SEO audit', summary: 'HTML checks only.', knowledge: context,
+        metrics: [{ label: 'Page score', value: '82/100' }],
+        findings: [{ title: 'Missing heading', detail: 'No H1 found.', severity: 'warning' }],
+    };
+    const item = { uuid: 'audit', action: 'audit', status: 'completed', report };
+    return { business, enabled: true, canApprove: true, hires: [{ ...seo, uuid: 'hire', items: [item] }] };
+}
 const button = (name) => screen.getByRole('button', { name });
 const click = (name) => fireEvent.click(button(name));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -43,6 +52,56 @@ afterEach(() => {
 });
 
 describe('Business Knowledge', () => {
+    it('separates private guidance and its citations from measured findings, including after an access change', () => {
+        const entry = {
+            title: 'Service naming', detail: 'Your catalogue covers city bikes.', recommendation: 'Check the heading against the catalogue.',
+            sources: [
+                { title: 'Brand voice', version: 1, method: 'direct' },
+                { title: 'Bike catalogue', version: 2, method: 'semantic', position: 4, excerpt: 'Private passage' },
+            ],
+        };
+        const props = reportWorkspace({ guidance: [entry], warning: 'Some notes did not fit.' });
+        const { rerender } = render(<Workspace {...props} />);
+        const section = () => screen.queryByRole('region', { name: 'Business Knowledge' });
+        const guidance = within(section());
+        expect(guidance.getByRole('status')).toHaveTextContent('Some notes did not fit.');
+        expect(guidance.getByRole('heading', { name: entry.title })).toBeVisible();
+        expect(guidance.getByText(entry.detail)).toBeVisible();
+        expect(guidance.getByText(entry.recommendation)).toBeVisible();
+        const sources = guidance.getByRole('list', { name: 'Sources' });
+        expect(sources).toHaveTextContent('Brand voice · v1 · Note');
+        expect(sources).toHaveTextContent('Bike catalogue · v2 · Meaning match · Section 4');
+        expect(screen.queryByText('Private passage')).toBeNull();
+        expect(screen.getByText('82/100')).toBeVisible();
+        expect(guidance.queryByText('Missing heading')).toBeNull();
+        rerender(<Workspace {...props} canApprove={false} />);
+        expect(section()).toBeNull();
+        expect(screen.getByText('Missing heading')).toBeVisible();
+        rerender(<Workspace {...props} operator />);
+        expect(section()).toBeNull();
+    });
+
+    it('shows a knowledge warning without recommendations and omits the section on older reports', () => {
+        const warning = 'Documents were searched by keyword.';
+        const { rerender } = render(<Workspace {...reportWorkspace({ guidance: [], warning })} />);
+        expect(screen.getByRole('status')).toHaveTextContent(warning);
+        expect(screen.queryByRole('list', { name: 'Sources' })).toBeNull();
+        rerender(<Workspace {...reportWorkspace()} />);
+        expect(screen.queryByRole('region', { name: 'Business Knowledge' })).toBeNull();
+        expect(screen.getByText('82/100')).toBeVisible();
+    });
+
+    it('explains how assigned agents use report sources even without Creative Studio', async () => {
+        render(<BusinessKnowledge {...knowledge} agents={[seo]} studioUrl={null} />);
+        expect(screen.getByText(/tailor recommendations in new reports/)).toBeVisible();
+        expect(screen.queryByRole('link', { name: 'Open Creative Studio' })).toBeNull();
+        click('Add note');
+        const dialog = within(await screen.findByRole('dialog'));
+        expect(dialog.getByLabelText(seo.name)).toBeChecked();
+        expect(dialog.getByText(/Measured results and tool settings stay unchanged/)).toBeVisible();
+        expect(dialog.queryByText(/may send this note to AI providers/)).toBeNull();
+    });
+
     it('links from initial tool access and reports only when available', () => {
         const workspace = { business, tools: [], hires: [{ ...creative, uuid: 'hire', items: [] }], enabled: true, canApprove: true };
         const { rerender } = render(<Workspace {...workspace} knowledgeUrl="/knowledge" />);
@@ -87,6 +146,27 @@ describe('Business Knowledge', () => {
         expect(dialog.getByLabelText(seo.name)).toBeChecked();
     });
 
+    it('shows exact numeric formats only for Goals and targets notes', async () => {
+        const categories = [...knowledge.categories, { key: 'targets', label: 'Goals and targets', roles: ['reporting_analyst'] }];
+        render(<BusinessKnowledge {...knowledge} categories={categories} />);
+        click('Add note');
+        const dialog = within(await screen.findByRole('dialog'));
+        const help = 'Target formats by agent';
+        expect(dialog.queryByText(help)).toBeNull();
+        type('Category', 'targets');
+        expect(dialog.getByText(/only targets, one per line/)).toBeVisible();
+        fireEvent.click(dialog.getByText(help));
+        expect(dialog.getByText(/report includes the matching metric/)).toBeVisible();
+        for (const line of [
+            'Weekly conversions target: 20', 'Maximum weekly budget used: 90%',
+            'Maximum missing website events: 0', 'Maximum duplicate rows: 0',
+            'Weekly GA4 key events target: 15', 'Weekly HubSpot won deals target: 5',
+        ]) expect(dialog.getByText(line)).toBeVisible();
+        expect(dialog.getByLabelText('Note')).toHaveValue('');
+        type('Category', 'brand');
+        expect(dialog.queryByText(help)).toBeNull();
+    });
+
     it('keeps semantic search opt-in, enforces the file limit and submits the selected document', async () => {
         render(<BusinessKnowledge {...knowledge} />);
         click('Upload document');
@@ -94,6 +174,7 @@ describe('Business Knowledge', () => {
         type('Source title', 'Summer guide');
         const semantic = screen.getByLabelText('Search by meaning');
         expect(semantic).not.toBeChecked();
+        expect(screen.getByText(/Report searches use preset terms/)).toBeInTheDocument();
         const input = screen.getByLabelText('Document');
         fireEvent.change(input, { target: { files: [{ size: 6 * 1024 * 1024 }] } });
         expect(button('Save source')).toBeDisabled();
@@ -121,6 +202,16 @@ describe('Business Knowledge', () => {
             kind: 'rate', title: 'Summer price', category: 'pricing', roles: [creative.role], enabled: true,
             rate: { offer: 'City bike', amount: '125.50', currency: 'NZD', terms: '', valid_from: '2026-12-01', valid_until: '2027-01-31' },
         }, expect.anything());
+    });
+
+    it('distinguishes previewing assigned rates from checking prices in Creative Studio', async () => {
+        render(<BusinessKnowledge {...knowledge} sources={[{ ...source, kind: 'rate', category: 'pricing', body: null }]} />);
+        type('Agent', seo.role);
+        expect(screen.getByText(/Rates appear in previews only/)).toBeVisible();
+        click('Add rate');
+        const dialog = within(await screen.findByRole('dialog'));
+        fireEvent.click(dialog.getByLabelText(seo.name));
+        expect(dialog.getByText(/Only the Ad Creative Producer checks them during a run/)).toBeVisible();
     });
 
     it('edits without expanding sharing and displays version conflicts', async () => {

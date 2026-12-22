@@ -8,6 +8,7 @@ use App\Models\AiCost;
 use App\Models\Customer;
 use App\Services\AgentWork\AdCreativeProducer;
 use App\Services\AgentWork\WorkUnavailable;
+use App\Services\GoogleAds\PerformanceMaxServices\PerformanceMaxCopy;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -63,6 +64,7 @@ class AgentCreativeReportTest extends TestCase
 
             return str_contains($request->url(), config('ai.models.default').':streamGenerateContent')
                 && ! str_contains($request->body(), 'token=private')
+                && str_contains($request['systemInstruction']['parts'][0]['text'], PerformanceMaxCopy::DESCRIPTION_INSTRUCTION)
                 && json_decode($request['contents'][0]['parts'][0]['text'], true) === ['brief' => self::BRIEF]
                 && $schema['headlines']['items']['maxLength'] === config('platform_rules.google.headline_max_length')
                 && $schema['descriptions']['maxItems'] === config('platform_rules.google.description_count');
@@ -73,6 +75,39 @@ class AgentCreativeReportTest extends TestCase
         $this->assertDatabaseHas('ai_costs', ['customer_id' => $hire->customer_id, 'operation' => 'agent_creative_draft', 'campaign_id' => null]);
         $this->assertDatabaseMissing('campaigns', ['customer_id' => $hire->customer_id]);
         Queue::assertNothingPushed();
+    }
+
+    public function test_a_description_cut_off_at_the_schema_limit_is_redrafted_before_reporting(): void
+    {
+        $cut = self::DRAFT;
+        $cut['descriptions'][0] = 'Website tracking audit checks tags and conversion reports to reveal gaps for small busines';
+        $this->assertSame(90, mb_strlen($cut['descriptions'][0]));
+        $this->fakeWriter(json_encode($cut), json_encode(self::DRAFT));
+        $report = app(AdCreativeProducer::class)->run($this->hire(), new AgentWorkItem);
+
+        Http::assertSentCount(2);
+        Http::assertSent(fn (Request $request) => str_contains($request['systemInstruction']['parts'][0]['text'], 'shorter sentences')
+            && ! str_contains($request->body(), $cut['descriptions'][0]));
+        $this->assertSame(array_merge(...array_values(self::DRAFT)), array_column($report['findings'], 'detail'));
+    }
+
+    #[TestWith([0, 2])]
+    #[TestWith([60, 1])]
+    public function test_incomplete_copy_fails_safely_after_one_retry_or_when_too_little_time_remains(int $elapsed, int $requests): void
+    {
+        $draft = self::DRAFT;
+        $draft['descriptions'][0] = 'A service for Sydney commuters...';
+        $this->fakeWriter(json_encode($draft), json_encode($draft));
+        $item = new AgentWorkItem;
+        $item->started_at = now()->subSeconds($elapsed);
+        try {
+            app(AdCreativeProducer::class)->run($this->hire(), $item);
+            $this->fail('An incomplete description reached the report.');
+        } catch (WorkUnavailable $e) {
+            $this->assertSame('creative_copy_invalid', $e->issueCode);
+            $this->assertStringContainsString('incomplete', $e->getMessage());
+        }
+        Http::assertSentCount($requests);
     }
 
     public function test_draft_survives_a_timeout_then_a_truncated_model_response(): void
@@ -189,10 +224,15 @@ class AgentCreativeReportTest extends TestCase
     {
         $draft = self::DRAFT;
         $draft[$field][$index] = $asset;
-        $this->fakeWriter(json_encode($draft, JSON_THROW_ON_ERROR));
+        $this->fakeWriter(json_encode($draft, JSON_THROW_ON_ERROR), json_encode(self::DRAFT, JSON_THROW_ON_ERROR));
         $hire = $this->hire(self::BRIEF."\nAd spend is paid separately.");
-        $this->expectException(WorkUnavailable::class);
-        app(AdCreativeProducer::class)->run($hire, new AgentWorkItem);
+        try {
+            app(AdCreativeProducer::class)->run($hire, new AgentWorkItem);
+            $this->fail('An invalid draft was accepted or retried.');
+        } catch (WorkUnavailable $e) {
+            $this->assertSame('creative_copy_invalid', $e->issueCode);
+        }
+        Http::assertSentCount(1);
     }
 
     public function test_a_bad_provider_reply_is_a_safe_failure(): void
@@ -212,13 +252,17 @@ class AgentCreativeReportTest extends TestCase
         return $hire;
     }
 
-    private function fakeWriter(string $text): void
+    private function fakeWriter(string ...$texts): void
     {
         config(['services.google.credentials_path' => '/dev/null']);
         Cache::put('gcp_vertex_access_token', 'test-token', 3000);
-        Http::fake(['https://aiplatform.googleapis.com/*' => Http::response([[
-            'candidates' => [['content' => ['parts' => [['text' => $text]]], 'finishReason' => 'STOP']],
-            'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 50],
-        ]])]);
+        $sequence = Http::sequence();
+        foreach ($texts as $text) {
+            $sequence->push([[
+                'candidates' => [['content' => ['parts' => [['text' => $text]]], 'finishReason' => 'STOP']],
+                'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 50],
+            ]]);
+        }
+        Http::fake(['https://aiplatform.googleapis.com/*' => $sequence]);
     }
 }

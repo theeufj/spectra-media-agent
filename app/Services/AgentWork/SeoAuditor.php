@@ -5,6 +5,7 @@ namespace App\Services\AgentWork;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Pages\LastReport;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use App\Services\AgentWork\Pages\PublicPage;
@@ -58,7 +59,7 @@ final class SeoAuditor implements RunnableAgent
         }
         $summary .= ' Google indexing remains unverified. The score covers the supplied HTML only.';
 
-        return [
+        $report = [
             'title' => $item->action === 'recheck' ? 'SEO recheck' : 'SEO audit',
             'summary' => $summary,
             'metrics' => [
@@ -69,6 +70,9 @@ final class SeoAuditor implements RunnableAgent
             ],
             'findings' => array_map(static fn ($finding) => array_diff_key($finding, ['code' => true]), $findings),
         ];
+
+        return empty($hire->settings['invited']) ? $report
+            : app(ReportKnowledge::class)->apply($hire, $report, ['own' => $assessment['headings_text'] ?? []]);
     }
 
     private function business(AgentHire $hire): Customer
@@ -143,6 +147,10 @@ final class SeoAuditor implements RunnableAgent
 
         return [
             'score' => (int) $audit['score'],
+            ...(! empty($hire->settings['invited']) && ! $monitored ? ['headings_text' => [
+                Str::limit($document->filter('head title')->first()->text(''), 250),
+                Str::limit($document->filter('h1')->first()->text(''), 250),
+            ]] : []),
             'headings' => $details['headings']['h1_count'],
             'missing_alt' => $details['images']['missing_alt_count'],
             'issues' => array_merge($findings, $signals['issues']),

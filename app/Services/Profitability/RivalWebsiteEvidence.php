@@ -85,9 +85,9 @@ class RivalWebsiteEvidence
             }
         }
 
-        $words = $this->words(mb_strcut($copy, 0, 26000));
+        $words = self::offerWords(mb_strcut($copy, 0, 26000));
         $matches = [];
-        foreach ($this->words($offer) as $key => $word) {
+        foreach (self::offerWords($offer) as $key => $word) {
             if (isset($words[$key])) {
                 $matches[$key] = $word;
             }
@@ -101,7 +101,10 @@ class RivalWebsiteEvidence
         return array_slice(array_values($matches), 0, 3);
     }
 
-    private function words(string $text): array
+    /** Local word matching shared by offer research and private report checks.
+     * @return array<string, string> Normalised term to the first observed spelling.
+     */
+    public static function offerWords(#[\SensitiveParameter] string $text): array
     {
         preg_match_all('/\b\pL{2,36}\b/u', $text, $tokens);
         $words = [];

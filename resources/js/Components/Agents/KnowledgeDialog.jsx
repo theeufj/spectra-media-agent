@@ -8,6 +8,36 @@ const emptyRate = { offer: '', amount: '', currency: 'AUD', valid_from: '', vali
 const creative = 'ad_creative_producer';
 const internalOnly = (category) => ['targets', 'measurement'].includes(category);
 
+function TargetHelp() {
+    return <div className="mt-1 rounded-xl bg-stone-50 p-3 text-xs leading-5 text-slate-600">
+        <p>For numeric checks, the entire note must contain only targets, one per line. Leave out explanations and conditions.</p>
+        <details className="mt-2">
+            <summary className="cursor-pointer font-semibold text-brand-darker">Target formats by agent</summary>
+            <p className="mt-2">Copy a line and change the whole number. Agents check targets only when the report includes the matching metric.</p>
+            <dl className="mt-2 space-y-2">
+                <div>
+                    <dt className="font-semibold">Reporting Analyst</dt>
+                    <dd><code>Weekly conversions target: 20</code></dd>
+                </div>
+                <div>
+                    <dt className="font-semibold">Paid Media Manager</dt>
+                    <dd><code>Maximum weekly budget used: 90%</code></dd>
+                </div>
+                <div>
+                    <dt className="font-semibold">Conversion Manager</dt>
+                    <dd><code>Maximum missing website events: 0</code></dd>
+                    <dd><code>Maximum duplicate rows: 0</code></dd>
+                </div>
+                <div>
+                    <dt className="font-semibold">Reporting Analyst and Conversion Manager</dt>
+                    <dd><code>Weekly GA4 key events target: 15</code></dd>
+                    <dd><code>Weekly HubSpot won deals target: 5</code></dd>
+                </div>
+            </dl>
+        </details>
+    </div>;
+}
+
 function RateFields({ rate, change }) {
     const input = (key) => ({
         id: 'rate-' + key, value: rate[key] ?? '',
@@ -80,10 +110,11 @@ export default function KnowledgeDialog({ kind, source, categories, agents, stor
             {kind === 'note' && <div>
                 <label className="block font-medium text-gray-700">Note
                     <textarea required className={TEXTAREA + ' font-normal'} rows={4} maxLength={1200} value={data.body}
-                        placeholder="Use Australian spelling. Describe our bicycles as hand-built."
+                        placeholder={data.category === 'targets' ? 'Weekly conversions target: 20' : 'Use Australian spelling. Describe our bicycles as hand-built.'}
                         onChange={(event) => setData('body', event.target.value)} />
                 </label>
                 <p className="mt-1 text-right text-xs text-slate-600">{data.body.length} / 1200</p>
+                {data.category === 'targets' && <TargetHelp />}
             </div>}
             {kind === 'document' && <>
                 {source && <p className="break-words text-slate-600">Current file · {source.filename}</p>}
@@ -91,13 +122,13 @@ export default function KnowledgeDialog({ kind, source, categories, agents, stor
                     accept=".pdf,.txt,.csv,.md" className="p-2" hint="PDF with selectable text, TXT, CSV or Markdown · Up to 5 MB"
                     error={tooBig ? 'Choose a file up to 5 MB.' : null}
                     onChange={(event) => setData('file', event.target.files?.[0] ?? null)} />
-                <p className="text-xs leading-5 text-slate-600">Agents search for relevant passages. Use Products and services for background information from a rate card. Add a separate rate for each price check.</p>
+                <p className="text-xs leading-5 text-slate-600">Agents search for relevant passages. Use Products and services for background information from a rate card. Add a separate rate for each price check in Creative Studio.</p>
                 <div className="rounded-xl bg-stone-50 p-3">
                     <label className="flex items-center gap-2 font-medium">
                         <input type="checkbox" className={CHECKBOX} checked={data.semantic}
                             onChange={(event) => setData('semantic', event.target.checked)} />Search by meaning
                     </label>
-                    <p className="mt-1 text-xs leading-5 text-slate-600">This sends passages from the whole file and search queries to an AI provider for embeddings. Leave off to use keyword search.</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">This sends passages from the whole file and search queries to an AI provider for embeddings. Report searches use preset terms. Leave off to use keyword search.</p>
                 </div>
             </>}
             {kind === 'rate' && <RateFields rate={data.rate} change={(rate) => setData('rate', rate)} />}
@@ -118,6 +149,9 @@ export default function KnowledgeDialog({ kind, source, categories, agents, stor
                 Enable for new work
             </label>
             <p className="text-xs leading-5 text-slate-600">
+                {data.roles.some((role) => role !== creative) && (kind === 'rate'
+                    ? 'You can preview rates for any selected agent. Only the Ad Creative Producer checks them during a run. '
+                    : 'SiteToSpend uses this source on its own servers to tailor report recommendations. Measured results and tool settings stay unchanged. ')}
                 {data.roles.includes(creative) && (kind === 'rate'
                     ? 'The Ad Creative Producer checks prices locally. We don’t add the rate card to prompts. Anything you write in the brief can go to AI providers. '
                     : 'The Ad Creative Producer may send ' + (kind === 'note' ? 'this note' : 'matching passages, including prices in uploaded files,') + ' to AI providers when drafting copy or images. ')}

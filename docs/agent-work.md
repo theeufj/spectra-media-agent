@@ -36,13 +36,41 @@ Live checks repeat weekly. Saved performance or event exports and creative draft
 
 ### Business Knowledge
 
-An invited workspace owner can open **Business Knowledge** before connecting any tools. Add a short note for context that should accompany every task, upload a longer guide for search, or add a dated rate. Review the suggested agents before saving. Each grant records the actual assignments. Replacing a hire requires a new grant. **Preview agent context** shows matches and source versions for all seven roles. Only the Ad Creative Producer currently uses this context automatically in its work.
+An invited workspace owner can open **Business Knowledge** before connecting any tools. Add a short note for context that should accompany every task, upload a longer guide for search, or add a dated rate. Review the suggested agents before saving. Each grant records the actual assignments. Replacing a hire requires a new grant. **Preview agent context** shows matches and source versions for all seven roles. All seven invited roles check their shared sources on new runs. Saving a source does not launch work or change an earlier report. A preview can include sources that are irrelevant to a particular check.
 
 - Notes stay whole. The resolver prioritises policies and role-specific topics, with a limit of 12 notes and 3,600 characters total. A warning flags omitted notes.
 - Upload selectable PDF, UTF-8 TXT, Markdown or CSV up to 5 MB and 500,000 extracted characters. The worker accepts up to 500 passages. A CSV row with its header must fit 1,200 characters. A failed file can be replaced from **Edit**.
 - Keyword search uses PostgreSQL. **Search by meaning** is optional per document. It sends passages and task queries to the existing embedding provider. Results combine keywords with matching model and dimension vectors, with up to three 1,200-character excerpts. Text search continues during indexing or provider outages.
 - Rates are checked locally. Use the exact offer name on the first line of a priced brief. If rates are shared, include the currency code and two decimal places (for example, `AUD 75.50`) and copy the terms. Conflicting, expired or ambiguous prices block the draft. Uploaded price lists can inform context but cannot approve a price. Always review the resulting claims.
 - Only the owner can manage sources. New copy and images use the latest eligible versions. Creative Studio shows citations while those versions remain accessible. Measurement and targets stay outside creative prompts. Images skip structured rates. Keep credentials, personal records and private analytics out of creative sources.
+
+#### How the six report agents use knowledge
+
+Open the latest report in the business workspace. **Recommendations from Business Knowledge** shows the checks that used relevant material, including the source version and section. The agents perform these checks locally. When semantic search is enabled, only fixed role-specific search terms go to the embedding provider for these runs. Page wording, tool responses and observed metrics stay out of these queries. Keyword search can use page terms or tag IDs locally.
+
+| Role | What the report checks |
+| --- | --- |
+| SEO Auditor | Compares the page title and first H1 with terms in the business profile, services, brand, positioning, audience and policies. The technical score stays independent. |
+| Competitor Analyst | Compares terms in the supplied material with the sampled wording on both sites and identifies differences. |
+| Tag Manager | Compares documented IDs with scripts in the HTML and recommends checks for consent and event delivery. Finding a script cannot verify that an event fired. |
+| Conversion Manager | Uses booking, cancellation and measurement definitions to interpret mismatches. Checks explicit limits on missing and duplicate rows when an export is available. |
+| Reporting Analyst | Compares eligible totals with their own targets. Keeps ad conversions, GA4 events and won deals separate. |
+| Paid Media Manager | Checks spend against the specified percentage of the weekly budget and flags audience and placement reviews. The approved budget remains the source of truth. |
+
+For numeric comparisons, write a **Goals and targets** note using just the applicable lines below. Replace the whole numbers and keep the percent sign for budget use. Put qualifications in a separate note and leave out any target that cannot be expressed unconditionally.
+
+~~~text
+Weekly conversions target: 20
+Weekly GA4 key events target: 15
+Weekly HubSpot won deals target: 5
+Maximum weekly budget used: 90%
+Maximum missing website events: 0
+Maximum duplicate rows: 0
+~~~
+
+Checks require the corresponding metric and an unambiguous, complete note. A document passage cannot set a threshold. The weekly ad checks skip partial, open or historical weeks. Duplicate or missing event limits apply to each supplied export. The daily budget and ad export must use the same currency.
+
+Only verified owners see the private recommendations. Work history keeps encrypted advice and version references without storing the original excerpts. If a source is edited, disabled, removed or no longer shared, the dependent recommendation disappears. Reports for other members, operator views and PDF downloads exclude private advice. Knowledge cannot grant access, publish tags or adjust spend. The checks apply to invited workspaces, leaving separate managed monitors and campaign workflows unchanged.
 
 Run the database migration with pgvector installed. Web and workers need the same private disk and application key as Creative Studio. `IndexAgentDocument` uses the default queue. It publishes searchable text before embedding batches. Editing a document’s sharing settings preserves unchanged text. Disabling removes the searchable index and keeps the original for reactivation. Deleting removes both. Neither action removes completed work.
 
@@ -51,7 +79,7 @@ Run the database migration with pgvector installed. Web and workers need the sam
 Invite the business with **Ad Creative Producer** selected. Once a verified owner confirms the website and time zone, **Open Creative Studio** appears in the business workspace. It works before the first copy brief. Pausing or cancelling the assignment closes studio access. No ad account, tool connection or payment setup is required.
 
 - Owners can review suggestions from the confirmed website, save a brand kit and optionally include their logo. Image creation sends the prompt, brand details and selected references to Google. Uploads accept JPEG, PNG and WebP up to 10 MB and 20 megapixels. Each edit creates a separate image.
-- **Ad copy** uses the existing brief and producer report. Changing the brief starts a new draft. Exports include the latest available copy. Favourite and approval flags only organise the private library. They never publish or change ads.
+- **Ad copy** uses the existing brief and producer report. Sharing the brief starts a new draft. Live job status controls the drafting indicator. If a generated description ends prematurely, the producer checks access and can try once more within the original time budget. A second incomplete response fails the draft. Exports include the latest available copy. Favourite and approval flags only organise the private library. They never publish or change ads.
 - Generation uses the existing Vertex credentials, the `AI_MODEL_STUDIO_IMAGE` setting in `config/ai.php`, the default Horizon queue and the shared private disk. Keep the same application key and private disk on web and workers. The model for campaign images is independent.
 - Each workspace has 100 attempts per calendar month and up to three outstanding images. Each variation, edit or failed generation uses one attempt. Uploads and exports do not count. Workers claim each request once and recheck access before and after generation.
 - Look for `Studio image started` and `Studio image ready` in the worker logs. Match on asset ID and inspect `studio_generate` or `studio_refine` in AI costs. After a timeout, check the provider and storage before requesting another generation. Opening the studio marks requests stalled for 15 minutes as failed.
@@ -117,6 +145,6 @@ Run against a migrated PostgreSQL test database with external integrations disab
 
 ```sh
 php artisan test --filter='Agent(BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|AdPerformance|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
-php artisan test --filter='AgentKnowledgeWorkspaceTest|AgentDocumentTest|BusinessKnowledgeTest|CreativeStudioTest'
+php artisan test --filter='AgentKnowledgeWorkspaceTest|AgentDocumentTest|BusinessKnowledgeTest|PerformanceTargetsTest|AgentCreativeReportTest|CreativeStudioTest'
 npm test -- agentOnboarding agentAssignment verificationContinuation businessKnowledge creativeStudio
 ```
