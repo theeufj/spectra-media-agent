@@ -78,7 +78,7 @@ class PublicContentDiscoveryTest extends TestCase
             $this->assertNotEmpty($dates['https://sitetospend.com'.$path], $path);
         }
         $this->assertSame(HelpArticles::find('what-is-smart-bidding')['modified'], $dates['https://sitetospend.com/blog/what-is-smart-bidding']);
-        $this->assertSame('2026-12-12', $dates['https://sitetospend.com/privacy-policy']);
+        $this->assertSame('2026-12-22', $dates['https://sitetospend.com/privacy-policy']);
         $this->assertSame('', $dates['https://sitetospend.com/terms-of-service']);
     }
 
@@ -146,6 +146,27 @@ class PublicContentDiscoveryTest extends TestCase
             $this->assertLessThanOrEqual(60, mb_strlen($props['meta']['title']), $article['slug']);
             $this->assertLessThanOrEqual(155, mb_strlen($props['meta']['description']), $article['slug']);
             $this->assertSame('https://sitetospend.com/blog/'.$article['slug'], $props['meta']['canonical']);
+        }
+    }
+
+    public function test_invitation_only_home_explains_google_access_and_links_to_the_public_disclosures_without_javascript(): void
+    {
+        config(['agent_work.enabled' => true]);
+        $home = $this->get('https://sitetospend.com/')->assertOk()->assertDontSee('googletagmanager.com');
+        $dom = $this->document($home->getContent());
+        $main = $dom->query('//*[@id="app"]//main')->item(0);
+        $this->assertNotNull($main);
+        $this->assertStringContainsString('SiteToSpend', $main->textContent);
+        $this->assertStringContainsString('read-only', $main->textContent);
+        $this->assertSame(1, $dom->query('//main//a[@href="https://sitetospend.com/privacy-policy"]')->length);
+        $this->assertSame(0, $dom->query('//main//a[contains(@href,"/register")]')->length);
+
+        $privacy = $this->document($this->get('https://sitetospend.com/privacy-policy')->assertOk()->getContent());
+        $this->assertSame(1, $privacy->query('//article//*[@id="google-data"]')->length);
+        $copy = $privacy->query('//article')->item(0)->textContent;
+        foreach (['analytics.readonly', 'webmasters.readonly', 'tagmanager.readonly', 'Manage tool access',
+            'Confirm removal', 'Limited Use', 'support@sitetospend.com'] as $disclosure) {
+            $this->assertStringContainsString($disclosure, $copy);
         }
     }
 

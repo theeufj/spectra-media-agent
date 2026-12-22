@@ -186,7 +186,21 @@
             height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <!-- End Google Tag Manager (noscript — Spectra) -->
         @endif
-        @if(data_get($page ?? [], 'props.publicContent'))
+        @if(($page['component'] ?? '') === 'Agents/Discover' && !data_get($page, 'props.auth.user'))
+            {{-- Serve product and consent information even when the visitor cannot load the app bundle. --}}
+            <div id="app" data-page="{{ json_encode($page) }}">
+                <main class="mx-auto max-w-2xl px-6 py-16 text-slate-800">
+                    <h1 class="text-3xl font-semibold">SiteToSpend</h1>
+                    <p class="mt-4">{{ $metaDescription }}</p>
+                    <p class="mt-4">Use your invitation to sign in with Google. You can then share one Google Analytics property, Search Console site or Tag Manager container with your agents for reports.</p>
+                    <nav class="mt-6 flex gap-6 underline">
+                        <a href="{{ route('login') }}">Sign in</a>
+                        <a href="{{ route('privacy') }}">Privacy policy</a>
+                        <a href="{{ route('terms') }}">Terms of service</a>
+                    </nav>
+                </main>
+            </div>
+        @elseif(data_get($page ?? [], 'props.publicContent'))
             {{-- Everyone receives readable public content; React replaces it on mount. --}}
             <div id="app" data-page="{{ json_encode($page) }}">
                 @include('public-content')

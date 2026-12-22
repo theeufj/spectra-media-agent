@@ -24,7 +24,7 @@ final class GoogleToolReader
     public function consentUrl(string $tool, string $state, #[\SensitiveParameter] string $verifier): string
     {
         abort_unless(isset(self::SCOPES[$tool]), 404);
-        $app = $this->client();
+        $app = AgentGoogleClient::tools();
 
         return 'https://accounts.google.com/o/oauth2/v2/auth?'.http_build_query([
             'client_id' => $app['client_id'],
@@ -60,25 +60,20 @@ final class GoogleToolReader
 
         return ['resources' => $resources, 'credentials' => [
             'scope' => self::SCOPES[$tool], 'refresh_token' => $token['refresh_token'],
+            ...(($id = AgentGoogleClient::portalId()) !== null ? ['portal_id' => $id] : []),
         ]];
     }
 
-    private function client(): array
+    public static function currentClient(AgentToolGrant $grant): bool
     {
-        $id = config('services.google.client_id');
-        $secret = config('services.google.client_secret');
-        if (! $id || ! $secret) {
-            throw new WorkUnavailable('google_access', 'Google tool access is unavailable. Please contact SiteToSpend.');
-        }
-
-        return ['client_id' => $id, 'client_secret' => $secret];
+        return ! isset(self::SCOPES[$grant->tool]) || AgentGoogleClient::matches($grant->credentials['portal_id'] ?? null);
     }
 
     private function token(string $tool, #[\SensitiveParameter] array $parameters): array
     {
         try {
             $response = Http::asForm()->withoutRedirecting()->connectTimeout(3)->timeout(7)
-                ->post('https://oauth2.googleapis.com/token', $this->client() + $parameters);
+                ->post('https://oauth2.googleapis.com/token', AgentGoogleClient::tools() + $parameters);
         } catch (ConnectionException) {
             throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.');
         }
@@ -171,7 +166,7 @@ final class GoogleToolReader
     private function requireCurrent(AgentToolGrant $grant, string $tool): void
     {
         $credentials = $grant->credentials;
-        if ($grant->tool !== $tool || ! $this->validId($tool, $grant->resource_id)
+        if ($grant->tool !== $tool || ! self::currentClient($grant) || ! $this->validId($tool, $grant->resource_id)
             || ($credentials['scope'] ?? null) !== self::SCOPES[$tool]
             || ! is_string($credentials['refresh_token'] ?? null) || $credentials['refresh_token'] === ''
             || $grant->isDirty(['customer_id', 'tool', 'resource_id', 'user_id', 'credentials'])

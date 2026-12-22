@@ -9,7 +9,9 @@ use App\Models\LandingLead;
 use App\Models\Scopes\CustomerScope;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentGoogleClient;
 use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\AgentWork\WorkUnavailable;
 use App\Services\Customers\SetupGoogleIdentity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +23,6 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
-use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\GoogleProvider;
 use Laravel\Socialite\Two\User as GoogleUser;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
@@ -92,8 +93,12 @@ final class AgentInvitationController extends Controller
     private function startGoogle(Request $request, string $token): HttpResponse
     {
         $session = $request->session();
-        $session->forget([SetupGoogleIdentity::SESSION_KEY, self::GOOGLE_INTENT, 'oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
-        $provider = Socialite::driver('google');
+        $session->forget([SetupGoogleIdentity::SESSION_KEY, self::GOOGLE_INTENT, 'agent_google_login', 'oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
+        try {
+            $provider = AgentGoogleClient::identity();
+        } catch (WorkUnavailable $error) {
+            return redirect()->route('agents.invitation', $token)->withErrors(['google' => $error->getMessage()]);
+        }
         abort_unless($provider instanceof GoogleProvider, 503);
         $redirect = $provider->enablePKCE()->setScopes(['openid', 'email', 'profile'])
             ->with(['prompt' => 'select_account', 'access_type' => 'online'])->redirect();
@@ -102,6 +107,7 @@ final class AgentInvitationController extends Controller
         // Only Socialite's random state goes to Google. Keep the invitation
         // private and bind it to this exact attempt and SiteToSpend session.
         $session->put(self::GOOGLE_INTENT, [
+            'portal_id' => AgentGoogleClient::portalId(login: true),
             'invitation' => Crypt::encryptString($token), 'user_id' => $request->user()?->id,
             'state_hash' => hash('sha256', $state), 'expires_at' => now()->addMinutes(10)->timestamp,
         ]);
@@ -113,7 +119,8 @@ final class AgentInvitationController extends Controller
     {
         $intent = $request->session()->pull(self::GOOGLE_INTENT);
         $state = $request->query('state');
-        if (! is_string($state) || ! hash_equals($intent['state_hash'], hash('sha256', $state))
+        if (! AgentGoogleClient::matches($intent['portal_id'] ?? null, login: true)
+            || ! is_string($state) || ! hash_equals($intent['state_hash'], hash('sha256', $state))
             || $intent['expires_at'] <= now()->timestamp || $intent['user_id'] !== $request->user()?->id) {
             $request->session()->forget(['state', 'code_verifier']);
 
@@ -130,7 +137,7 @@ final class AgentInvitationController extends Controller
         try {
             // Socialite also validates and consumes the session state. No
             // Google access or refresh tokens are saved during sign-in.
-            $provider = Socialite::driver('google');
+            $provider = AgentGoogleClient::identity();
             if (! $provider instanceof GoogleProvider) {
                 return $retry->withErrors(['google' => 'Google sign-in is unavailable. Please try again.']);
             }

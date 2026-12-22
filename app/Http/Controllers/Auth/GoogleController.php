@@ -11,6 +11,8 @@ use App\Jobs\RecordSiteMicrosoftConversion;
 use App\Mail\WelcomeEmail;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\AgentGoogleClient;
+use App\Services\AgentWork\WorkUnavailable;
 use App\Services\Customers\SetupGoogleIdentity;
 use App\Services\Demo\SavedAdPreview;
 use App\Services\SignupFunnel;
@@ -28,7 +30,7 @@ class GoogleController extends Controller
 {
     public function redirect(Request $request, SavedAdPreview $previews)
     {
-        session()->forget([SetupGoogleIdentity::SESSION_KEY, AgentInvitationController::GOOGLE_INTENT, 'code_verifier']);
+        session()->forget([SetupGoogleIdentity::SESSION_KEY, AgentInvitationController::GOOGLE_INTENT, 'code_verifier', 'agent_google_login']);
         // A login link carries no signup choice. Replace any abandoned OAuth attempt.
         $request->session()->forget(['oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
         if ($request->isMethod('post')) {
@@ -63,7 +65,16 @@ class GoogleController extends Controller
         }
 
         // Identity only. Tool access is requested separately inside a workspace.
-        $redirect = Socialite::driver('google')->redirect();
+        if (AgentSignIn::inviteOnly($request)) {
+            try {
+                $redirect = AgentGoogleClient::identity()->redirect();
+                $request->session()->put('agent_google_login', ['portal_id' => AgentGoogleClient::portalId(login: true)]);
+            } catch (WorkUnavailable $error) {
+                return redirect()->route('login')->withErrors(['email' => $error->getMessage()]);
+            }
+        } else {
+            $redirect = Socialite::driver('google')->redirect();
+        }
 
         return $request->header('X-Inertia') ? \Inertia\Inertia::location($redirect->getTargetUrl()) : $redirect;
     }
@@ -72,7 +83,7 @@ class GoogleController extends Controller
     {
         $this->authorize('update', $customer);
 
-        $request->session()->forget([AgentInvitationController::GOOGLE_INTENT, 'code_verifier']);
+        $request->session()->forget([AgentInvitationController::GOOGLE_INTENT, 'code_verifier', 'agent_google_login']);
 
         return $identity->start($request, $customer);
     }
@@ -93,8 +104,20 @@ class GoogleController extends Controller
             return app(SetupGoogleIdentity::class)->complete($request);
         }
 
+        $portal = AgentSignIn::inviteOnly($request);
+        $login = $request->session()->pull('agent_google_login');
+        if (($login && (! $portal || ! AgentGoogleClient::matches($login['portal_id'], login: true))) || ($portal && $request->has('error'))) {
+            $request->session()->forget('state');
+
+            return redirect()->route('login')->withErrors(['email' => 'Google sign-in was cancelled or expired. Please try again.']);
+        }
+
         try {
-            $googleUser = Socialite::driver('google')->user();
+            $googleUser = ($portal ? AgentGoogleClient::identity() : Socialite::driver('google'))->user();
+        } catch (WorkUnavailable $error) {
+            $request->session()->forget('state');
+
+            return redirect()->route('login')->withErrors(['email' => $error->getMessage()]);
         } catch (InvalidStateException $e) {
             if ($request->session()->has('oauth_signup_measurement')) {
                 app(SignupFunnel::class)->clientStage($request, 'signup_failed', $request->query('error') === 'access_denied' ? 'oauth_cancelled' : 'unavailable');
@@ -119,7 +142,7 @@ class GoogleController extends Controller
 
         // Google is identity only. In the portal it can only sign in an
         // existing account. A new contact must first redeem their invitation.
-        if (AgentSignIn::inviteOnly($request)) {
+        if ($portal) {
             $existing = User::whereRaw('lower(email) = ?', [strtolower((string) $googleUser->getEmail())])->first();
             if (! $existing || ! $existing->hasVerifiedEmail() || $existing->banned_at
                 || ($existing->google_id !== null && $existing->google_id !== $googleUser->getId())) {

@@ -71,7 +71,7 @@ final class AgentTools
                 'agents' => $matching->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
                 'resource' => $grant?->resource_name,
                 'current' => $grant && $matching->isNotEmpty() && $this->validOwner($grant, $customer)
-                    && ! array_diff($matching->modelKeys(), $grant->hire_ids)
+                    && GoogleToolReader::currentClient($grant) && ! array_diff($matching->modelKeys(), $grant->hire_ids)
                     && ($key !== 'google_ads' || $grant->resource_id === self::managedAccount($customer)),
                 'account' => $key === 'google_ads' ? self::managedAccount($customer) : null,
             ];

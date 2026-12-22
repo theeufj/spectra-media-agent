@@ -53,6 +53,77 @@ final class AgentGoogleInvitationTest extends TestCase
         });
     }
 
+    public function test_portal_login_and_invitation_use_the_same_isolated_google_client_and_existing_identity(): void
+    {
+        config([
+            'services.agent_google_login.client_id' => 'portal-client', 'services.agent_google_login.client_secret' => 'portal-secret',
+            'services.agent_google.client_id' => 'tools-client', 'services.agent_google.client_secret' => 'tools-secret',
+            'services.google.client_id' => 'platform-client', 'services.google.client_secret' => 'platform-secret',
+        ]);
+        $owner = User::factory()->create(['email' => self::EMAIL]);
+        $owner->forceFill(['google_id' => 'google-user-1'])->save();
+        Socialite::shouldReceive('buildProvider')->times(4)->with(GoogleProvider::class, [
+            'client_id' => 'portal-client', 'client_secret' => 'portal-secret', 'redirect' => route('google.callback'),
+        ])->andReturnUsing(function ($class, $config) {
+            return (new GoogleProvider(request(), $config['client_id'], $config['client_secret'], $config['redirect']))
+                ->setHttpClient(new Client(['handler' => HandlerStack::create($this->google)]));
+        });
+
+        $invitation = $this->post($this->link)->assertRedirect();
+        parse_str(parse_url($invitation->headers->get('Location'), PHP_URL_QUERY), $invite);
+        $this->assertSame('portal-client', $invite['client_id']);
+        $this->finishGoogle($invite['state'])->assertRedirect(route('agents.workspace', $this->business));
+        $this->assertAuthenticatedAs($owner);
+        $this->post(route('logout'));
+
+        $login = $this->get(route('google.redirect'))->assertRedirect();
+        parse_str(parse_url($login->headers->get('Location'), PHP_URL_QUERY), $query);
+        $this->assertSame('portal-client', $query['client_id']);
+        $this->assertSame(route('google.callback'), $query['redirect_uri']);
+        $this->assertEqualsCanonicalizing(['openid', 'email', 'profile'], explode(' ', $query['scope']));
+        $this->finishGoogle($query['state'])->assertRedirect(route('dashboard'));
+        $this->assertAuthenticatedAs($owner);
+        $this->assertSame('platform-client', config('services.google.client_id'));
+        $this->assertSame('platform-secret', config('services.google.client_secret'));
+        $this->assertSame('google-user-1', $owner->fresh()->google_id);
+        $this->post(route('logout'));
+
+        config(['agent_work.enabled' => false]);
+        $legacy = $this->get(route('google.redirect'))->assertRedirect();
+        parse_str(parse_url($legacy->headers->get('Location'), PHP_URL_QUERY), $legacyQuery);
+        $this->assertSame('identity-client', $legacyQuery['client_id']);
+    }
+
+    public function test_partial_portal_config_does_not_mix_clients_or_consume_the_invitation(): void
+    {
+        config(['services.google.client_id' => 'platform', 'services.google.client_secret' => 'platform-secret']);
+        foreach ([
+            ['tools-client', 'tools-secret', '', ''],
+            ['', '', 'login-client', 'login-secret'],
+            ['tools-client', 'tools-secret', 'login-client', ''],
+            ['tools-client', 'tools-secret', 'tools-client', 'login-secret'],
+            ['tools-client', 'tools-secret', 'login-client', 'tools-secret'],
+        ] as [$id, $secret, $loginId, $loginSecret]) {
+            config(['services.agent_google.client_id' => $id, 'services.agent_google.client_secret' => $secret,
+                'services.agent_google_login.client_id' => $loginId, 'services.agent_google_login.client_secret' => $loginSecret]);
+            $this->post($this->link)->assertRedirect($this->link)->assertSessionHasErrors('google');
+            $this->get(route('google.redirect'))->assertRedirect(route('login'))->assertSessionHasErrors('email');
+            $this->assertGuest();
+        }
+        $this->assertDatabaseHas('invitations', ['customer_id' => $this->business->id]);
+    }
+
+    public function test_switching_portal_projects_during_sign_in_invalidates_the_old_oauth_attempt(): void
+    {
+        $state = $this->begin();
+        config(['services.agent_google.client_id' => 'new-client', 'services.agent_google.client_secret' => 'new-secret',
+            'services.agent_google_login.client_id' => 'login-client', 'services.agent_google_login.client_secret' => 'login-secret']);
+        $this->get(route('google.callback', ['state' => $state, 'code' => 'old']))
+            ->assertRedirect(route('login'))->assertSessionHasErrors('email')->assertSessionMissing('state');
+        $this->assertGuest();
+        $this->assertDatabaseHas('invitations', ['customer_id' => $this->business->id]);
+    }
+
     public function test_the_invitation_requires_google_and_requests_no_business_data(): void
     {
         $this->get($this->link)->assertHeader('Referrer-Policy', 'no-referrer')

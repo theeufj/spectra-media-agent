@@ -161,6 +161,12 @@ export default function AgentAccess({ business, tools, choices, hires, onDone })
             </span>
         </div>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">Your agents start when they have enough information. You can skip tools or remove access later. Any live change needs your separate approval.</p>
+        {tools.some((tool) => google.includes(tool.key)) && <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">
+            Google grants read access across the account for each tool you choose. We list the resources so you can select one.
+            Only the listed agents use it for ongoing checks. Workspace members and authorised SiteToSpend administrators can
+            view reports. Removing access stops future checks with that tool and keeps past reports.{' '}
+            <a className="font-medium underline" href={route('privacy') + '#google-data'} target="_blank" rel="noopener noreferrer">How we use Google data</a>
+        </p>}
         {pending.length > 0 && <ul className="mt-4 space-y-1 rounded-xl bg-stone-50 p-4 text-sm">{pending.map((hire) =>
             <li key={hire.uuid}><strong>{hire.name}</strong> · {needs[hire.role]}</li>)}</ul>}
         {errors.google_access && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{errors.google_access}</p>}

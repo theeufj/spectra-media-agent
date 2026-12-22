@@ -75,6 +75,17 @@ return [
         ],
     ],
 
+    // Configure both agent clients together. Identity and tool reads use separate clients.
+    'agent_google_login' => [
+        'client_id' => env('AGENT_GOOGLE_LOGIN_CLIENT_ID'),
+        'client_secret' => env('AGENT_GOOGLE_LOGIN_CLIENT_SECRET'),
+    ],
+
+    'agent_google' => [
+        'client_id' => env('AGENT_GOOGLE_CLIENT_ID'),
+        'client_secret' => env('AGENT_GOOGLE_CLIENT_SECRET'),
+    ],
+
     'google' => [
         'client_id' => env('GOOGLE_OAUTH_CLIENT_ID'),
         'client_secret' => env('GOOGLE_OAUTH_CLIENT_SECRET'),
