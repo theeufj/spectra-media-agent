@@ -23,7 +23,7 @@ class RetryBillingCampaignPauses implements ShouldQueue
     {
         // Pausing again must not run after a successful payment has restarted ads.
         Cache::lock("adspend-settlement:{$this->customerId}", 600)->block(10, function () use ($recovery) {
-            $customer = Customer::find($this->customerId);
+            $customer = Customer::advertising()->find($this->customerId);
             if (! $customer || $customer->service_type === 'setup_only'
                 || $customer->adSpendCredit()->value('payment_status') !== AdSpendCredit::PAYMENT_PAUSED) {
                 return;

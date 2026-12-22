@@ -64,7 +64,7 @@ class ReportAdSpendUsage extends Command
             try {
                 // Find the user's subscription
                 $subscription = $user->subscription('default');
-                if (! $subscription) {
+                if (! $subscription || ! $user->customers()->advertising()->exists()) {
                     continue;
                 }
 
@@ -80,7 +80,8 @@ class ReportAdSpendUsage extends Command
 
                 // Calculate the total ad spend for this user's campaigns yesterday
                 $totalSpend = PerformanceData::whereHas('strategy.campaign', function ($query) use ($user) {
-                    $query->where('user_id', $user->id);
+                    $query->where('user_id', $user->id)
+                        ->whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true));
                 })
                     ->whereDate('created_at', $yesterday)
                     ->sum('spend');

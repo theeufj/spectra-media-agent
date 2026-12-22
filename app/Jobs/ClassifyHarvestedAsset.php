@@ -30,6 +30,10 @@ class ClassifyHarvestedAsset implements ShouldQueue
 
     public function handle(AssetHarvestingService $service): void
     {
+        if (! $this->asset->customer()->advertising()->exists()) {
+            return;
+        }
+
         Log::info('ClassifyHarvestedAsset: Starting', ['asset_id' => $this->asset->id]);
 
         // Read the stored image

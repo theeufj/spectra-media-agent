@@ -18,6 +18,9 @@ class Customer extends Model
 {
     use HasEncryptedAttributes, HasFactory, HasPublicUuid, SoftDeletes;
 
+    // Set only by the workspace creator, before the created event.
+    protected $attributes = ['advertising_enabled' => true];
+
     protected $fillable = [
         'name',
         'business_type',
@@ -83,7 +86,14 @@ class Customer extends Model
         'conversion_tracking_verified_at',
     ];
 
+    /** @return HasMany<AgentHire, $this> */
+    public function agentHires(): HasMany
+    {
+        return $this->hasMany(AgentHire::class);
+    }
+
     protected $casts = [
+        'advertising_enabled' => 'boolean',
         'setup_fee_paid_at' => 'datetime',
         'saved_ad_preview' => 'array',
         'setup_handover' => 'array',
@@ -324,6 +334,10 @@ class Customer extends Model
      */
     public function resolvePlan(): Plan
     {
+        if (! $this->hasAdvertising()) {
+            return new Plan(['slug' => 'free', 'name' => 'Free']);
+        }
+
         // Never throws. firstOrFail() here made the absence of a seed row into a
         // fatal on every entitlement check — including in production, where the
         // free row existing is a convention rather than a constraint. An unsaved
@@ -395,6 +409,10 @@ class Customer extends Model
      */
     public function subscribedPlan(): ?Plan
     {
+        if (! $this->hasAdvertising()) {
+            return null;
+        }
+
         $userIds = $this->users()->pluck('users.id');
 
         if ($userIds->isEmpty()) {
@@ -431,7 +449,9 @@ class Customer extends Model
                 // Legacy checkouts and purchases before onboarding have no pinned
                 // workspace. The first attached business receives that subscription.
                 $workspace = $subscription->starter_customer_id ?? \DB::table('customer_user')
-                    ->where('user_id', $subscription->user_id)->orderBy('id')->value('customer_id');
+                    ->join('customers', 'customers.id', '=', 'customer_user.customer_id')
+                    ->where('customers.advertising_enabled', true)
+                    ->where('user_id', $subscription->user_id)->orderBy('customer_user.id')->value('customer_id');
                 if ((int) $workspace === $this->id) {
                     return $plan;
                 }
@@ -455,6 +475,10 @@ class Customer extends Model
      */
     public function allowedPlatforms(): array
     {
+        if (! $this->hasAdvertising()) {
+            return [];
+        }
+
         // Plan::platformsFor is the single copy of this mapping — the wizard
         // needs the same answer from the other direction, given a set of
         // platforms which plan covers them.
@@ -489,6 +513,10 @@ class Customer extends Model
     /** Paid campaign access belongs to the workspace; a saved card is only a payment method. */
     public function hasPaidDeploymentAccess(): bool
     {
+        if (! $this->hasAdvertising()) {
+            return false;
+        }
+
         if ($this->service_type === 'setup_only') {
             return $this->isPaidSetupOnly();
         }
@@ -505,7 +533,28 @@ class Customer extends Model
      */
     public function isPaidSetupOnly(): bool
     {
-        return $this->service_type === 'setup_only' && $this->setup_fee_paid_at !== null;
+        return $this->hasAdvertising() && $this->service_type === 'setup_only' && $this->setup_fee_paid_at !== null;
+    }
+
+    public function hasAdvertising(): bool
+    {
+        return $this->advertising_enabled === true;
+    }
+
+    public function scopeAdvertising($query)
+    {
+        return $query->where('customers.advertising_enabled', true);
+    }
+
+    /**
+     * Delayed jobs and long-running fetches cannot trust the model they
+     * started with. Read current permission again before each handoff.
+     *
+     * @phpstan-impure
+     */
+    public static function advertisingEnabledFor(int $customerId): bool
+    {
+        return self::advertising()->whereKey($customerId)->exists();
     }
 
     /**
@@ -515,7 +564,7 @@ class Customer extends Model
      */
     public function scopeManaged($query)
     {
-        return $query->where('service_type', '!=', 'setup_only');
+        return $query->advertising()->where('service_type', '!=', 'setup_only');
     }
 
     /**

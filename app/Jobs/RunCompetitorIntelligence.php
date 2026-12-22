@@ -66,6 +66,12 @@ class RunCompetitorIntelligence implements ShouldQueue
      */
     public function handle(): void
     {
+        if (! $this->customer->hasAdvertising()) {
+            WorkStatus::update($this->customer->id, 'competitors', $this->workRunId, 'failed', 'Competitor analysis is unavailable for this workspace.');
+
+            return;
+        }
+
         $started = $this->startRun();
         $scope = 'Customer '.$this->customer->id;
         WorkStatus::update($this->customer->id, 'competitors', $this->workRunId, 'running', 'Discovering and analysing competitors.');

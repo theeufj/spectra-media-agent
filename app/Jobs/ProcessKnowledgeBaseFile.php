@@ -83,7 +83,7 @@ class ProcessKnowledgeBaseFile implements ShouldQueue
             }
             IndexKnowledgeBase::dispatch($source, $source->source_version);
 
-            $customer = Customer::find($this->knowledgeBase->customer_id);
+            $customer = Customer::advertising()->find($this->knowledgeBase->customer_id);
             if ($customer) {
                 ExtractBrandGuidelines::dispatch($customer, force: true, sourceRefresh: true);
             }

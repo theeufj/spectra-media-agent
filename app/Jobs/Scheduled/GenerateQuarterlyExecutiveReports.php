@@ -28,7 +28,7 @@ class GenerateQuarterlyExecutiveReports implements ShouldQueue
 
     public function handle(): void
     {
-        Customer::whereHas('campaigns', fn ($q) => $q->where('status', 'active'))->each(function (Customer $customer) {
+        Customer::advertising()->whereHas('campaigns', fn ($q) => $q->where('status', 'active'))->each(function (Customer $customer) {
             \App\Jobs\GenerateExecutiveReport::dispatch($customer->id, 'quarterly');
         });
     }

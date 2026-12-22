@@ -47,7 +47,7 @@ class AutomatedCampaignMaintenance implements ShouldQueue
     public static function eligibleCampaigns()
     {
         return Campaign::with('customer')
-            ->whereHas('customer', fn ($q) => $q->where('service_type', '!=', 'setup_only')
+            ->whereHas('customer', fn ($q) => $q->where('advertising_enabled', true)->where('service_type', '!=', 'setup_only')
                 ->where(fn ($qq) => $qq->whereNull('google_ads_link_status')
                     ->orWhere('google_ads_link_status', '!=', 'revoked')))
             ->whereNotIn('status', [CampaignStatus::Paused, CampaignStatus::Completed, CampaignStatus::Ended])
@@ -319,7 +319,7 @@ class AutomatedCampaignMaintenance implements ShouldQueue
 
         // Per-customer post-processing: cross-platform reallocation check + summary email
         foreach ($customerDigests as $customerId => $campaignChanges) {
-            $customer = \App\Models\Customer::find($customerId);
+            $customer = \App\Models\Customer::managed()->find($customerId);
             if (! $customer) {
                 continue;
             }

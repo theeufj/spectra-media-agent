@@ -56,6 +56,10 @@ class CrawlSitemap implements ShouldQueue
      */
     public function handle(): void
     {
+        if ($this->customerId !== null && ! Customer::advertisingEnabledFor($this->customerId)) {
+            return;
+        }
+
         Log::info("Starting CrawlSitemap job for URL: {$this->sitemapUrl}");
 
         try {
@@ -277,6 +281,10 @@ class CrawlSitemap implements ShouldQueue
 
                 // Dispatch as a batch with completion callback
                 if (! empty($jobs)) {
+                    $customer = $this->customerId ? Customer::advertising()->find($this->customerId) : null;
+                    if ($this->customerId && ! $customer) {
+                        return;
+                    }
                     foreach ($jobs as $pageJob) {
                         if ($this->customerId) {
                             \App\Models\KnowledgeBase::firstOrCreate([
@@ -284,14 +292,13 @@ class CrawlSitemap implements ShouldQueue
                             ], ['user_id' => $this->user->id, 'source_type' => 'url', 'content' => '']);
                         }
                     }
-                    $customer = Customer::find($this->customerId);
                     $user = $this->user;
                     $sitemapUrls = array_map(fn ($job) => $job->url, $jobs);
 
                     $batch = Bus::batch($jobs)
                         ->name("Crawl Sitemap: {$this->sitemapUrl}")
                         ->finally(function (Batch $batch) use ($customer, $user, $sitemapUrls) {
-                            if ($customer) {
+                            if ($customer && Customer::advertisingEnabledFor($customer->id)) {
                                 Log::info('CrawlSitemap batch completed. Discovering navigation URLs.', [
                                     'customer_id' => $customer->id,
                                     'batch_id' => $batch->id,
@@ -338,7 +345,7 @@ class CrawlSitemap implements ShouldQueue
      */
     public static function forCustomer(Customer $customer, User $user): bool
     {
-        if (empty($customer->website)) {
+        if (! $customer->hasAdvertising() || empty($customer->website)) {
             return false;
         }
 
@@ -373,7 +380,7 @@ class CrawlSitemap implements ShouldQueue
             return;
         }
 
-        $customer = Customer::find($this->customerId);
+        $customer = Customer::advertising()->find($this->customerId);
 
         if (! $customer) {
             return;

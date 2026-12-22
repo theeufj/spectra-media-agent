@@ -1,0 +1,359 @@
+import { ChangeReview, PagesChecked } from './SiteMonitoring';
+import { useState } from 'react';
+import { Head, router, useForm, usePage, usePoll } from '@inertiajs/react';
+import {
+    ArrowPathIcon, ArrowTrendingUpIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
+    CircleStackIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
+    ScaleIcon, TagIcon, UserPlusIcon,
+} from '@heroicons/react/24/outline';
+import AgentLayout from '@/Layouts/AgentLayout';
+import { Field, SUBMIT } from '@/Components/Forms';
+import AssignmentForm from './AssignmentForm';
+import DataSources from './DataSources';
+
+const ICONS = {
+    seo_auditor: MagnifyingGlassIcon, paid_media_manager: ArrowTrendingUpIcon, tag_manager: TagIcon,
+    conversion_manager: CheckCircleIcon, reporting_analyst: ChartBarIcon, competitor_analyst: ScaleIcon,
+    ad_creative_producer: PaintBrushIcon,
+};
+const BUTTON = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-stone-50 disabled:opacity-50';
+const PRIMARY = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-brand-dark px-4 py-2 text-sm font-semibold text-white hover:bg-brand-darker disabled:opacity-50';
+const PANEL = 'min-w-0 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6';
+const LABELS = { awaiting_approval: 'Needs approval', waiting_for_data: 'Waiting for data', active: 'Active', queued: 'Queued', running: 'Running', failed: 'Failed', cancelled: 'Cancelled', paused: 'Paused', completed: 'Completed', pending: 'Pending' };
+const waiting = (item) => ['queued', 'running', 'awaiting_approval', 'waiting_for_data'].includes(item.status);
+const running = (item) => ['queued', 'running'].includes(item.status);
+const periodHint = { daily: 'an earlier day', weekly: 'an earlier Sunday', monthly: 'the last day of an earlier month' };
+const version = (item) => [item.period, item.revision ? 'Version ' + item.revision : ''].filter(Boolean).join(' · ');
+const timestamp = (value, timezone) => value ? new Date(value).toLocaleString('en-AU', { timeZone: timezone || 'UTC', dateStyle: 'medium', timeStyle: 'short' }) : '';
+const TITLES = { publish_tag: 'Live GTM change', audit: 'SEO audit', recheck: 'SEO recheck', inspect: 'Tag check', report: 'Performance report', draft: 'Ad draft', compare: 'Competitor comparison', review: 'Budget review', reconcile: 'Conversion check' };
+const RUN = { audit: 'Run audit', recheck: 'Recheck page', inspect: 'Check tags', report: 'Create report', draft: 'Draft ads', compare: 'Compare pages', review: 'Review spend', reconcile: 'Check conversions' };
+
+function ProgressUpdates({ frequency }) {
+    usePoll(frequency, { only: ['hires', 'enabled', 'canApprove'] });
+    return null;
+}
+
+function AgentIcon({ role }) {
+    const Icon = ICONS[role] || DocumentChartBarIcon;
+    return <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-brand-darker"><Icon className="h-5 w-5" aria-hidden="true" /></span>;
+}
+
+function Access({ business, contacts, invitations, enabled }) {
+    const { data, setData, post, processing, errors, reset } = useForm({ email: '' });
+    return (
+        <section className={PANEL}>
+            <h2 className="text-xl font-semibold tracking-tight">Business access</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Invite an owner to view all reports for {business.name} and respond to approval requests. Only your team can assign or run agents.</p>
+            {enabled && <form className="my-6 grid items-start gap-3 sm:grid-cols-[1fr_auto]" onSubmit={(e) => {
+                e.preventDefault();
+                post(route('admin.agents.invite', business.uuid), { preserveScroll: true, onSuccess: () => reset() });
+            }}>
+                <Field id="email" label="Owner email" type="email" required value={data.email} onChange={(e) => setData('email', e.target.value)} error={errors.email} />
+                <div className="sm:pt-[26px]"><button className={SUBMIT} disabled={processing}>Send invitation</button></div>
+            </form>}
+            <p className="text-sm text-slate-600">Links expire after seven days. Sending a new link to the same address replaces the old one.</p>
+            {invitations.map((invitation) => <div key={invitation.id} className="mt-4 flex flex-wrap items-center gap-3 border-t border-stone-100 pt-4 text-sm">
+                <span className="mr-auto break-all">{invitation.email}</span>
+                <span className="font-medium text-amber-800">{invitation.expired ? 'Expired' : 'Invited'}</span>
+                <button type="button" className={BUTTON} onClick={() => router.delete(route('admin.agents.revoke', [business.uuid, invitation.id]), { preserveScroll: true })}>Revoke</button>
+            </div>)}
+            {contacts.map((email) => <div key={email} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
+                <span className="break-all">{email}</span><span className="font-medium text-emerald-800">Joined</span>
+            </div>)}
+        </section>
+    );
+}
+
+function Report({ item, timezone }) {
+    const report = item.report;
+    return (
+        <article className={PANEL}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+                {item.outdated
+                    ? <span className="flex items-center gap-1.5 text-amber-800"><ExclamationTriangleIcon className="h-4 w-4" /> Earlier version</span>
+                    : <span className="flex items-center gap-1.5 text-emerald-800"><CheckCircleIcon className="h-4 w-4" /> Completed</span>}
+                <time dateTime={item.finished}>{timestamp(item.finished, timezone)}</time>
+            </div>
+            {item.outdated && <p role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Source data or the published report has changed. Check for a corrected version before using these figures.</p>}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <h3 className="text-2xl font-semibold tracking-tight">{report.title}</h3>
+                    {item.period && <p className="mt-1 text-sm font-semibold text-slate-600">{version(item)}</p>}
+                </div>
+                {item.pdf_url && <a className={BUTTON} href={item.pdf_url} download>
+                    <DocumentArrowDownIcon aria-hidden="true" className="h-4 w-4" />Download PDF
+                </a>}
+            </div>
+            <p className="mt-2 break-all text-xs text-slate-500">{item.target}</p>
+            <p className="mt-3 break-words leading-7 text-slate-700">{report.summary}</p>
+            {!!report.metrics?.length && <dl className="mt-5 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))]">
+                {report.metrics.map((metric, i) => <div key={i} className="rounded-xl bg-stone-50 p-4">
+                    <dt className="text-xs font-medium text-slate-600">{metric.label}</dt>
+                    <dd className="mt-1 break-words text-xl font-semibold tracking-tight tabular-nums">{metric.value}</dd>
+                </div>)}
+            </dl>}
+            {!!report.pages?.length && <PagesChecked pages={report.pages} />}
+            <ul className="mt-5 divide-y divide-stone-200">
+                {report.findings?.map((finding, i) => {
+                    const warn = ['critical', 'warning'].includes(finding.severity);
+                    const Icon = warn ? ExclamationTriangleIcon : finding.severity === 'good' ? CheckCircleIcon : ChevronRightIcon;
+                    return <li key={i} className="flex items-start gap-3 py-5 last:pb-0">
+                        <Icon aria-label={finding.severity} className={'mt-0.5 h-5 w-5 shrink-0 ' + (warn ? 'text-amber-700' : finding.severity === 'good' ? 'text-emerald-700' : 'text-brand-dark')} />
+                        <div className="min-w-0 break-words">
+                            <h4 className="font-semibold">{finding.title}</h4>
+                            <p className="mt-1 whitespace-pre-line text-sm leading-6 text-slate-600">{finding.detail}</p>
+                            {finding.recommendation && <p className="mt-2 text-sm font-medium leading-6">{finding.recommendation}</p>}
+                        </div>
+                    </li>;
+                })}
+            </ul>
+        </article>
+    );
+}
+
+function StaffTime({ business, item, enabled }) {
+    const { data, setData, post, reset, processing, errors } = useForm({ minutes: '' });
+    const [editing, edit] = useState(false);
+    return <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+        <span>{item.staff_minutes || 0} min of staff time</span>
+        {enabled && !editing && <button className="py-1 font-semibold text-brand-darker hover:underline" onClick={() => edit(true)}>Log time</button>}
+        {enabled && editing && <form className="flex flex-wrap items-center gap-3" onSubmit={(event) => {
+            event.preventDefault();
+            post(route('admin.agents.minutes', [business.uuid, item.uuid]), {
+                preserveScroll: true, onSuccess: () => { reset(); edit(false); },
+            });
+        }}>
+            <input required type="number" min={1} max={1440} step={1} value={data.minutes} aria-label="Minutes to add"
+                className="w-24 rounded-lg border-stone-300 text-sm" onChange={(event) => setData('minutes', event.target.value)} />
+            <button className="font-semibold text-brand-darker" disabled={processing}>Add minutes</button>
+            <button type="button" className="font-medium" disabled={processing} onClick={() => edit(false)}>Cancel</button>
+            {errors.minutes && <span role="alert" className="text-red-800">{errors.minutes}</span>}
+        </form>}
+    </div>;
+}
+
+function Request({ item, timezone, canApprove, busy, post, inspecting }) {
+    if (item.status === 'awaiting_approval') return <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+        <h3 className="font-semibold">{TITLES[item.action]} needs business approval</h3>
+        {item.period && <p className="mt-2 text-sm font-semibold">{version(item)}</p>}
+        <p className="mt-2 break-all text-sm">{item.target}</p>
+        {item.replaced && <p className="mt-2 text-sm font-semibold">The source data changed. This new request needs a fresh decision.</p>}
+        {item.action === 'publish_tag' ? <div className="mt-3">
+            {item.proposal ? <ChangeReview plan={item.proposal} /> : <p>Change details unavailable. Request a fresh inspection.</p>}
+            {inspecting && <p className="mt-3">Finish or decline the pending inspection before approving publication.</p>}
+            <p className="mt-3 font-semibold">Approval authorises publication to the live container. The request expires {timestamp(item.deadline, timezone)}.</p>
+        </div> : <p className="mt-2 text-sm leading-6 text-amber-950">This request produces a report or draft only. Approval expires {timestamp(item.deadline, timezone)}.</p>}
+        {canApprove && <div className="mt-4 flex flex-wrap gap-3">
+            <button disabled={busy || (item.action === 'publish_tag' && (!item.proposal || inspecting))} className={PRIMARY} onClick={() => post('agents.decide', item.uuid, { approve: true })}>{item.action === 'publish_tag' ? 'Approve live change' : 'Approve once'}</button>
+            <button disabled={busy} className={BUTTON} onClick={() => post('agents.decide', item.uuid, { approve: false })}>Decline</button>
+        </div>}
+    </section>;
+    if (item.status === 'waiting_for_data') return <div role="status" className="rounded-xl bg-amber-50 p-5 text-sm text-amber-950">
+        <p className="font-semibold">Waiting for data · {version(item)}</p>
+        <p className="mt-1 leading-6">{item.failure || 'One or more sources have yet to send a complete day.'}</p>
+        {item.deadline && <p className="mt-1 text-xs">Retrying until {timestamp(item.deadline, timezone)} ({timezone}).</p>}
+    </div>;
+    return <div role="status" className="flex items-center gap-3 rounded-xl bg-stone-100 p-5 text-sm">
+        <ArrowPathIcon className="h-5 w-5 shrink-0 motion-safe:animate-spin" />
+        {[TITLES[item.action], version(item), LABELS[item.status]].filter(Boolean).join(' · ')}
+        {item.scan && <span>· {item.scan.checked} checked · {item.scan.pending ? item.scan.pending + ' queued' : 'Preparing report'}</span>}
+    </div>;
+}
+
+function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources }) {
+    const [selected, select] = useState(requestedWork);
+    const [busy, setBusy] = useState(false);
+    const [confirm, setConfirm] = useState(false);
+    const [error, setError] = useState('');
+    const [periodEnd, setPeriodEnd] = useState('');
+    const current = hire.items[0];
+    const pending = hire.items.filter(waiting);
+    const report = hire.items.find((item) => item.uuid === selected && item.report) || hire.items.find((item) => item.report);
+    const inputs = operator && hire.connected ? sources.filter((source) => hire.settings.source_ids?.includes(source.uuid)) : [];
+    const revoked = inputs.some((source) => source.revoked_at);
+    const actions = Object.entries(hire.modes || {}).filter(([, mode]) => mode !== 'blocked');
+    const changing = pending.some((item) => item.action === 'publish_tag');
+    const canInspect = hire.monitored && pending.every((item) => item.action === 'publish_tag' && item.status === 'awaiting_approval');
+    const canRun = enabled && !revoked && hire.status === 'active' && hire.managed && (!pending.length || hire.connected || canInspect);
+    const post = (name, id, payload) => {
+        if (busy) return;
+        setError('');
+        setBusy(true);
+        router.post(route(name, [business.uuid, id]), payload, {
+            preserveScroll: true, onFinish: () => setBusy(false),
+            onSuccess: (page) => {
+                // An unchanged backfill reuses the previous release, even outside the ten most recent runs.
+                select(page.props.requestedWork ?? null);
+                setConfirm(false);
+                setPeriodEnd('');
+            },
+            onError: (errors) => setError(Object.values(errors)[0]),
+        });
+    };
+    const transition = (change) => post('admin.agents.transition', hire.uuid, { version: hire.version, change });
+
+    return (
+        <div id={'hire-' + hire.uuid} className="min-w-0 space-y-5">
+            <section className={PANEL}>
+                <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="mr-auto text-2xl font-semibold tracking-tight">{hire.name}</h2>
+                    <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + (hire.status === 'active' ? 'bg-emerald-50 text-emerald-800' : 'bg-stone-100 text-stone-700')}>{LABELS[hire.status]}</span>
+                </div>
+                <p className="mt-2 break-all text-sm text-slate-600">{hire.url}</p>
+                {hire.monitored && hire.monitorScope && <p className="mt-2 break-words text-sm text-slate-600">
+                    Up to {hire.monitorScope.page_limit} pages · {hire.monitorScope.paths?.split('\n').join(', ') || 'Starting page only'}
+                    {hire.monitorScope.event_name && ' · ' + hire.monitorScope.event_name + ' → ' + hire.monitorScope.destination}
+                    {hire.monitorScope.search_console && ' · Search Console'}
+                    {hire.monitorScope.rendered && ' · Rendered HTML'}
+                    {hire.monitorScope.managed_gtm && ' · ' + hire.monitorScope.container_id}
+                </p>}
+                {!!inputs.length && <p className="mt-2 break-words text-sm text-slate-600">
+                    {hire.settings.currency} · {inputs.map((source) => source.name + (source.revoked_at ? ' (revoked)' : '')).join(' · ')}
+                </p>}
+                {revoked && hire.status !== 'cancelled' && <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                    Edit this assignment to replace the revoked source before the next run.
+                </p>}
+                {hire.nextRun && <p className="mt-3 flex items-center gap-2 text-sm text-slate-600"><ClockIcon className="h-4 w-4 shrink-0" /> Next {hire.recurrence || 'weekly'} check · {timestamp(hire.nextRun, hire.timezone)} ({hire.timezone})</p>}
+                {operator && canRun && hire.connected && !!actions.length && <div className="mt-4 rounded-lg bg-stone-50 p-3">
+                    <Field id="period-end" label="Period end (optional)" type="date" className="max-w-[15rem]" disabled={busy}
+                        value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)}
+                        hint={'Leave blank for the latest closed period or select ' + periodHint[hire.settings.period] + ' to backfill.'} />
+                </div>}
+                {operator && hire.status !== 'cancelled' && <div className="mt-5 flex flex-wrap gap-2">
+                    {canRun && actions.map(([action, mode]) =>
+                        <button key={action} className={PRIMARY} disabled={busy}
+                            onClick={() => post('admin.agents.run', hire.uuid, {
+                                version: hire.version, action, key: hire.requestKey, ...(periodEnd && hire.connected ? { period_end: periodEnd } : {}),
+                            })}>
+                            {mode === 'approval' ? 'Request approval · ' + TITLES[action] : hire.monitored && action === 'recheck' ? 'Recheck pages' : RUN[action]}
+                        </button>)}
+                    {enabled && <button className={BUTTON} disabled={busy} onClick={onEdit}>Edit assignment</button>}
+                    {hire.managed && (enabled || hire.status === 'active') && <button className={BUTTON} disabled={busy}
+                        onClick={() => transition(hire.status === 'active' ? 'pause' : 'resume')}>{hire.status === 'active' ? 'Pause' : 'Resume'}</button>}
+                    {hire.managed && !confirm && <button className="min-h-10 px-3 text-sm font-semibold text-red-700" disabled={busy} onClick={() => setConfirm(true)}>End assignment</button>}
+                </div>}
+                {confirm && <div className="mt-4 space-y-3 rounded-lg bg-red-50 p-4 text-sm">
+                    <p>End this assignment and cancel open requests? Previous reports will remain available.</p>
+                    <button className={BUTTON} disabled={busy} onClick={() => transition('cancel')}>Confirm end</button>
+                    <button className="ml-4 font-semibold" onClick={() => setConfirm(false)}>Keep assignment</button>
+                </div>}
+                {error && <p className="mt-4 text-sm text-red-800" role="alert">{error}</p>}
+            </section>
+
+            {pending.map((item) => <Request key={item.uuid} item={item} timezone={hire.timezone} canApprove={canApprove} busy={busy} post={post} inspecting={pending.some((entry) => entry.action === 'inspect')} />)}
+            {current?.status === 'failed' && <div role="alert" className="rounded-xl bg-red-50 p-5 text-sm text-red-800">
+                <p className="font-semibold">The latest request failed</p><p className="mt-2">{current.failure}</p>
+                {report && <p className="mt-2">The report below is from an earlier run.</p>}
+            </div>}
+            {operator && canRun && !changing && report?.proposal && <ChangeReview plan={report.proposal}>
+                <button className={BUTTON} disabled={busy} onClick={() => post('admin.agents.change', report.uuid, { version: hire.version })}>
+                    Request owner approval
+                </button>
+            </ChangeReview>}
+            {report && <Report item={report} timezone={hire.timezone} />}
+            {!current && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
+                {operator ? 'No runs yet. Use an enabled action above or wait for the next scheduled check.' : 'No reports yet. Your team will share results here after the first run.'}
+            </p>}
+            {!!hire.items.length && <section className={PANEL}>
+                <h3 className="font-semibold">Recent activity</h3>
+                <p className="my-2 text-xs text-slate-500">Times in {hire.timezone}</p>
+                <ul className="divide-y divide-stone-100">
+                    {hire.items.map((item) => <li key={item.uuid} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 text-sm">
+                        <span className="font-medium">{TITLES[item.action]}{item.period && ' · ' + version(item)}</span>
+                        <time className="mr-auto text-slate-600">{timestamp(item.requested, hire.timezone)}</time>
+                        {item.outdated && <span className="text-xs font-semibold text-amber-800">Earlier version</span>}
+                        {item.report ? <button className="py-1 font-semibold text-brand-darker hover:underline" onClick={() => select(item.uuid)}
+                            aria-pressed={report?.uuid === item.uuid}>{report?.uuid === item.uuid ? 'Viewing report' : 'View report'}</button> : <span>{LABELS[item.status]}</span>}
+                        {item.status === 'failed' && current !== item && <p className="w-full text-xs text-red-800">{item.failure}</p>}
+                        {operator && hire.managed && <StaffTime item={item} business={business} enabled={enabled} />}
+                    </li>)}
+                </ul>
+            </section>}
+        </div>
+    );
+}
+
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork }) {
+    const { flash = {} } = usePage().props;
+    const [view, setView] = useState(operator && enabled && sourceToken ? 'sources' : 'work');
+    const [chosen, setChosen] = useState(() => hires.find((hire) =>
+        (requestedWork && hire.items.some((item) => item.uuid === requestedWork)) || window.location.hash === '#hire-' + hire.uuid)?.uuid ?? null);
+    const active = hires.filter((hire) => hire.status !== 'cancelled');
+    const archived = hires.filter((hire) => hire.status === 'cancelled');
+    const selected = hires.find((hire) => hire.uuid === chosen) || active.find((hire) => hire.role === chosen) || active[0] || archived[0];
+    const available = roles.filter((role) => !active.some((hire) => hire.role === role.key));
+    const editRole = roles.find((role) => role.key === chosen);
+    const updating = hires.some((hire) => hire.items.some(running)) ? 4500
+        : hires.some((hire) => hire.items.some((item) => item.status === 'waiting_for_data')) ? 60000 : null;
+    const pick = (id) => { setChosen(id); setView('work'); };
+    const edit = (role) => { setChosen(role); setView('edit'); };
+    const showRoles = operator && enabled && (view === 'add' || (!selected && view === 'work'));
+    const row = (hire) => {
+        const status = hire.items.find((item) => item.status === 'awaiting_approval')?.status
+            || hire.items.find(waiting)?.status || hire.items[0]?.status;
+        return <button key={hire.uuid} onClick={() => pick(hire.uuid)}
+            aria-pressed={selected?.uuid === hire.uuid && view === 'work'}
+            className="flex w-full items-center gap-3 rounded-xl border border-transparent p-3 text-left hover:bg-white aria-pressed:border-stone-200 aria-pressed:bg-white aria-pressed:shadow-sm">
+            <AgentIcon role={hire.role} />
+            <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{hire.name}</span>
+                <span className={'text-xs ' + (['awaiting_approval', 'failed', 'waiting_for_data'].includes(status) ? 'font-semibold text-amber-800' : 'text-slate-500')}>
+                    {hire.status === 'active' && status ? LABELS[status] : LABELS[hire.status]}
+                </span>
+            </span>
+            <ChevronRightIcon className="h-4 w-4 text-slate-400" />
+        </button>;
+    };
+
+    return (
+        <AgentLayout businessUuid={business.uuid}>
+            <Head title={business.name} />
+            {enabled && view === 'work' && updating && <ProgressUpdates key={updating} frequency={updating} />}
+            <header className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-stone-200 pb-7">
+                <div className="min-w-0">
+                    <p className="text-sm font-semibold text-brand-darker">{operator ? 'Manage workspace' : 'Your agent workspace'}</p>
+                    <h1 className="mt-2 break-words text-4xl font-semibold tracking-tight">{business.name}</h1>
+                    <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
+                </div>
+                {operator && <div className="flex flex-wrap gap-2">
+                    {enabled && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
+                    {!business.advertising_enabled && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
+                    {enabled && !!available.length && !!selected && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
+                </div>}
+            </header>
+            {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
+            {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
+            <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
+                <nav aria-label="Assigned agents" className="min-w-0 space-y-1">
+                    <h2 className="mb-3 px-3 text-sm font-semibold text-slate-600">Assigned agents · {active.length}</h2>
+                    {active.map(row)}
+                    {!active.length && <p className="px-3 text-sm leading-6 text-slate-500">No active assignments yet.</p>}
+                    {!!archived.length && <details className="pt-4"><summary className="cursor-pointer p-3 text-sm font-semibold text-slate-600">Past assignments</summary>{archived.map(row)}</details>}
+                </nav>
+                <div className="min-w-0">
+                    {view !== 'work' && <button onClick={() => setView('work')} className="mb-4 text-sm font-semibold text-brand-darker hover:underline">← Back to workspace</button>}
+                    {showRoles && <section>
+                        <h2 className="text-2xl font-semibold tracking-tight">Assign an agent</h2>
+                        <p className="mt-2 text-sm leading-6 text-slate-600">Choose a role, add the source material and set permissions. You can run a check before inviting the business.</p>
+                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                            {available.map((role) => <button key={role.key} type="button" onClick={() => edit(role.key)}
+                                className="rounded-xl border border-stone-200 bg-white p-5 text-left hover:border-brand-dark hover:shadow-sm">
+                                <AgentIcon role={role.key} />
+                                <h3 className="mt-3 font-semibold">{role.name}</h3>
+                                <p className="mt-1 text-sm leading-6 text-slate-600">{role.description}</p>
+                            </button>)}
+                        </div>
+                    </section>}
+                    {view === 'edit' && editRole && <AssignmentForm key={business.uuid + chosen} business={business} role={editRole}
+                        sources={sources} hire={active.find((hire) => hire.role === chosen)} onClose={() => pick(chosen)} />}
+                    {view === 'sources' && operator && enabled && <DataSources key={business.uuid} business={business} sources={sources} sourceToken={sourceToken} />}
+                    {view === 'access' && operator && <Access business={business} invitations={invitations} contacts={contacts} enabled={enabled} />}
+                    {!showRoles && view === 'work' && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
+                        enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={requestedWork}
+                        sources={sources} onEdit={() => edit(selected.role)} /> :
+                        <p className={PANEL}>Your team will add your agents here. You can sign out and return any time.</p>)}
+                </div>
+            </div>
+        </AgentLayout>
+    );
+}

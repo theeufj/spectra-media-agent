@@ -11,7 +11,7 @@ import { Field, OrDivider, OAUTH_BUTTON, SUBMIT } from '@/Components/Forms';
  * TurnstileField owns the bot-check including the failure state this page used
  * to swallow silently.
  */
-export default function Login({ status, enabledPlatforms = [], canResetPassword = false }) {
+export default function Login({ status, enabledPlatforms = [], canResetPassword = false, inviteOnly }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
         password: '',
@@ -30,7 +30,7 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
 
             <div className="mb-6 text-center">
                 <h1 className="text-2xl font-bold tracking-tight text-gray-900">Welcome back</h1>
-                <p className="mt-1.5 text-sm text-gray-600">Sign in to pick up where you left off.</p>
+                <p className="mt-1.5 text-sm text-gray-600">{inviteOnly ? 'Sign in to your business workspace.' : 'Sign in to pick up where you left off.'}</p>
             </div>
 
             {status && (
@@ -116,7 +116,7 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
                 )}
             </div>
 
-            <p className="mt-6 text-center text-sm text-gray-600">
+            {inviteOnly ? <p className="mt-6 text-center text-sm text-gray-600">New here? Open the invitation from your Site to Spend contact.</p> : <p className="mt-6 text-center text-sm text-gray-600">
                 Don't have an account?{' '}
                 <Link
                     href={route('register')}
@@ -124,7 +124,7 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
                 >
                     Create one free
                 </Link>
-            </p>
+            </p>}
         </GuestLayout>
     );
 }

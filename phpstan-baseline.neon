@@ -503,12 +503,6 @@ parameters:
 			path: app/Jobs/CheckVideoStatus.php
 
 		-
-			message: '#^Property App\\Jobs\\CrawlPage\:\:\$customerId \(string\) does not accept int\|null\.$#'
-			identifier: assign.propertyType
-			count: 1
-			path: app/Jobs/CrawlPage.php
-
-		-
 			message: '#^Property App\\Jobs\\CrawlPage\:\:\$metadata \(array\) on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.property
 			count: 1

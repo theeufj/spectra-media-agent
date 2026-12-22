@@ -1,5 +1,9 @@
 <?php
 
+use App\Http\Controllers\Admin\AgentOperationsController;
+use App\Http\Controllers\Admin\AgentSourceController;
+use App\Http\Controllers\AgentInvitationController;
+use App\Http\Controllers\AgentOnboardingController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CampaignController;
@@ -16,6 +20,33 @@ use App\Http\Controllers\SeoController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [LandingController::class, 'index'])->name('landing');
+Route::middleware('throttle:15,1')->group(function () {
+    Route::get('/agent-invitations/{token}', [AgentInvitationController::class, 'show'])->name('agents.invitation');
+    Route::post('/agent-invitations/{token}', [AgentInvitationController::class, 'accept'])->name('agents.accept');
+});
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/businesses/{customer}/agents', [AgentOnboardingController::class, 'workspace'])->name('agents.workspace');
+    Route::get('/businesses/{customer}/agents/reports/{item}/pdf', [AgentOnboardingController::class, 'pdf'])->middleware('throttle:10,1')->name('agents.pdf');
+    Route::post('/businesses/{customer}/agents/requests/{item}', [AgentOnboardingController::class, 'decide'])->name('agents.decide');
+});
+Route::middleware(['auth', 'admin'])->prefix('admin/agents')->name('admin.agents.')->group(function () {
+    Route::get('/', [AgentOperationsController::class, 'index'])->name('index');
+    Route::post('/', [AgentOperationsController::class, 'store'])->name('store');
+    Route::get('/{customer}', [AgentOnboardingController::class, 'workspace'])->name('show');
+    Route::post('/{customer}/invitations', [AgentInvitationController::class, 'send'])->middleware('throttle:10,1')->name('invite');
+    Route::delete('/{customer}/invitations/{id}', [AgentInvitationController::class, 'revoke'])->whereNumber('id')->name('revoke');
+    Route::get('/{customer}/reports/{item}/pdf', [AgentOnboardingController::class, 'pdf'])->middleware('throttle:10,1')->name('pdf');
+    Route::post('/{customer}/requests/{item}/change', [AgentOperationsController::class, 'requestChange'])->middleware('throttle:10,1')->name('change');
+    Route::post('/{customer}/requests/{item}/minutes', [AgentOperationsController::class, 'minutes'])->name('minutes');
+    Route::post('/{customer}/assign', [AgentOperationsController::class, 'assign'])->name('assign');
+    Route::post('/{customer}/sources', [AgentSourceController::class, 'store'])->name('sources.store');
+    Route::post('/{customer}/sources/{source}/rotate', [AgentSourceController::class, 'rotate'])->whereUuid('source')->name('sources.rotate');
+    Route::delete('/{customer}/sources/{source}/schedule', [AgentSourceController::class, 'stopSchedule'])->whereUuid('source')->name('sources.schedule');
+    Route::delete('/{customer}/sources/{source}', [AgentSourceController::class, 'revoke'])->whereUuid('source')->name('sources.revoke');
+    Route::post('/{customer}/{hire}/run', [AgentOperationsController::class, 'run'])->middleware('throttle:20,1')->name('run');
+    Route::post('/{customer}/{hire}/status', [AgentOperationsController::class, 'transition'])->name('transition');
+});
+
 Route::post('/funnel/stages', \App\Http\Controllers\SignupFunnelStageController::class)
     ->withoutMiddleware([\App\Http\Middleware\CaptureClickIds::class, \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class])
     ->middleware('throttle:45,1')->name('public-funnel.stage');

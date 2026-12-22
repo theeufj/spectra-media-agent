@@ -169,6 +169,10 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public function hasSubscriptionAccess(?Customer $customer = null): bool
     {
+        if ($customer && ! $customer->hasAdvertising()) {
+            return false;
+        }
+
         if ($this->subscribed('default')
             || $this->hasDefaultPaymentMethod()
             || $this->subscription_status === 'active') {

@@ -35,7 +35,7 @@ class InvitePaidSetupCustomer implements ShouldBeUnique, ShouldQueue
 
     public static function dispatchIfReady(Customer $customer): void
     {
-        if ($customer->isPaidSetupOnly() && ! $customer->is_sandbox && $customer->google_ads_customer_id) {
+        if ($customer->hasAdvertising() && $customer->isPaidSetupOnly() && ! $customer->is_sandbox && $customer->google_ads_customer_id) {
             self::dispatch($customer);
         }
     }
@@ -43,7 +43,7 @@ class InvitePaidSetupCustomer implements ShouldBeUnique, ShouldQueue
     public function handle(): void
     {
         $customer = $this->customer->fresh();
-        if (! $customer || ! $customer->isPaidSetupOnly() || $customer->is_sandbox || ! $customer->google_ads_customer_id) {
+        if (! $customer || ! $customer->hasAdvertising() || ! $customer->isPaidSetupOnly() || $customer->is_sandbox || ! $customer->google_ads_customer_id) {
             return;
         }
 

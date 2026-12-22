@@ -48,6 +48,7 @@ class AccountReadiness
     public function report(): array
     {
         $customers = DB::table('customers')
+            ->where('advertising_enabled', true)
             ->whereNull('deleted_at')
             ->where('is_sandbox', false)
             ->select([

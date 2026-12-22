@@ -61,7 +61,7 @@ class RunHealthChecks implements ShouldQueue
         // Only check customers who have at least one active + deployed campaign.
         // Paused/ended campaigns still have platform IDs (withDeployedPlatforms matches them)
         // so we add the status filter to avoid alerting when nothing is intentionally running.
-        $customers = Customer::query()
+        $customers = Customer::advertising()
             ->whereHas('campaigns', function ($q) {
                 $q->withDeployedPlatforms()->where('status', 'active');
             })

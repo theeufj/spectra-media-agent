@@ -41,6 +41,10 @@ class EnsureUserHasCustomer
         if ($request->user()
             && ! $request->routeIs(...self::ONBOARDING_ROUTES)
             && $request->user()->customers()->doesntExist()) {
+            if ($request->user()->getAttribute('signup_agent_role') || \App\Support\AgentSignIn::inviteOnly($request)) {
+                return redirect()->route($request->user()->isFullAdmin() ? 'admin.agents.index' : 'landing');
+            }
+
             return redirect()->route('quick-start');
         }
 

@@ -31,6 +31,7 @@ class DispatchCrmConversionSyncs implements ShouldQueue
     public function handle(): void
     {
         \App\Models\CrmIntegration::query()
+            ->whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true))
             ->where(function ($q) {
                 $q->whereIn('status', ['connected', 'error'])
                     ->orWhere(function ($q) {

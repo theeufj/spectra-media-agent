@@ -37,6 +37,10 @@ class HarvestWebsiteAssets implements ShouldQueue
 
     public function handle(AssetHarvestingService $service): void
     {
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
+
         Log::info('HarvestWebsiteAssets: Starting', ['customer_id' => $this->customer->id]);
 
         $imageUrls = $service->extractImageUrls($this->customer);

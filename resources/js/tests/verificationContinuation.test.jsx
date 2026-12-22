@@ -47,4 +47,13 @@ describe('email verification continuation', () => {
         await act(() => vi.advanceTimersByTimeAsync(10000));
         expect(router.visit).not.toHaveBeenCalled();
     });
+
+    it('continues a verified workspace sign-in from the waiting tab', async () => {
+        fetchJson.mockResolvedValue({ verified: true });
+        render(<VerifyEmail inviteOnly />);
+        expect(screen.getByText(/return to your workspace/)).toBeTruthy();
+        expect(screen.queryByText(/first campaign/)).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(router.visit).toHaveBeenCalledExactlyOnceWith('/dashboard', { replace: true });
+    });
 });

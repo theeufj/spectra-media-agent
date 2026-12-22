@@ -32,7 +32,7 @@ class RunPerformanceAnomalyCheck implements ShouldQueue
         Log::info('RunPerformanceAnomalyCheck: Starting anomaly check');
         $runStart = $this->startRun();
 
-        $customers = Customer::whereHas('campaigns', fn ($q) => $q->withDeployedPlatforms())->get();
+        $customers = Customer::whereHas('campaigns', fn ($q) => $q->withDeployedPlatforms())->advertising()->get();
 
         $totalAlerts = 0;
         $errors = 0;

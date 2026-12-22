@@ -2,6 +2,9 @@
 
 use Illuminate\Support\Facades\Route;
 
+Route::post('/agent-sources/{uuid}/days', \App\Http\Controllers\Api\AgentSourceDayController::class)
+    ->whereUuid('uuid')->middleware('throttle:120,1,agent-sources')->name('agent-sources.days.store');
+
 // Stripe webhook endpoint — signature-verified (STRIPE_WEBHOOK_SECRET). Cashier's
 // verification lives entirely in this middleware; our custom route must attach it
 // or the endpoint accepts forged events.

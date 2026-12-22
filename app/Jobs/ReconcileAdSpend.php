@@ -48,7 +48,7 @@ class ReconcileAdSpend implements ShouldQueue
 
         $discrepancies = [];
 
-        Customer::whereHas('adSpendCredit')
+        Customer::advertising()->whereHas('adSpendCredit')
             ->with('adSpendCredit')
             ->chunkById(100, function ($customers) use ($spendStart, $spendEnd, &$discrepancies) {
                 foreach ($customers as $customer) {

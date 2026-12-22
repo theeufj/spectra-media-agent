@@ -34,6 +34,10 @@ class SetupConversionTracking implements ShouldQueue
     public function handle(ConversionSetupService $service): void
     {
         $this->customer->refresh();
+        if (! $this->customer->hasAdvertising()) {
+            return;
+        }
+
         if ($this->customer->service_type === 'setup_only') {
             // A signup action is not a lead or purchase. Wait for the owner's
             // explicit objective/trigger; account provisioning calls this job
@@ -75,6 +79,10 @@ class SetupConversionTracking implements ShouldQueue
         }
 
         $result = $service->setup($this->customer);
+
+        if (! Customer::advertisingEnabledFor($this->customer->id)) {
+            return;
+        }
 
         if (! $result['success']) {
             Log::error('SetupConversionTracking: Failed', [

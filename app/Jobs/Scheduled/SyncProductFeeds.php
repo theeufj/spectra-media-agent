@@ -28,6 +28,7 @@ class SyncProductFeeds implements ShouldQueue
     public function handle(): void
     {
         \App\Models\ProductFeed::where('status', 'active')
+            ->whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true))
             ->where(function ($q) {
                 $q->where('sync_frequency', 'hourly')
                     ->orWhere(function ($q2) {

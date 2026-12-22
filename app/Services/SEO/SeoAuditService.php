@@ -46,16 +46,39 @@ class SeoAuditService
             throw new \RuntimeException('The page could not be read for an SEO audit.');
         }
 
+        $report = $this->assessPage(
+            $html, $url, $this->analyzeSecurity($url), $this->analyzePerformance($url),
+            app(IndexingHealthService::class)->inspect($this->customer, [$url]),
+        );
+        $details = $report['details'];
+        $recommendations = array_merge($report['recommendations'], $this->getAiRecommendations(
+            $url, $details['meta'], $details['headings'], $details['content'], $report['issues'],
+        ));
+        $audit = $this->createAudit($url, $report['score'], $report['issues'], $recommendations, $details);
+
+        Log::info('SEO Audit: Complete', [
+            'customer_id' => $this->customer->id,
+            'url' => $url,
+            'score' => $report['score'],
+            'issues_count' => count($report['issues']),
+        ]);
+
+        return $audit;
+    }
+
+    /**
+     * Analyse one supplied document without fetching URLs or saving a report.
+     * Agent workers supply only the observations authorised for that page.
+     */
+    public function assessPage(string $html, string $url, array $security, array $performance = [], array $indexing = ['issues' => []]): array
+    {
         $meta = $this->analyzeMeta($html, $url);
         $headings = $this->analyzeHeadings($html);
         $images = $this->analyzeImages($html);
         $links = $this->analyzeLinks($html, $url);
         $schema = $this->analyzeSchema($html);
-        $security = $this->analyzeSecurity($url);
-        $performance = $this->analyzePerformance($url);
         $content = $this->analyzeContent($html, $meta, $headings);
 
-        $indexing = app(IndexingHealthService::class)->inspect($this->customer, [$url]);
         $issues = $indexing['issues'];
         $recommendations = array_map(fn ($issue) => [
             'category' => 'indexing', 'priority' => $issue['severity'] === 'critical' ? 'high' : 'medium',
@@ -140,33 +163,12 @@ class SeoAuditService
             $issues[] = ['severity' => 'info', 'category' => 'social', 'message' => 'Missing Open Graph tags for social media sharing'];
         }
 
-        // AI-powered recommendations (enhanced with content analysis)
-        $aiRecommendations = $this->getAiRecommendations($url, $meta, $headings, $content, $issues);
-        $recommendations = array_merge($recommendations, $aiRecommendations);
-
         // Calculate score
         $score = $this->calculateScore(array_filter($issues, fn ($issue) => ($issue['category'] ?? '') !== 'indexing'));
 
-        $audit = $this->createAudit($url, $score, $issues, $recommendations, [
-            'meta' => $meta,
-            'headings' => $headings,
-            'images' => $images,
-            'links' => $links,
-            'schema' => $schema,
-            'security' => $security,
-            'performance' => $performance,
-            'content' => $content,
-            'indexing' => $indexing,
-        ]);
+        $details = compact('meta', 'headings', 'images', 'links', 'schema', 'security', 'performance', 'content', 'indexing');
 
-        Log::info('SEO Audit: Complete', [
-            'customer_id' => $this->customer->id,
-            'url' => $url,
-            'score' => $score,
-            'issues_count' => count($issues),
-        ]);
-
-        return $audit;
+        return compact('score', 'issues', 'recommendations', 'details');
     }
 
     /**

@@ -31,6 +31,10 @@ class ProcessHarvestedAsset implements ShouldQueue
 
     public function handle(AssetHarvestingService $service): void
     {
+        if (! $this->asset->customer()->advertising()->exists()) {
+            return;
+        }
+
         Log::info('ProcessHarvestedAsset: Starting', [
             'asset_id' => $this->asset->id,
             'classification' => $this->asset->classification,

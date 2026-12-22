@@ -21,7 +21,8 @@ class SyncProductFeed implements ShouldQueue
 
     public function handle(): void
     {
-        $feed = ProductFeed::find($this->productFeedId);
+        $feed = ProductFeed::whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true))
+            ->find($this->productFeedId);
         if (! $feed) {
             return;
         }

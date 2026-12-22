@@ -2,6 +2,7 @@
 
 namespace App\Services\Reporting;
 
+use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Services\StorageHelper;
 use Illuminate\Support\Facades\Log;
@@ -23,14 +24,7 @@ class ReportPdfService
                 'branding' => $branding,
             ])->render();
 
-            $pdf = Browsershot::html($html)
-                ->setNodeBinary(config('browsershot.node_binary_path'))
-                ->addChromiumArguments(config('browsershot.chrome_args', []))
-                ->setOption('landscape', false)
-                ->margins(0, 0, 0, 0)
-                ->format('A4')
-                ->showBackground()
-                ->pdf();
+            $pdf = $this->render($html);
 
             $period = $report['period']['type'] ?? 'weekly';
             $date = $report['period']['end'] ?? now()->format('Y-m-d');
@@ -42,6 +36,24 @@ class ReportPdfService
 
             return null;
         }
+    }
+
+    /** Render the exact published evidence. Never read or overwrite campaign PDFs. */
+    public function agentReport(Customer $customer, AgentWorkItem $item, array $report): string
+    {
+        return $this->render(view('reports.agent-pdf', compact('customer', 'item', 'report'))->render());
+    }
+
+    private function render(string $html): string
+    {
+        return Browsershot::html($html)
+            ->setNodeBinary(config('browsershot.node_binary_path'))
+            ->addChromiumArguments(config('browsershot.chrome_args', []))
+            ->setOption('landscape', false)
+            ->margins(0, 0, 0, 0)
+            ->format('A4')
+            ->showBackground()
+            ->pdf();
     }
 
     public static function storedDisk(string $filename): ?string

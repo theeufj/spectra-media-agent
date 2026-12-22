@@ -38,6 +38,7 @@ class RecordSevenDayReturnConversions implements ShouldQueue
             ->eachById(function (User $user) {
                 $start = $user->created_at->copy()->addDays(7);
                 $usage = FeatureUsageDaily::where('user_id', $user->id)->where('last_at', '>=', $start)
+                    ->whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true))
                     ->where('last_at', '<', $start->copy()->addDay())->orderBy('last_at')->first();
                 if ($usage) {
                     $key = 'seven_day_return:'.$user->id.':'.$user->created_at->timestamp;

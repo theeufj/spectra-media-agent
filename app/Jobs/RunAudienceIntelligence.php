@@ -27,7 +27,7 @@ class RunAudienceIntelligence implements ShouldQueue
 
         $customers = Customer::whereHas('campaigns', function ($q) {
             $q->withDeployedPlatforms();
-        })->get();
+        })->advertising()->get();
 
         $processed = 0;
         $errors = 0;

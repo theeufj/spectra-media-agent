@@ -55,6 +55,10 @@ class GenerateStrategy implements ShouldQueue
      */
     public function handle(): void
     {
+        if (! $this->campaign->customer()->advertising()->exists()) {
+            return;
+        }
+
         Log::info("Starting strategy generation for campaign {$this->campaign->id} (customer: {$this->campaign->customer_id})");
 
         // Mark strategy generation as started

@@ -21,7 +21,7 @@ class DispatchSearchIndexingChecks implements ShouldQueue
 
     public function handle(): void
     {
-        Customer::whereNotNull('website')->where('website', '!=', '')->each(function ($customer) {
+        Customer::advertising()->whereNotNull('website')->where('website', '!=', '')->each(function ($customer) {
             try {
                 $runId = WorkStatus::start($customer->id, 'indexing');
                 if ($runId) {

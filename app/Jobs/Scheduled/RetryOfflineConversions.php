@@ -29,6 +29,7 @@ class RetryOfflineConversions implements ShouldQueue
     {
         app(\App\Services\SiteSignupConversionService::class)->retryPendingDispatches();
         \App\Models\OfflineConversion::query()
+            ->whereHas('customer', fn ($customer) => $customer->where('advertising_enabled', true))
             ->where(function ($q) {
                 $q->where('upload_status', 'pending')
                     ->orWhere(function ($q) {

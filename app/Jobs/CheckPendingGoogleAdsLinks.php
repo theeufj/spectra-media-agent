@@ -45,7 +45,7 @@ class CheckPendingGoogleAdsLinks implements ShouldQueue
     {
         $runStart = $this->startRun();
 
-        $pending = Customer::where('google_ads_link_status', 'pending')
+        $pending = Customer::advertising()->where('google_ads_link_status', 'pending')
             ->whereNotNull('google_ads_customer_id')
             ->get();
 

@@ -4,6 +4,7 @@ namespace App\Services\Crm;
 
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 
 class HubSpotConnector implements CrmConnectorInterface
 {
@@ -100,6 +101,79 @@ class HubSpotConnector implements CrmConnectorInterface
         } while ($after);
 
         return $leads;
+    }
+
+    /**
+     * A bounded, read-only search for the agent ledger. No click IDs, contact
+     * details or conversion uploads. Preserve exact decimal strings and require
+     * an explicit total, even when no deals were won.
+     *
+     * @return list<\stdClass>
+     */
+    public function wonDeals(\DateTimeInterface $from, \DateTimeInterface $until): array
+    {
+        $query = [
+            'limit' => 200,
+            'properties' => ['amount', 'deal_currency_code', 'closedate', 'dealstage'],
+            'filterGroups' => [[
+                'filters' => [
+                    ['propertyName' => 'dealstage', 'operator' => 'EQ', 'value' => 'closedwon'],
+                    ['propertyName' => 'closedate', 'operator' => 'GTE', 'value' => (string) ($from->getTimestamp() * 1000)],
+                    ['propertyName' => 'closedate', 'operator' => 'LT', 'value' => (string) ($until->getTimestamp() * 1000)],
+                ],
+            ]],
+        ];
+        $deals = [];
+        $total = null;
+        // Leave room for the final HTTP timeout and commit inside the queue job.
+        $deadline = hrtime(true) + 50_000_000_000;
+        do {
+            if (hrtime(true) > $deadline) {
+                throw new \UnexpectedValueException('HubSpot took too long to return the complete search.');
+            }
+            if (isset($query['after'])) {
+                Sleep::for(210)->milliseconds();
+            }
+            $response = Http::withToken($this->accessToken)->withoutRedirecting()->connectTimeout(5)->timeout(15)
+                ->post("{$this->baseUrl}/crm/v3/objects/deals/search", $query);
+            if (! $response->ok()) {
+                throw new \UnexpectedValueException('HubSpot refused the deal search (HTTP '.$response->status().').');
+            }
+            $data = $response->object();
+            if (! is_int($data->total ?? null) || ! is_array($data->results ?? null)
+                || isset($data->errors) || isset($data->status)
+                || ($total !== null && $total !== $data->total) || $data->total < 0 || $data->total > 5000) {
+                throw new \UnexpectedValueException('Expected a complete HubSpot search with up to 5,000 deals. Retry with a smaller date range.');
+            }
+            $total = $data->total;
+            foreach ($data->results as $deal) {
+                if (! is_object($deal) || ! is_string($deal->id ?? null) || ! ctype_digit($deal->id)
+                    || isset($deals[$deal->id]) || ($deal->archived ?? false) !== false) {
+                    throw new \UnexpectedValueException('HubSpot returned a duplicate or invalid deal.');
+                }
+                $deals[$deal->id] = $deal;
+            }
+            $next = $data->paging->next->after ?? null;
+            if (isset($data->paging->next) && $next === null) {
+                throw new \UnexpectedValueException('HubSpot omitted a pagination cursor.');
+            }
+            if ($next !== null) {
+                if (! $data->results || count($deals) >= $total
+                    || ! (is_int($next) || (is_string($next) && ctype_digit($next)))
+                    || (int) $next <= ($query['after'] ?? 0)) {
+                    throw new \UnexpectedValueException('HubSpot returned inconsistent pagination.');
+                }
+                $query['after'] = (int) $next;
+            }
+        } while ($next !== null);
+
+        if (count($deals) !== $total) {
+            throw new \UnexpectedValueException('HubSpot did not return the expected number of deals.');
+        }
+        // A different page order alone must never create a revision.
+        ksort($deals, SORT_STRING);
+
+        return array_values($deals);
     }
 
     public function getPipelineStages(): array

@@ -12,6 +12,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->redirectUsersTo(fn () => route('dashboard'));
+
         $middleware->web(replace: [
             \Illuminate\Session\Middleware\StartSession::class => \App\Http\Middleware\FunnelAwareSession::class,
         ]);
@@ -43,6 +45,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\ForceHttpsUrls::class,
             \App\Http\Middleware\ImpersonationMiddleware::class,
             \App\Http\Middleware\CheckForBannedUser::class,
+            \App\Http\Middleware\EnsureAdvertisingWorkspace::class,
         ]);
 
         // X_FORWARDED_HOST is deliberately absent from this bitmask. Forge runs
@@ -104,6 +107,8 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/agent-sources/*') || $request->expectsJson());
+
         // Log all runtime exceptions to the database for the admin portal.
         //
         // The model is ExceptionLog, not RuntimeException — a class named
@@ -146,7 +151,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     'line' => $e->getLine(),
                     'message' => mb_substr($e->getMessage(), 0, 65535),
                     'trace' => mb_substr($e->getTraceAsString(), 0, 65535),
-                    'url' => $source === 'http' ? $request->fullUrl() : null,
+                    'url' => $source === 'http' ? ($request->is('agent-invitations/*') ? '/agent-invitations/[redacted]' : $request->fullUrl()) : null,
                     'method' => $source === 'http' ? $request->method() : null,
                     'job_class' => $jobClass,
                     'user_id' => $request->user()?->id,
@@ -157,8 +162,11 @@ return Application::configure(basePath: dirname(__DIR__))
                     'customer_id' => \Illuminate\Support\Facades\Context::get('customer_id')
                         ?? session('active_customer_id'),
                     'context' => [
-                        'input' => $source === 'http' && ! $request->is('partner-review/independent') ? $request->except(['password', 'password_confirmation', 'token']) : null,
-                        'headers' => $source === 'http' ? collect($request->headers->all())->only(['user-agent', 'referer', 'accept'])->toArray() : null,
+                        'input' => $source === 'http' && ! $request->is('partner-review/independent', 'api/agent-sources/*') ? $request->except(['password', 'password_confirmation', 'token', 'performance_csv', 'events_csv', 'brief']) : null,
+                        'headers' => $source === 'http' ? collect($request->headers->all())->only(
+                            str_contains((string) $request->header('referer'), '/agent-invitations/')
+                                ? ['user-agent', 'accept'] : ['user-agent', 'referer', 'accept']
+                        )->toArray() : null,
                     ],
                 ]);
             } catch (\Throwable $logException) {

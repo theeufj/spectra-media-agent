@@ -24,6 +24,10 @@ class CustomerObserver
      */
     public function created(Customer $customer): void
     {
+        if (! $customer->hasAdvertising()) {
+            return;
+        }
+
         if ($customer->website && ! $customer->is_sandbox) {
             Log::info('New customer created with website - dispatching scrape job', [
                 'customer_id' => $customer->id,
@@ -54,6 +58,10 @@ class CustomerObserver
      */
     public function updated(Customer $customer): void
     {
+        if (! $customer->hasAdvertising()) {
+            return;
+        }
+
         // Check if website was changed and is now populated (skip sandbox customers)
         if ($customer->isDirty('website') && $customer->website && ! $customer->is_sandbox) {
             Log::info('Customer website updated - dispatching scrape job', [

@@ -134,6 +134,10 @@ class GenerateFirstCampaign implements ShouldQueue
 
             $brief = $this->decode($response['text'] ?? '');
 
+            if (! Customer::advertisingEnabledFor($this->customer->id)) {
+                return;
+            }
+
             if ($brief === null) {
                 Log::warning('GenerateFirstCampaign: model returned nothing usable', [
                     'customer_id' => $this->customer->id,
@@ -181,6 +185,10 @@ class GenerateFirstCampaign implements ShouldQueue
     private function sendCrawlCompletedFallback(): void
     {
         try {
+            if (! Customer::advertisingEnabledFor($this->customer->id)) {
+                return;
+            }
+
             $totalPages = CustomerPage::where('customer_id', $this->customer->id)->count();
 
             foreach ($this->customer->users as $user) {
@@ -203,7 +211,7 @@ class GenerateFirstCampaign implements ShouldQueue
      */
     public static function qualifies(Customer $customer, bool $paidFor = false): bool
     {
-        if (! config('first_campaign.enabled', true)) {
+        if (! config('first_campaign.enabled', true) || ! Customer::advertisingEnabledFor($customer->id)) {
             return false;
         }
 

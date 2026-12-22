@@ -39,6 +39,8 @@ class HandleInertiaRequests extends Middleware
         $activeCustomerId = $request->session()->get('active_customer_id');
         $activeCustomer = $user ? $user->customers()->find($activeCustomerId) : null;
 
+        $request->attributes->set('activeBusiness', $activeCustomer);
+        $agentOnly = $activeCustomer && ! $activeCustomer->hasAdvertising();
         $tenant = $request->attributes->get('tenant', config('tenants.'.config('tenants.default')));
         $singlePlan = Tenant::singlePlan(Tenant::salesKey($user?->tenant_key, $activeCustomer?->tenant_key, $tenant['key'] ?? null));
         $stripeKey = config('services.stripe.key');
@@ -46,6 +48,8 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'stripePublishableKey' => $user && is_string($stripeKey) && preg_match('/^pk_(?:live|test)_/', $stripeKey) ? $stripeKey : null,
+            'inviteOnly' => \App\Support\AgentSignIn::inviteOnly($request),
+            'agentOperations' => config('agent_work.enabled') && $user?->isFullAdmin(),
             'auth' => [
                 'user' => $user ? [
                     'id' => $user->id,
@@ -63,11 +67,13 @@ class HandleInertiaRequests extends Middleware
                     'customers' => $user->customers->map(function ($customer) {
                         return [
                             'id' => $customer->id,
+                            'uuid' => $customer->uuid,
                             'name' => $customer->name,
                             'role' => $customer->pivot->role,
                         ];
                     }),
                     'active_customer' => $activeCustomer,
+                    'agent_workspace' => $activeCustomer && app(\App\Services\AgentWork\AgentCatalogue::class)->enabledFor($activeCustomer->id),
                 ] : null,
             ],
             'flash' => [
@@ -94,7 +100,8 @@ class HandleInertiaRequests extends Middleware
             // account id that did not own them, so every conversion was
             // silently discarded by Google.
             'conversionTargets' => fn () => \App\Support\ConversionTargets::forClient(),
-            'purchaseTracking' => fn () => $user ? app(\App\Services\OwnSitePurchaseTracking::class)->forBrowser($user, $request) : null,
+            'purchaseTracking' => fn () => $user && ! $agentOnly && ! $request->routeIs('agents.*', 'admin.agents.*')
+                ? app(\App\Services\OwnSitePurchaseTracking::class)->forBrowser($user, $request) : null,
         ];
     }
 }
