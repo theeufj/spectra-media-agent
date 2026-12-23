@@ -28,6 +28,10 @@ final class AgentMcpConnectionTest extends TestCase
 
     private string $client;
 
+    private string $callback = 'https://claude.ai/api/mcp/auth_callback';
+
+    private string $recipient = 'Claude';
+
     private string $verifier;
 
     private static array $keys;
@@ -52,9 +56,9 @@ final class AgentMcpConnectionTest extends TestCase
     {
         $data = $this->postJson('/mcp/register', [
             'client_name' => 'Untrusted label',
-            'redirect_uris' => [Connections::CALLBACK],
+            'redirect_uris' => [$this->callback],
             'token_endpoint_auth_method' => $method,
-        ])->assertCreated()->assertJsonPath('client_name', 'Claude')->json();
+        ])->assertCreated()->assertJsonPath('client_name', $this->recipient)->json();
         $this->client = $data['client_id'];
 
         return $data;
@@ -63,7 +67,7 @@ final class AgentMcpConnectionTest extends TestCase
     private function params(): array
     {
         return [
-            'client_id' => $this->client, 'redirect_uri' => Connections::CALLBACK,
+            'client_id' => $this->client, 'redirect_uri' => $this->callback,
             'response_type' => 'code', 'scope' => Connections::SCOPE, 'state' => 'state-with+symbols=/',
             'resource' => url('/mcp'), 'code_challenge_method' => 'S256',
             'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $this->verifier, true)), '+/', '-_'), '='),
@@ -75,7 +79,7 @@ final class AgentMcpConnectionTest extends TestCase
         $page = $this->actingAs($this->owner)->get('/mcp/authorize?'.http_build_query($this->params()))
             ->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertInertia(fn (Assert $page) => $page->component('Agents/AuthorizeConnection')
-                ->where('client', 'Claude')->has('businesses.0.agents')->missing('businesses.0.id'));
+                ->where('client', $this->recipient)->where('redirectUri', $this->callback)->has('businesses.0.agents')->missing('businesses.0.id'));
 
         return $page->inertiaProps('requestId');
     }
@@ -90,9 +94,10 @@ final class AgentMcpConnectionTest extends TestCase
             'redirect_uri' => 'https://forged.invalid', 'state' => 'replaced',
         ], ['X-Inertia' => 'true'])->assertStatus(409);
         $location = $result->headers->get('X-Inertia-Location');
-        $this->assertStringStartsWith(Connections::CALLBACK.'?', $location);
+        $this->assertStringStartsWith($this->callback.'?', $location);
         parse_str(parse_url($location, PHP_URL_QUERY), $query);
         $this->assertSame($this->params()['state'], $query['state']);
+        $this->assertSame(url('/'), $query['iss']);
 
         return $query['code'];
     }
@@ -100,7 +105,7 @@ final class AgentMcpConnectionTest extends TestCase
     private function exchange(string $code, array $override = []): TestResponse
     {
         return $this->post('/mcp/token', $override + [
-            'client_id' => $this->client, 'redirect_uri' => Connections::CALLBACK,
+            'client_id' => $this->client, 'redirect_uri' => $this->callback,
             'code' => $code, 'grant_type' => 'authorization_code', 'code_verifier' => $this->verifier,
             'resource' => url('/mcp'),
         ]);
@@ -124,6 +129,7 @@ final class AgentMcpConnectionTest extends TestCase
             ->assertUnauthorized()->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", resource_metadata="'.url('/.well-known/oauth-protected-resource/mcp').'"');
         $this->getJson('/.well-known/oauth-protected-resource/mcp')->assertOk()->assertJsonPath('resource', url('/mcp'));
         $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+            ->assertJsonPath('authorization_response_iss_parameter_supported', true)
             ->assertJsonPath('authorization_endpoint', url('/mcp/authorize'))->assertJsonPath('token_endpoint', url('/mcp/token'));
         $this->register();
         $this->actingAs($this->owner)->get(route('agents.workspace', $this->business))
@@ -140,8 +146,47 @@ final class AgentMcpConnectionTest extends TestCase
         $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
     }
 
-    public function test_real_tokens_read_only_selected_agents_history_and_public_reports_without_a_session(): void
+    public function test_generic_clients_register_with_a_callback_identity_and_cannot_swap_recipients(): void
     {
+        $this->actingAs($this->owner);
+        foreach ([
+            'https://assistant.example.org/oauth/complete' => 'assistant.example.org',
+            'http://127.0.0.1:45301/callback' => '127.0.0.1',
+            'http://[::1]:8172/callback' => '[::1]',
+            'http://localhost:3000/return' => 'localhost',
+            'https://chatgpt.com/connector/oauth/specific_123-456' => 'ChatGPT',
+        ] as $callback => $recipient) {
+            $this->callback = $callback;
+            $this->recipient = $recipient;
+            $this->register();
+            $this->get('/mcp/authorize?'.http_build_query(['redirect_uri' => 'https://other.example.org/login'] + $this->params()))
+                ->assertBadRequest();
+            $token = $this->exchange($this->code())->assertOk()->json('access_token');
+            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+            $this->get(route('agents.connections.index', $this->business))
+                ->assertInertia(fn (Assert $page) => $page->where('connections.0.client', $recipient));
+        }
+    }
+
+    public function test_callback_registration_rejects_unsafe_destinations_and_mixed_recipients(): void
+    {
+        foreach ([
+            ['http://assistant.example.com/callback'], ['https://chatgpt.com@evil.example/callback'],
+            ['https://example.com/callback#fragment'], ['https://example.com/callback?state=fake'],
+            ['https://chatgpt.com/something-else'], ['https://*.example.org/callback'],
+            ['https://one.example.com/return', 'https://two.example.com/return'],
+            ['javascript:alert(1)'], [[]],
+        ] as $invalid) {
+            $this->postJson('/mcp/register', ['redirect_uris' => $invalid])
+                ->assertBadRequest()->assertJsonPath('error', 'invalid_redirect_uri');
+        }
+    }
+
+    public function test_chatgpt_reads_only_selected_agents_history_and_public_reports_without_a_session(): void
+    {
+        $this->callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
+        $this->recipient = 'ChatGPT';
+        $this->withHeader('Origin', 'https://chatgpt.com');
         $this->register();
         $hires = $this->business->agentHires()->orderBy('id')->get();
         $hires->first()->forceFill(['status' => 'paused'])->save();
@@ -242,8 +287,8 @@ final class AgentMcpConnectionTest extends TestCase
 
     public function test_denial_is_final_and_untrusted_clients_scopes_and_callback_urls_are_rejected(): void
     {
-        $this->postJson('/mcp/register', ['redirect_uris' => [Connections::CALLBACK.'.invalid']])->assertBadRequest();
-        $this->postJson('/mcp/register', ['redirect_uris' => [Connections::CALLBACK, 'http://localhost/test']])->assertBadRequest();
+        $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback.'.invalid']])->assertBadRequest();
+        $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback, 'http://localhost/test']])->assertBadRequest();
         $this->register();
         $url = '/mcp/authorize?'.http_build_query($this->params());
         $this->get($url)->assertRedirect(route('login'));
@@ -257,7 +302,7 @@ final class AgentMcpConnectionTest extends TestCase
         }
         $id = $this->consent();
         $this->post('/mcp/authorize', ['decision' => 'deny', 'request_id' => $id])
-            ->assertRedirect(Connections::CALLBACK.'?'.http_build_query(['error' => 'access_denied', 'state' => $this->params()['state']]));
+            ->assertRedirect($this->callback.'?'.http_build_query(['error' => 'access_denied', 'state' => $this->params()['state'], 'iss' => url('/')]));
         $this->post('/mcp/authorize', ['decision' => 'allow', 'request_id' => $id])->assertStatus(419);
         $this->assertDatabaseCount('agent_connections', 0);
         $this->assertDatabaseCount('oauth_auth_codes', 0);
@@ -333,7 +378,7 @@ final class AgentMcpConnectionTest extends TestCase
         $code = $this->code();
         $response = $this->post('/mcp/token', [
             'code' => $code, 'grant_type' => 'authorization_code', 'code_verifier' => $this->verifier,
-            'redirect_uri' => Connections::CALLBACK,
+            'redirect_uri' => $this->callback,
         ], ['Authorization' => 'Basic '.base64_encode($client['client_id'].':'.$client['client_secret'])]);
         $response->assertOk()->assertJsonPath('scope', Connections::SCOPE);
     }

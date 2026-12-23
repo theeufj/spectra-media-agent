@@ -25,9 +25,9 @@ final class AgentConnectionController extends Controller
             'workspaceUrl' => route('agents.workspace', $customer),
             'endpoint' => route('mcp.agents'),
             'connections' => AgentConnection::forCustomer($customer)->whereNull('revoked_at')->where('expires_at', '>', now())
-                ->latest('id')->get()->map(fn (AgentConnection $connection) => [
+                ->with('client:id,name')->latest('id')->get()->map(fn (AgentConnection $connection) => [
                     ...$connection->only(['uuid', 'created_at', 'last_used_at', 'expires_at']),
-                    'client' => Connections::CLIENT,
+                    'client' => $connection->client->name ?? 'MCP client',
                     'agents' => array_map($catalogue->name(...), array_values(array_intersect_assoc($connection->assignments, $current))),
                     'revokeUrl' => route('agents.connections.destroy', [$customer, $connection]),
                 ]),

@@ -5,8 +5,9 @@ import AgentLayout from '@/Layouts/AgentLayout';
 import { FIELD, SUBMIT } from '@/Components/Forms';
 import { BUTTON, CHECKBOX, Errors, LINK } from '@/Components/CreativeStudio/StudioControls';
 
-function Consent({ client, businesses, action, requestId }) {
+function Consent({ client, redirectUri, businesses, action, requestId }) {
     const { auth, errors = {} } = usePage().props;
+    const provider = client === 'Claude' ? 'Anthropic' : client === 'ChatGPT' ? 'OpenAI' : null;
     const [businessId, setBusinessId] = useState(businesses.length === 1 ? businesses[0].uuid : '');
     const [selected, setSelected] = useState([]);
     const [pending, setPending] = useState(false);
@@ -32,6 +33,11 @@ function Consent({ client, businesses, action, requestId }) {
         {auth?.user?.email && <p className="mt-2 break-all text-sm text-slate-600">Signed in as {auth.user.email}</p>}
 
         <div className="my-6 space-y-5">
+            <div className={'rounded-xl px-4 py-3 text-sm leading-6 ' + (provider ? 'bg-stone-50' : 'bg-amber-50 text-amber-950')}>
+                <p className="font-semibold">{provider ? provider + ' return address' : 'Unverified app'}</p>
+                <code dir="ltr" className="block break-all text-xs leading-5">{redirectUri}</code>
+                {!provider && <p className="mt-2">Only allow access if you started this connection and recognise the return address above.</p>}
+            </div>
             {!businesses.length ? <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
                 You need to own a business with an assigned agent to connect. Check that you’re signed in with the right account.
             </p> : businesses.length === 1 ? <div className="rounded-xl bg-stone-50 px-4 py-3">
@@ -66,12 +72,12 @@ function Consent({ client, businesses, action, requestId }) {
             </fieldset> : <p role="status" className="text-sm text-slate-600">This business has no agents to share.</p>)}
 
             <div className="space-y-2 break-words text-sm leading-6 text-slate-700">
-                <p>For up to 90 days, Anthropic’s {client} can read the business name and the selected agents’ names, roles,
+                <p>For up to 90 days, {provider && provider + '’s '}{client} can read the business name and the selected agents’ names, roles,
                     status, work history and completed reports, including future reports.</p>
                 <p>Reports may include totals from Google Analytics, Search Console, Tag Manager and other connected tools.
-                    Generated text may reflect your Business Knowledge. Only share reports you’re authorised to send to Anthropic.</p>
-                <p>{client} can’t open source files, see private guidance, run agents, approve work or change your accounts.</p>
-                <p>You can revoke access in Connections at any time. {client} may keep information it has already received.</p>
+                    Generated text may reflect your Business Knowledge. Only share reports you’re authorised to send to {provider || 'this app'}.</p>
+                <p>This connection can’t read credentials, open source files, see private guidance, run agents, approve work or change your accounts.</p>
+                <p>You can revoke access in Connections at any time. The app may keep information it has already received.</p>
             </div>
             <Errors errors={errors} />
         </div>

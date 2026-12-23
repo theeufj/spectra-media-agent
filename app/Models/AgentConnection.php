@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToCustomer;
 use App\Models\Concerns\HasPublicUuid;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Laravel\Passport\Client;
 
 /**
  * @property array<string, string> $assignments Hire UUID to role at the time of consent.
@@ -28,6 +29,12 @@ final class AgentConnection extends Model
             'last_used_at' => 'immutable_datetime',
             'revoked_at' => 'immutable_datetime',
         ];
+    }
+
+    /** @return BelongsTo<Client, $this> */
+    public function client(): BelongsTo
+    {
+        return $this->belongsTo(Client::class, 'client_id');
     }
 
     /** @return BelongsTo<User, $this> */

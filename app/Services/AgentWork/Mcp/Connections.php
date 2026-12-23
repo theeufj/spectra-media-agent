@@ -22,10 +22,6 @@ final readonly class Connections
 {
     public const SCOPE = 'agents:read';
 
-    public const CLIENT = 'Claude';
-
-    public const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
-
     public function __construct(private AgentCatalogue $catalogue, private AgentTools $tools) {}
 
     public function businesses(User $user): array

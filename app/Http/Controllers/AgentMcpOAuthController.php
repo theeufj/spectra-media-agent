@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Services\AgentWork\Mcp\ClientRedirect;
 use App\Services\AgentWork\Mcp\Connections;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,6 +39,7 @@ final class AgentMcpOAuthController extends Controller
     {
         return response()->json([
             'issuer' => url('/'),
+            'authorization_response_iss_parameter_supported' => true,
             'authorization_endpoint' => route('agents.mcp.authorize'),
             'registration_endpoint' => route('mcp.register'),
             'token_endpoint' => route('mcp.token'),
@@ -52,7 +54,9 @@ final class AgentMcpOAuthController extends Controller
     public function register(Request $request, ClientRepository $clients): JsonResponse
     {
         // Do not trust app names, links or domain prefixes supplied by a client.
-        if (! $request->isJson() || $request->json('redirect_uris') !== [Connections::CALLBACK]) {
+        $uris = $request->json('redirect_uris');
+        $name = ClientRedirect::registrationName($uris);
+        if (! $request->isJson() || ! $name) {
             return $this->error('invalid_redirect_uri');
         }
         $method = $request->json('token_endpoint_auth_method', 'none');
@@ -64,13 +68,13 @@ final class AgentMcpOAuthController extends Controller
             return $this->error('invalid_client_metadata');
         }
         $client = $clients->createAuthorizationCodeGrantClient(
-            Connections::CLIENT, [Connections::CALLBACK], confidential: $method !== 'none',
+            $name, $uris, confidential: $method !== 'none',
         );
 
         return response()->json([
-            'client_id' => $client->id, 'client_name' => Connections::CLIENT,
+            'client_id' => $client->id, 'client_name' => $name,
             'token_endpoint_auth_method' => $method, 'grant_types' => $client->grant_types,
-            'response_types' => ['code'], 'redirect_uris' => [Connections::CALLBACK],
+            'response_types' => ['code'], 'redirect_uris' => $uris,
             'scope' => Connections::SCOPE,
             ...($client->plainSecret ? ['client_secret' => $client->plainSecret, 'client_secret_expires_at' => 0] : []),
         ], 201);
@@ -86,7 +90,8 @@ final class AgentMcpOAuthController extends Controller
         if (! $this->validScope($params['scope'] ?? null)) {
             return $this->error('invalid_scope');
         }
-        if (($params['redirect_uri'] ?? null) !== Connections::CALLBACK || ($params['response_type'] ?? null) !== 'code'
+        $name = ClientRedirect::name($params['redirect_uri'] ?? null);
+        if (! $name || ($params['response_type'] ?? null) !== 'code'
             || ($params['code_challenge_method'] ?? null) !== 'S256' || ! is_string($params['code_challenge'] ?? null)
             || ! preg_match('/^[a-zA-Z0-9_-]{43}$/D', $params['code_challenge'])
             || ! is_string($params['client_id'] ?? null) || ! Str::isUuid($params['client_id'])
@@ -106,7 +111,8 @@ final class AgentMcpOAuthController extends Controller
         Inertia::encryptHistory();
 
         return Inertia::render('Agents/AuthorizeConnection', [
-            'requestId' => $id, 'action' => route('agents.mcp.decide'), 'client' => Connections::CLIENT,
+            'requestId' => $id, 'action' => route('agents.mcp.decide'), 'client' => $name,
+            'redirectUri' => $params['redirect_uri'],
             'businesses' => $connections->businesses($request->user()),
         ]);
     }
@@ -121,7 +127,9 @@ final class AgentMcpOAuthController extends Controller
         $request->session()->forget('agent_mcp_consent');
         $params = $pending['params'];
         if ($request->input('decision') === 'deny') {
-            return Inertia::location(Connections::CALLBACK.'?'.http_build_query(['error' => 'access_denied', 'state' => $params['state']]));
+            return Inertia::location($params['redirect_uri'].'?'.http_build_query([
+                'error' => 'access_denied', 'state' => $params['state'], 'iss' => url('/'),
+            ]));
         }
 
         $input = $request->validate([
@@ -141,7 +149,8 @@ final class AgentMcpOAuthController extends Controller
                 $location = $server->completeAuthorizationRequest($auth, $response)->getHeaderLine('Location');
                 Log::info('Agent connection approved', ['connection' => $grant->uuid, 'count' => count($grant->assignments)]);
 
-                return $location;
+                // RFC 9207 binds the callback to the issuer advertised at discovery.
+                return $location.'&'.http_build_query(['iss' => url('/')]);
             });
         } catch (OAuthServerException $e) {
             return $this->error($e->getErrorType());
@@ -196,7 +205,7 @@ final class AgentMcpOAuthController extends Controller
 
     private function validResource(mixed $target): bool
     {
-        // Some Claude versions omit the resource. These tokens have only
+        // Some clients omit the resource. These tokens have only
         // one possible audience and no other application route accepts them.
         return $target === null || $target === route('mcp.agents');
     }

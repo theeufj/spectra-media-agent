@@ -34,6 +34,23 @@ final class AgentTool extends Tool
         $this->description = $description;
     }
 
+    /**
+     * @return array{
+     *     name: string, title?: string|null, description?: string|null, inputSchema?: array<string, mixed>,
+     *     outputSchema?: array<string, mixed>, annotations?: array<string, mixed>, _meta: array<string, mixed>,
+     *     securitySchemes: list<array{type: string, scopes: list<string>}>
+     * }
+     */
+    public function toArray(): array
+    {
+        $descriptor = parent::toArray();
+        $descriptor['securitySchemes'] = [['type' => 'oauth2', 'scopes' => [Connections::SCOPE]]];
+        // Some MCP clients read the OAuth declaration only from _meta.
+        $descriptor['_meta']['securitySchemes'] = $descriptor['securitySchemes'];
+
+        return $descriptor;
+    }
+
     public function schema(JsonSchema $schema): array
     {
         if ($this->name === 'list_agents') {
@@ -56,6 +73,24 @@ final class AgentTool extends Tool
         if (! $grant instanceof AgentConnection || ! $grant->customer) {
             return Response::error('Connect a business first.');
         }
+
+        $response = null;
+        try {
+            $response = $this->read($grant, $request, $connections, $reader);
+
+            return $response;
+        } finally {
+            // Only successful reads have a structured result. Never log caller input or report contents.
+            $result = $response instanceof ResponseFactory ? $response->getStructuredContent() : null;
+            Log::info('Agent connector read completed', [
+                'connection' => $grant->uuid, 'tool' => $this->name,
+                'role' => $result['agent']['role'] ?? null, 'success' => $result !== null,
+            ]);
+        }
+    }
+
+    private function read(AgentConnection $grant, Request $request, Connections $connections, AgentReader $reader): Response|ResponseFactory
+    {
         // Never accept a workspace, user, server method or arbitrary query from the caller.
         $rules = $this->name === 'list_agents' ? [] : ['agent_uuid' => 'required|uuid'];
         $rules += match ($this->name) {
@@ -64,7 +99,6 @@ final class AgentTool extends Tool
             default => [],
         };
 
-        Log::info('Agent connector read requested', ['connection' => $grant->uuid, 'tool' => $this->name]);
         if (array_diff_key($request->all(), $rules)) {
             return Response::error('Unexpected input. Use the listed tool parameters only.');
         }

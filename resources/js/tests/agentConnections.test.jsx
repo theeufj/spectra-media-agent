@@ -16,7 +16,10 @@ const agents = ['SEO Auditor', 'Tag Manager', 'Conversion Manager', 'Reporting A
     .map((name, index) => ({ uuid: 'hire-' + index, name, status: index === 0 ? 'paused' : 'active' }));
 const business = { uuid: 'one', name: 'City Cycles', website: 'https://example.org', agents };
 const second = { uuid: 'two', name: 'River Park', agents: [{ ...agents[1], uuid: 'river-tag' }] };
-const consent = { businesses: [business], action: '/authorize', client: 'Claude', requestId: 'unique-request' };
+const consent = {
+    businesses: [business], action: '/authorize', client: 'Claude',
+    redirectUri: 'https://claude.ai/api/mcp/auth_callback', requestId: 'unique-request',
+};
 const setup = { business, workspaceUrl: '/workspace', endpoint: 'https://example.org/mcp', connections: [] };
 const button = (name) => screen.getByRole('button', { name });
 const click = (name) => fireEvent.click(button(name));
@@ -47,11 +50,14 @@ describe('Agent connections', () => {
         expect(link()).toBeNull();
     });
 
-    it('offers the exact MCP URL and a refresh after connecting in Claude', async () => {
+    it('offers one MCP URL and refresh for ChatGPT, Claude and other compatible clients', async () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal('navigator', { clipboard: { writeText } });
         render(<Connections {...setup} />);
         expect(screen.getByRole('link', { name: business.name })).toHaveAttribute('href', '/workspace');
+        expect(screen.getByRole('link', { name: 'ChatGPT Plugins' })).toHaveAttribute('href', 'https://chatgpt.com/plugins');
+        expect(screen.getByRole('link', { name: 'Claude Connectors' })).toHaveAttribute('href', 'https://claude.ai/customize/connectors');
+        expect(screen.getByText(/Streamable HTTP and OAuth/)).toBeVisible();
         expect(screen.getByText('Automatic registration (DCR)')).toBeVisible();
         expect(screen.getByText(/No connections to show/)).toBeVisible();
         click('Copy URL');
@@ -72,12 +78,12 @@ describe('Agent connections', () => {
 
     it('requires confirmation and revokes only the selected connection', async () => {
         const entry = { uuid: 'a', client: 'Claude', agents: ['SEO Auditor'], created_at: '2026-03-01T12:00:00Z', revokeUrl: '/revoke/a' };
-        render(<Connections {...setup} connections={[entry, { ...entry, uuid: 'b', agents: ['Tag Manager'], revokeUrl: '/revoke/b' }]} />);
+        render(<Connections {...setup} connections={[entry, { ...entry, client: 'other.example', uuid: 'b', agents: ['Tag Manager'], revokeUrl: '/revoke/b' }]} />);
         const item = screen.getByText('Tag Manager').closest('li');
         expect(within(item).getByText('Not used yet')).toBeVisible();
         fireEvent.click(within(item).getByRole('button', { name: 'Revoke' }));
         const dialog = within(await screen.findByRole('dialog'));
-        expect(dialog.getByText(/already received/)).toBeVisible();
+        expect(dialog.getByText(/already received/)).toHaveTextContent('other.example');
         expect(dialog.getByText('Tag Manager')).toBeVisible();
         expect(dialog.queryByText('SEO Auditor')).toBeNull();
         expect(router.delete).not.toHaveBeenCalled();
@@ -87,7 +93,27 @@ describe('Agent connections', () => {
     });
 });
 
-describe('Claude consent', () => {
+describe('MCP consent', () => {
+    it('shows the ChatGPT return address and names the correct recipient', () => {
+        const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
+        render(<AuthorizeConnection {...consent} client="ChatGPT" redirectUri={redirectUri} />);
+        expect(screen.getByRole('heading', { name: 'Connect ChatGPT to SiteToSpend?' })).toBeVisible();
+        expect(screen.getByText(redirectUri)).toBeVisible();
+        expect(screen.getByText(/90 days, OpenAI’s ChatGPT/)).toBeVisible();
+        expect(screen.queryByText(/Anthropic/)).toBeNull();
+        expect(button(allow)).toBeDisabled();
+    });
+
+    it('warns about unverified apps and displays their exact return address as plain text', () => {
+        const redirectUri = 'https://chatgpt.com.example.net/callback';
+        render(<AuthorizeConnection {...consent} client="chatgpt.com.example.net" redirectUri={redirectUri} />);
+        expect(screen.getByText('Unverified app')).toBeVisible();
+        expect(screen.getByText(redirectUri).closest('a')).toBeNull();
+        expect(screen.getByText(/90 days, chatgpt.com.example.net/)).toBeVisible();
+        expect(screen.queryByText(/Anthropic|OpenAI/)).toBeNull();
+        expect(button(allow)).toBeDisabled();
+    });
+
     it('requires explicit selection, including for paused assignments, and explains report sharing', () => {
         render(<AuthorizeConnection {...consent} />);
         expect(screen.getByText(/owner@example.com/)).toBeVisible();

@@ -4,7 +4,7 @@ Site to Spend staff invite a business by email and choose its agents. The owner 
 
 Staff handle invoicing separately. Assigning an agent stores operator-managed access. It creates no Stripe customer, subscription, paid period, ad account, credit or campaign. Ordinary checks produce reports or drafts. The only live change available is a separately approved pause or restoration of an identical GA4 tag in a bound GTM container. These agents do not publish ads, edit website content or change budgets.
 
-Owners can also [connect Claude to read selected agents, reports and history](agent-mcp.md).
+Owners can also [connect ChatGPT, Claude or another compatible MCP client to read selected agents, reports and history](agent-mcp.md).
 
 ## Enable the portal
 

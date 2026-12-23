@@ -7,7 +7,7 @@ import { BUTTON, Errors, LINK, StudioDialog } from '@/Components/CreativeStudio/
 const PANEL = 'min-w-0 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6';
 const date = (value) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-function ClaudeSetup({ endpoint }) {
+function ConnectionSetup({ endpoint }) {
     const url = useRef(null);
     const [status, setStatus] = useState('');
 
@@ -23,9 +23,10 @@ function ClaudeSetup({ endpoint }) {
     }
 
     return <section className={PANEL}>
-        <h2 className="text-xl font-semibold tracking-tight">Connect Claude</h2>
+        <h2 className="text-xl font-semibold tracking-tight">Connect an AI app</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-            Ask Claude to summarise recent reports or compare findings across agents. You choose which agents to share. Reports can include metrics from your connected tools.
+            Ask ChatGPT, Claude or another compatible app to summarise reports or compare findings across agents.
+            You choose which agents to share. Reports can include metrics from your connected tools.
         </p>
         <div className="my-5 rounded-xl bg-stone-50 px-2 py-4 sm:px-4">
             <label htmlFor="mcp-url" className="block text-sm font-semibold">MCP server URL</label>
@@ -39,18 +40,31 @@ function ClaudeSetup({ endpoint }) {
             {status && <p role="status" className="mt-2 text-sm text-slate-700">{status}</p>}
         </div>
         <ol className="ml-5 list-decimal space-y-3 text-sm leading-6 text-slate-700 marker:font-semibold marker:text-brand-darker">
-            <li>In Claude, open <strong>Connectors</strong> and add a custom connector. Paste the server URL above.</li>
-            <li>Choose <strong>OAuth</strong> and <strong>Automatic registration (DCR)</strong>, then add the connector.</li>
-            <li>Select <strong>Connect</strong>. Sign in to SiteToSpend, choose one business and its agents, then allow read-only access.</li>
+            <li>In your AI app, add a remote MCP server called <strong>SiteToSpend</strong> and paste the URL above.
+                <ul className="mt-2 space-y-2">
+                    <li>
+                        <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-brand-darker hover:underline">
+                            ChatGPT Plugins <ArrowTopRightOnSquareIcon className="h-4 w-4" />
+                        </a>
+                        {' '}→ <strong>+</strong> → Add custom MCP server
+                    </li>
+                    <li>
+                        <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-brand-darker hover:underline">
+                            Claude Connectors <ArrowTopRightOnSquareIcon className="h-4 w-4" />
+                        </a>
+                        {' '}→ Add custom connector
+                    </li>
+                </ul>
+            </li>
+            <li>Choose <strong>OAuth</strong> and, if prompted, <strong>Automatic registration (DCR)</strong>. Create the connection.</li>
+            <li>Sign in to SiteToSpend. Check the app’s return address, choose one business and its agents, then allow read-only access.</li>
+            <li>Enable SiteToSpend in a new chat and ask “Which agents are available, and what did they report most recently?”</li>
         </ol>
-        <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer"
-            className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-brand-dark px-4 text-sm font-semibold text-white hover:bg-brand-darker">
-            Open Claude connectors <ArrowTopRightOnSquareIcon className="h-4 w-4" />
-        </a>
         <p className="mt-4 text-xs leading-5 text-slate-600">
-            On Team or Enterprise, ask your organisation owner to add the web connector first.{' '}
-            <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp"
-                target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-darker hover:underline">Claude setup guide</a>
+            Your app needs remote MCP over Streamable HTTP and OAuth with dynamic client registration.
+            Your organisation may need to enable custom connections.
         </p>
     </section>;
 }
@@ -100,7 +114,7 @@ export default function Connections({ business, workspaceUrl, endpoint, connecti
             </header>
             {flash.success && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{flash.success}</p>}
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-                <ClaudeSetup endpoint={endpoint} />
+                <ConnectionSetup endpoint={endpoint} />
                 <section className={PANEL}>
                     <div className="flex flex-wrap items-center justify-between gap-x-2">
                         <h2 className="text-xl font-semibold tracking-tight" aria-live="polite">Approved connections · {connections.length}</h2>
@@ -111,7 +125,7 @@ export default function Connections({ business, workspaceUrl, endpoint, connecti
                     {!connections.length ? <div className="mt-5 rounded-xl border border-dashed border-stone-300 p-6 text-center">
                         <LinkIcon className="mx-auto h-7 w-7 text-brand-darker" />
                         <p className="mt-3 break-words text-sm leading-6 text-slate-600">
-                            No connections to show for {business.name}. Select Refresh after connecting in Claude.
+                            No connections to show for {business.name}. Select Refresh after connecting in your app.
                         </p>
                     </div> : <ul className="mt-4 divide-y divide-stone-200 border-t border-stone-200">
                         {connections.map((entry) => <li key={entry.uuid} className="break-words py-4 text-sm last:pb-0">
