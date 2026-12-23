@@ -6,6 +6,8 @@ use App\Models\Customer;
 use App\Rules\SafePublicUrl;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\GoogleToolReader;
 use App\Services\AgentWork\ToolInsights;
 use App\Services\AgentWork\WorkUnavailable;
 use Illuminate\Http\RedirectResponse;
@@ -71,6 +73,12 @@ final class AgentToolsController extends Controller
                 }
                 $credentials = ['token' => $token];
                 break;
+            case 'microsoft_ads':
+                $account = AgentTools::managedMicrosoftAccount($customer);
+                abort_unless($account && $request->input('account') === $account, 404);
+                $id = $account;
+                $name = 'Microsoft Advertising '.$customer->microsoft_ads_account_id;
+                break;
             case 'google_ads':
                 $account = AgentTools::managedAccount($customer);
                 abort_unless($account && $request->input('account') === $account, 404);
@@ -106,6 +114,33 @@ final class AgentToolsController extends Controller
         $this->tools->grant($user, $customer, $tool, $id, $name, $credentials);
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Access saved for the listed agents.');
+    }
+
+    public function refresh(Request $request, Customer $customer, string $tool, AgentWork $work): RedirectResponse
+    {
+        abort_unless(in_array($tool, ['ga4', 'gtm', 'search_console', 'google_ads', 'microsoft_ads', 'clarity', 'hubspot'], true), 404);
+        $user = $request->user();
+        $count = DB::transaction(function () use ($customer, $tool, $user, $work) {
+            $business = Customer::lockForUpdate()->findOrFail($customer->id);
+            $this->tools->requireTool($user, $business, $tool);
+            $started = 0;
+            foreach ($this->tools->invitedHires($business)->where('status', 'active')->orderBy('id')->lockForUpdate()->get() as $hire) {
+                $grants = $this->tools->forHire($hire, $business);
+                if (! isset($grants[$tool]) || ! $this->tools->current($hire, $business) || ! GoogleToolReader::currentClient($grants[$tool])) {
+                    continue;
+                }
+                if ($work->refreshInvitation($hire, $user)) {
+                    $started++;
+                }
+            }
+
+            return $started;
+        });
+        if (! $count) {
+            throw ValidationException::withMessages(['refresh' => 'No import started. Check access, active assignments and any runs already in progress.']);
+        }
+
+        return back()->with('success', $count === 1 ? 'One agent is importing fresh data.' : "$count agents are importing fresh data.");
     }
 
     public function disconnect(Request $request, Customer $customer, string $tool): RedirectResponse

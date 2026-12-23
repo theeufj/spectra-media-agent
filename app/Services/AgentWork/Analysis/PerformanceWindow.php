@@ -68,7 +68,11 @@ final readonly class PerformanceWindow
             if ($end->isAfter($today)) {
                 throw new WorkUnavailable('future_performance', 'Remove dates after today in the business time zone and run again.');
             }
-            $source = 'Saved CSV, in the supplied currency.';
+            $source = match ($hire->settings['performance_source'] ?? null) {
+                'google_ads' => 'Imported from Google Ads in the account currency.',
+                'microsoft_ads' => 'Imported from Microsoft Advertising in the account currency. Reporting days use UTC.',
+                default => 'Saved CSV, in the supplied currency.',
+            };
         } else {
             $end = $today->subDay();
             $customer = Customer::findOrFail($hire->customer_id);

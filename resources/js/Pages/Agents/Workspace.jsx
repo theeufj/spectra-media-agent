@@ -302,7 +302,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
         if (operator && enabled && sourceToken) return 'sources';
-        if (showTools && (!business.website || choices || !tools.some((tool) => tool.current) || hires.some((hire) => hire.status === 'pending') || errors.google_access)) return 'tools';
+        if (showTools && (!business.website || choices || !tools.some((tool) => tool.current) || hires.some((hire) => hire.status === 'pending') || errors.google_access || errors.hubspot_access)) return 'tools';
         return 'work';
     });
     const [chosen, setChosen] = useState(() => hires.find((hire) =>

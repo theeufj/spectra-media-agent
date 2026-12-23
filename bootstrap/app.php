@@ -126,10 +126,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
                     $request->is('businesses/*/agents/studio', 'businesses/*/agents/studio/*') => '/businesses/[redacted]/agents/studio',
                     $request->is('businesses/*/agents/knowledge', 'businesses/*/agents/knowledge/*') => '/businesses/[redacted]/agents/knowledge',
                     $request->is('auth/google/callback') => '/auth/google/callback',
+                    $request->is('auth/hubspot/callback') => '/auth/hubspot/callback',
                     default => null,
                 };
                 $referer = (string) $request->header('referer');
-                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback');
+                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback');
 
                 \App\Models\ExceptionLog::create([
                     'type' => get_class($e),

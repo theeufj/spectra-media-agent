@@ -34,6 +34,16 @@ class RivalWebsiteEvidenceTest extends TestCase
         $this->assertSame(['Outlook', 'sales', 'AI'], $evidence->terms('www.Example.org', 'AI sales agent for Outlook', 8));
     }
 
+    public function test_suggestions_keep_the_checked_canonical_url_without_tracking_values_or_fragments(): void
+    {
+        $fetcher = $this->createMock(PublicWebsiteFetcher::class);
+        $fetcher->expects($this->once())->method('getForInsights')
+            ->willReturn($this->page('<h1>Bicycle repairs</h1>', 'https://www.example.org/au/?tracking=hidden#fragment'));
+
+        $this->assertSame(['terms' => ['Bicycle', 'repair'], 'url' => 'https://www.example.org/au/'],
+            (new RivalWebsiteEvidence($fetcher))->inspect('example.org', 'Bicycle repair', 2));
+    }
+
     public function test_singular_and_plural_spellings_are_matched_without_reusing_a_previous_response(): void
     {
         $fetcher = $this->createMock(PublicWebsiteFetcher::class);

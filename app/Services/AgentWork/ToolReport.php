@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Services\AgentWork\Analysis\PerformanceWindow;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\GoogleAds\AgentAdPerformance;
+use App\Services\MicrosoftAds\AgentAdPerformance as MicrosoftAdPerformance;
 use Carbon\CarbonImmutable;
 
 /** Resolve the specific resources approved for a hire; never persist raw responses in work history. */
@@ -71,14 +72,22 @@ final class ToolReport
                         $metric('Clarity sessions (72h)', $this->insights->clarity($grant->credentials['token']));
                         break;
                     case 'hubspot':
-                        $metric('HubSpot won deals', $this->insights->hubspot($grant->credentials['token'], $hire->timezone));
+                        $metric('HubSpot won deals', $this->insights->hubspot(app(HubSpotAccess::class)->token($grant), $hire->timezone));
                         break;
+                    case 'microsoft_ads':
                     case 'google_ads':
-                        if (! isset($grants['performance'])) {
-                            $inputs['performance_csv'] = (new AgentAdPerformance($business))->export($grant);
-                        }
+                        // Fetch from exactly one managed source. An old CSV must not
+                        // silently replace a failing live import or change currency.
+                        $inputs['performance_csv'] = $tool === 'microsoft_ads'
+                            ? (new MicrosoftAdPerformance($business))->export($grant)
+                            : (new AgentAdPerformance($business))->export($grant);
+                        $inputs['performance_source'] = $tool;
                         break;
                     case 'performance':
+                        if (! isset($grants['google_ads']) && ! isset($grants['microsoft_ads'])) {
+                            $inputs += $grant->credentials;
+                        }
+                        break;
                     case 'events':
                     case 'brief':
                     case 'budget':
@@ -101,7 +110,7 @@ final class ToolReport
             default => false,
         };
         if ($hire->role === 'paid_media_manager' && ! isset($inputs['performance_csv'])) {
-            throw new WorkUnavailable('missing_spend', 'Ad performance is unavailable. Check the managed account or share a daily performance export.');
+            throw new WorkUnavailable('missing_spend', 'Ad performance is unavailable. Check the linked account and refresh the import.');
         }
         if ($analyticsOnly) {
             if (! $metrics) {
@@ -109,7 +118,7 @@ final class ToolReport
             }
             $report = ['title' => $hire->role === 'conversion_manager' ? 'Conversion signals' : 'Weekly performance report',
                 'summary' => $hire->role === 'conversion_manager'
-                    ? 'These totals are separate signals. Share anonymous event references to reconcile individual bookings.'
+                    ? 'These totals are separate signals. Sessions alone do not establish conversions. Anonymous event references are optional for matching individual bookings.'
                     : 'Each tool counts activity independently. Ad spend and cost per conversion require a managed account or performance export.',
                 'metrics' => [], 'findings' => []];
         } else {
@@ -119,6 +128,9 @@ final class ToolReport
             $window = PerformanceWindow::forHire($context);
             $metric('Ad clicks ('.$window->period.')', array_sum(array_column($window->days, 'clicks')));
             $metric('Ad conversions', array_sum(array_column($window->days, 'conversions')));
+        }
+        if (isset($grants['events']) && (isset($grants['hubspot']) || isset($grants['ga4']) || isset($grants['clarity']))) {
+            $report['summary'] .= ' Individual reference matches use the saved export only. Live totals are separate signals.';
         }
         if (isset($traffic) || isset($search) || isset($grants['hubspot'])) {
             $report['summary'] .= " Analytics, search and CRM totals cover {$start} to {$end} where available.";

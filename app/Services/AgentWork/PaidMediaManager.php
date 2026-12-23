@@ -26,6 +26,13 @@ final class PaidMediaManager implements RunnableAgent
     public function run(AgentHire $hire, AgentWorkItem $item): array
     {
         $window = PerformanceWindow::forHire($hire);
+        if (! isset($hire->settings['daily_budget']) && isset($hire->settings['performance_source'])) {
+            $report = (new ReportingAnalyst)->run($hire, $item);
+            $report['title'] = 'Paid media performance review';
+            $report['summary'] .= ' Add a daily target for budget pacing. No spending limits were changed.';
+
+            return $report;
+        }
         $daily = PerformanceWindow::cents($hire->settings['daily_budget']);
         $plan = count($window->days) * $daily;
         $spend = array_sum(array_column($window->days, 'spend'));
