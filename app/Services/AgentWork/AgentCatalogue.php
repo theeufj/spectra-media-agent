@@ -11,7 +11,7 @@ final class AgentCatalogue
     private const DESCRIPTIONS = [
         'seo_auditor' => 'Audit approved pages, prioritise technical issues and retest fixes.',
         'tag_manager' => 'Check tag installation, test event triggers and review duplicate GTM tags.',
-        'conversion_manager' => 'Match confirmed conversions to recorded events and find missing or duplicate entries.',
+        'conversion_manager' => 'Locate GA4 funnel losses, check Clarity friction and reconcile confirmed conversions with recorded events.',
         'reporting_analyst' => 'Compare weekly or monthly performance with confirmed sales and highlight missing figures.',
         'paid_media_manager' => 'Check spend against a daily budget and flag changes in efficiency.',
         'competitor_analyst' => 'Compare two public pages and track changes to the competing offer.',

@@ -5,16 +5,15 @@ namespace App\Services\AgentWork;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Services\AgentWork\Analysis\ManagedAdSignals;
 use App\Services\AgentWork\Analysis\PerformanceWindow;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
-use App\Services\GoogleAds\AgentAdPerformance;
-use App\Services\MicrosoftAds\AgentAdPerformance as MicrosoftAdPerformance;
 use Carbon\CarbonImmutable;
 
 /** Resolve the specific resources approved for a hire; never persist raw responses in work history. */
 final class ToolReport
 {
-    public function __construct(private AgentTools $tools, private GoogleToolReader $google, private ToolInsights $insights) {}
+    public function __construct(private AgentTools $tools, private GoogleToolReader $google, private ToolInsights $insights, private SharedToolRead $shared, private ManagedAdRead $ads) {}
 
     public function run(RunnableAgent $role, AgentHire $hire, AgentWorkItem $item): array
     {
@@ -31,17 +30,56 @@ final class ToolReport
         $end = $today->subDay()->toDateString();
         $findings = $metrics = [];
         $inputs = [];
+        $bothAccounts = isset($grants['google_ads'], $grants['microsoft_ads']);
+        $spendRole = in_array($hire->role, ['reporting_analyst', 'paid_media_manager'], true);
+        $hasSpend = $hasClarity = false;
+        // Read the role's primary source first on a cold cache. Preserve the
+        // existing order for standard grants and the identity check above.
+        if (array_any($grants, fn ($grant) => ($grant->credentials['insights'] ?? false) === true)) {
+            $priority = match ($hire->role) {
+                'paid_media_manager', 'reporting_analyst' => ['google_ads', 'microsoft_ads', 'ga4', 'hubspot', 'clarity'],
+                'tag_manager' => ['gtm', 'ga4'],
+                'seo_auditor' => ['search_console', 'ga4'],
+                default => ['ga4', 'clarity', 'hubspot'],
+            };
+            $grants = array_replace(array_intersect_key(array_flip($priority), $grants), $grants);
+        }
+        $period = $end.':'.$hire->timezone;
+        $merge = static function (array $signals) use (&$metrics, &$findings): void {
+            array_push($metrics, ...$signals['metrics']);
+            array_push($findings, ...$signals['findings']);
+        };
         $metric = static function (string $label, string|int|float $value) use (&$metrics) {
             $metrics[] = ['label' => $label, 'value' => (string) $value];
         };
         foreach ($grants as $tool => $grant) {
             try {
-                if (! $grant->newQuery()->forCustomer($business)->whereKey($grant->id)->exists()) {
+                if (! GoogleToolReader::currentClient($grant) || ! $grant->newQuery()->forCustomer($business)->whereKey($grant->id)->exists()) {
                     throw new WorkUnavailable('revoked', 'Access has been removed.');
+                }
+                $expanded = ($grant->credentials['insights'] ?? false) === true;
+                if ($item->started_at && self::outOfTime($hire->role, $tool, now()->diffInSeconds($item->started_at, absolute: true))) {
+                    $findings[] = ['severity' => 'warning', 'title' => 'Import deferred · '.str_replace('_', ' ', $tool),
+                        'detail' => 'Earlier imports took longer than expected. This source is missing from the report.',
+                        'recommendation' => 'Refresh the source to request another report.'];
+
+                    continue;
                 }
                 switch ($tool) {
                     case 'ga4':
-                        $traffic = $this->google->ga4($grant, $start, $end);
+                        $funnel = $grant->credentials['funnel'] ?? null;
+                        if ($expanded && $funnel) {
+                            try {
+                                $journey = $this->shared->read($grant, $period.':'.$funnel,
+                                    fn () => $this->google->conversionReport($grant, $start, $end, $funnel));
+                                $merge($journey);
+                            } catch (WorkUnavailable) {
+                                $findings[] = ['severity' => 'warning', 'title' => 'GA4 funnel unavailable',
+                                    'detail' => 'The ordered funnel could not be read. No drop-off was inferred.',
+                                    'recommendation' => 'Check access to GA4 funnel reports and retry.'];
+                            }
+                        }
+                        $traffic = $this->shared->read($grant, $period, fn () => $this->google->ga4($grant, $start, $end));
                         $metric('GA4 sessions', $traffic['sessions']);
                         $metric('GA4 users', $traffic['users']);
                         $metric('GA4 key events', $traffic['key_events']);
@@ -50,17 +88,20 @@ final class ToolReport
                                 'detail' => 'GA4 reported sessions but no key events during the period.',
                                 'recommendation' => 'Check key event definitions and consent before interpreting this as lost sales.'];
                         }
+                        if (isset($traffic['prior'])) {
+                            $findings[] = self::trafficChange($traffic);
+                        }
                         break;
                     case 'search_console':
-                        $search = $this->google->searchConsole($grant, $start, $end);
+                        $search = $this->shared->read($grant, $period, fn () => $this->google->searchConsole($grant, $start, $end));
                         $metric('Search clicks', $search['clicks']);
                         $metric('Search impressions', $search['impressions']);
                         $metric('Search click rate', $search['ctr_percent'].'%');
                         $metric('Average position', $search['average_position']);
                         break;
                     case 'gtm':
-                        $gtm = $this->google->gtm($grant);
-                        if (isset($gtm['public_id'])) {
+                        $gtm = $this->shared->read($grant, $period, fn () => $this->google->gtm($grant));
+                        if ($hire->role === 'tag_manager' && isset($gtm['public_id'])) {
                             $inputs['container_id'] = $gtm['public_id'];
                         }
                         $metric('Live GTM version', $gtm['version']);
@@ -69,19 +110,30 @@ final class ToolReport
                         $metric('GTM triggers', $gtm['triggers']);
                         break;
                     case 'clarity':
-                        $metric('Clarity sessions (72h)', $this->insights->clarity($grant->credentials['token']));
+                        if ($expanded) {
+                            $clarity = $this->insights->clarityReport($grant->credentials['token'], $grant->id);
+                            $merge($clarity);
+                        } else {
+                            $metric('Clarity sessions (72h)', $this->insights->clarity($grant->credentials['token']));
+                        }
+                        $hasClarity = true;
                         break;
                     case 'hubspot':
-                        $metric('HubSpot won deals', $this->insights->hubspot(app(HubSpotAccess::class)->token($grant), $hire->timezone));
+                        $won = $this->shared->read($grant, $period, fn () => $this->insights->hubspot(app(HubSpotAccess::class)->token($grant), $hire->timezone));
+                        $metric('HubSpot won deals', $won);
                         break;
                     case 'microsoft_ads':
                     case 'google_ads':
-                        // Fetch from exactly one managed source. An old CSV must not
-                        // silently replace a failing live import or change currency.
-                        $inputs['performance_csv'] = $tool === 'microsoft_ads'
-                            ? (new MicrosoftAdPerformance($business))->export($grant)
-                            : (new AgentAdPerformance($business))->export($grant);
-                        $inputs['performance_source'] = $tool;
+                        $csv = $this->ads->export($business, $grant, $period);
+                        // An account-specific budget cannot be applied to two accounts,
+                        // even if one provider is temporarily unavailable.
+                        if ($bothAccounts || ($expanded && ! $spendRole)) {
+                            $merge(ManagedAdSignals::forHire($hire, $tool, $csv));
+                        } else {
+                            $inputs['performance_csv'] = $csv;
+                            $inputs['performance_source'] = $tool;
+                        }
+                        $hasSpend = true;
                         break;
                     case 'performance':
                         if (! isset($grants['google_ads']) && ! isset($grants['microsoft_ads'])) {
@@ -109,11 +161,15 @@ final class ToolReport
             'conversion_manager' => ! isset($inputs['events_csv']),
             default => false,
         };
-        if ($hire->role === 'paid_media_manager' && ! isset($inputs['performance_csv'])) {
+        if ($hire->role === 'paid_media_manager' && ! $hasSpend && ! isset($inputs['performance_csv'])) {
             throw new WorkUnavailable('missing_spend', 'Ad performance is unavailable. Check the linked account and refresh the import.');
         }
-        if ($analyticsOnly) {
-            if (! $metrics) {
+        if ($bothAccounts && $spendRole && $hasSpend) {
+            $report = ['title' => $hire->role === 'paid_media_manager' ? 'Paid media performance review' : 'Weekly performance report',
+                'summary' => 'Managed accounts are shown separately. Currencies and reporting days may differ, and both providers can claim the same conversion. A single budget cannot measure pacing across two accounts.',
+                'metrics' => [], 'findings' => []];
+        } elseif ($analyticsOnly) {
+            if (! $hasSpend && ! $hasClarity && ! isset($traffic) && ! isset($won) && empty($journey['metrics'])) {
                 throw new WorkUnavailable('missing_metrics', 'No connected data was available. Check your tool permissions and retry.');
             }
             $report = ['title' => $hire->role === 'conversion_manager' ? 'Conversion signals' : 'Weekly performance report',
@@ -132,11 +188,15 @@ final class ToolReport
         if (isset($grants['events']) && (isset($grants['hubspot']) || isset($grants['ga4']) || isset($grants['clarity']))) {
             $report['summary'] .= ' Individual reference matches use the saved export only. Live totals are separate signals.';
         }
-        if (isset($traffic) || isset($search) || isset($grants['hubspot'])) {
+        if (isset($traffic) || isset($search) || isset($won)) {
             $report['summary'] .= " Analytics, search and CRM totals cover {$start} to {$end} where available.";
         }
         if (isset($gtm)) {
             $report['summary'] .= ' Tag counts reflect the latest live version.';
+        }
+        $priority = self::nextCheck($hire->role, $journey ?? [], $clarity ?? []);
+        if ($priority) {
+            array_unshift($findings, $priority);
         }
         $report['metrics'] = [...$report['metrics'], ...$metrics];
         $report['findings'] = [...$report['findings'], ...$findings];
@@ -148,5 +208,70 @@ final class ToolReport
         }
 
         return $report;
+    }
+
+    /** Reserve time within the 80-second job for the draft, site checks and persistence. */
+    private static function outOfTime(string $role, string $tool, float $elapsed): bool
+    {
+        $allowance = match ($role) {
+            'ad_creative_producer', 'competitor_analyst' => 41,
+            'seo_auditor', 'tag_manager' => 50,
+            default => 65,
+        };
+        $seconds = match ($tool) {
+            'google_ads', 'microsoft_ads' => 35,
+            'ga4' => 23,
+            'hubspot', 'search_console', 'gtm' => 15,
+            'clarity' => 10,
+            default => 0,
+        };
+
+        return $seconds > 0 && $elapsed + $seconds > $allowance;
+    }
+
+    private static function trafficChange(array $traffic): array
+    {
+        $prior = $traffic['prior'];
+        $flat = $traffic['sessions'] > $prior['sessions'] && $traffic['key_events'] <= $prior['key_events'];
+
+        return [
+            'severity' => $flat ? 'warning' : 'info',
+            'title' => $flat ? 'More sessions without more GA4 key events' : 'GA4 traffic compared with the preceding week',
+            'detail' => "Sessions moved from {$prior['sessions']} to {$traffic['sessions']} and key events from {$prior['key_events']} to {$traffic['key_events']}. Key events can repeat within a session.",
+            'recommendation' => $flat
+                ? 'Verify event tracking and consent first. Compare completion by landing page, device and traffic source before increasing spend.'
+                : 'Compare event definitions and confirmed outcomes across both periods before drawing a conclusion about sales.',
+        ];
+    }
+
+    /** The funnel locates a measured loss. Clarity gives a separate hypothesis to test. */
+    private static function nextCheck(string $role, array $journey, array $clarity): ?array
+    {
+        $step = $journey['loss'] ?? null;
+        $friction = $clarity['findings'][0] ?? null;
+        if (($friction['severity'] ?? null) !== 'warning') {
+            $friction = null;
+        }
+        if (! $step && ! $friction) {
+            return null;
+        }
+        $detail = $step ? "The largest measured loss was {$step}." : '';
+        if ($friction) {
+            $detail = trim($detail.' '.$friction['detail']).' This is a site-wide signal. Check the affected pages before linking it to lost conversions.';
+        }
+
+        return [
+            'title' => 'What to check first', 'severity' => 'info', 'detail' => $detail,
+            'recommendation' => match ($role) {
+                'seo_auditor' => 'Compare the top organic landing pages with the search intent they serve. Test whether the first screen answers the query and offers a clear next step.',
+                'tag_manager' => 'Replay the journey in Tag Assistant and GA4 DebugView with consent enabled. Confirm each step fires once and in order before interpreting a loss.',
+                'competitor_analyst' => 'Compare the effort and reassurance around each site’s call to action. Test one change on your site and measure completion. The competitor’s conversion rate is unknown.',
+                'ad_creative_producer' => 'Compare the first ad headline with the landing page promise. Test one draft that names the next action explicitly and compare completed outcomes per click.',
+                'paid_media_manager' => 'Separate paid landing pages by campaign and device. Check confirmed outcomes and tracking before adjusting spend.',
+                'reporting_analyst' => 'Compare traffic mix and completion rates by source across the two weeks. Check confirmed outcomes separately and allow for reporting delays.',
+                default => $step ? 'Verify the two events in order. Reproduce this transition on mobile and desktop, then test one change and measure the proportion reaching the next step.'
+                    : $friction['recommendation'],
+            },
+        ];
     }
 }

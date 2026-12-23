@@ -9,6 +9,11 @@ const panel = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6
 const google = ['ga4', 'search_console', 'gtm'];
 const ads = ['google_ads', 'microsoft_ads'];
 const manual = ['performance', 'events', 'budget'];
+const funnels = {
+    lead: 'Visit → Form start → Submit',
+    shop: 'View item → Cart → Checkout → Purchase',
+    signup: 'Visit → Sign up',
+};
 const web = {
     competitor: { route: 'agents.import.competitors', action: 'Find competitors', manual: 'Enter a URL',
         reason: 'When you select Find competitors, we send your domain, offer and location from your public website to an AI provider for suggestions. We check the suggested sites for shared terms. You choose which page to compare.' },
@@ -25,7 +30,7 @@ const fields = {
     hubspot: ['tool_token', 'Private app token', 'password', ''],
 };
 const instructions = {
-    clarity: 'In Microsoft Clarity, open Settings → Data Export. Generate a token for this project so the agent can import session totals directly.',
+    clarity: 'In Microsoft Clarity, open Settings → Data Export. Generate a token for this project to import aggregate metrics.',
     hubspot: 'Use a dedicated HubSpot token with only the crm.objects.deals.read permission.',
     events: 'Use anonymous codes only. Leave out names, emails and other personal details.',
     performance: 'Paste one row per date, including the header. Agents use your connected ad account first.',
@@ -61,9 +66,14 @@ function ConfirmWebsite({ business, hires }) {
     </section>;
 }
 
+function sharedWith(tool, expanded) {
+    return expanded ? [...tool.agents, ...(tool.insightAgents ?? [])] : tool.agents;
+}
+
 function GoogleChoice({ business, choices, tool }) {
     const { data, setData, post, processing, errors } = useForm({ resource_id: '', selection: choices.selection });
     const label = { ga4: 'GA4 property', gtm: 'GTM container', search_console: 'Search Console site' }[tool.key];
+    const recipients = sharedWith(tool, choices.insights);
     return <form className="mt-4 space-y-3 rounded-xl bg-stone-50 p-4" onSubmit={(event) => {
         event.preventDefault();
         post(route('agents.google.select', [business.uuid, tool.key]));
@@ -73,16 +83,22 @@ function GoogleChoice({ business, choices, tool }) {
             <option value="">Choose one resource</option>
             {choices.resources.map(({ name, id }) => <option key={id} value={id}>{name}{id !== name && ' · ' + id}</option>)}
         </select>
-        {errors.resource_id && <p role="alert" className="text-sm text-red-800">{errors.resource_id}</p>}
+        {[errors.resource_id, errors.insights, errors.funnel].filter(Boolean).map((error) =>
+            <p key={error} role="alert" className="text-sm text-red-800">{error}</p>)}
+        <p className="text-sm font-medium">{recipients.join(' · ')}</p>
+        {choices.insights && <p className="text-sm text-slate-700">Expanded read-only insights
+            {choices.funnel && <> · {funnels[choices.funnel]}</>}
+        </p>}
         <p className="text-sm text-slate-600">SiteToSpend limits these agents to this resource. Google grants read access across the account for this tool.</p>
-        <div className="sm:w-fit"><button className={SUBMIT} disabled={processing || !data.resource_id}>Share read-only access</button></div>
+        <div className="sm:w-fit"><button className={SUBMIT} disabled={processing || !data.resource_id || !recipients.length}>Share read-only access</button></div>
     </form>;
 }
 
-function ConfirmSource({ tool, business, preview, close }) {
+function ConfirmSource({ tool, business, preview, close, permissions }) {
     const [field, label, type, placeholder] = fields[tool.key] || [];
     const { data, setData, post, processing, errors } = useForm({
         consent: true,
+        ...permissions,
         ...(field ? { [field]: preview.brief || '' } : { account: tool.account }),
     });
     const submit = {
@@ -106,13 +122,14 @@ function ConfirmSource({ tool, business, preview, close }) {
             </button>)}
         </fieldset>}
         {instructions[tool.key] && <p className="text-sm text-slate-700">{instructions[tool.key]}</p>}
+        {!!tool.insightIds?.length && <p className="break-words text-sm font-medium">Share read-only data with {sharedWith(tool, permissions.insights).join(' · ')}</p>}
         {type === 'textarea' ? <label className="block text-sm font-medium">{label}
             <textarea className="mt-2 block w-full rounded-lg border-stone-300 text-sm" rows={5} placeholder={placeholder}
                 required value={data[field]} onChange={(event) => setData(field, event.target.value)} />
         </label> : field ? <Field id={tool.key + '-' + field} label={label} type={type} required value={data[field]}
             autoComplete={type === 'password' ? 'new-password' : 'off'} placeholder={placeholder}
             {...(type === 'number' ? { min: '0.01', step: '0.01' } : {})} onChange={(event) => setData(field, event.target.value)} />
-            : <p className="break-words text-sm">Allow the listed agents to read reporting data for {tool.name} account {tool.account}?</p>}
+            : <p className="break-words text-sm">Allow reporting access to {tool.name} account {tool.account}?</p>}
         {Object.values(errors).map((error) => <p key={error} role="alert" className="text-sm text-red-800">{error}</p>)}
         <div className="flex flex-wrap items-center gap-3">
             <div><button className={SUBMIT} disabled={processing || (field && !data[field].trim())}>{submit}</button></div>
@@ -121,7 +138,37 @@ function ConfirmSource({ tool, business, preview, close }) {
     </form>;
 }
 
-function Source({ business, tool, choices, connectedAd }) {
+function InsightOptions({ tool, expanded, setExpanded, funnel, setFunnel, disabled, dual }) {
+    const additional = tool.insightAgents ?? [];
+    return <div className="mt-3 text-sm text-slate-700">
+        <label className="flex items-start gap-2 font-medium">
+            <input type="checkbox" className="mt-0.5 rounded border-stone-300 text-brand-dark focus:ring-brand-dark"
+                aria-label={'Expanded read-only insights for ' + tool.name} aria-describedby={'scope-' + tool.key}
+                checked={expanded} disabled={disabled || (dual && tool.current && tool.insights)}
+                onChange={(event) => {
+                    setExpanded(event.target.checked);
+                    if (!event.target.checked) setFunnel('');
+                }} />
+            Expanded read-only insights
+        </label>
+        <div id={'scope-' + tool.key} className="ml-6 mt-1 space-y-1 text-xs leading-5 text-slate-600">
+            {!!additional.length && <p>{tool.agents.length ? 'Also share with ' : 'Share with '}{additional.join(' · ')}</p>}
+            {tool.key === 'clarity' && <p>Include aggregate signs of friction such as dead clicks and rage clicks. Recordings and heatmaps stay in Clarity.</p>}
+            {tool.key === 'ga4' && <p>Compare the last two weeks and optionally include aggregate counts and drop-offs at each funnel step.</p>}
+            {dual && <p>Both ad accounts require expanded access. Reports keep providers separate. Budget pacing needs a single account.
+                {tool.current && tool.insights && ' Remove one account before reducing access on the other.'}</p>}
+        </div>
+        {tool.key === 'ga4' && expanded && <label className="mt-2 block max-w-md font-medium">
+            Conversion funnel (optional)
+            <select className={FIELD + ' mt-1'} value={funnel} disabled={disabled} onChange={(event) => setFunnel(event.target.value)}>
+                <option value="">No funnel analysis</option>
+                {Object.entries(funnels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+        </label>}
+    </div>;
+}
+
+function Source({ business, tool, choices, connectedAds }) {
     const [preview, setPreview] = useState(null);
     const [removing, setRemoving] = useState(false);
     const [busy, setBusy] = useState(null);
@@ -132,9 +179,23 @@ function Source({ business, tool, choices, connectedAd }) {
     const isHubSpotOAuth = key === 'hubspot' && tool.oauth;
     const live = !suggestion && !manual.includes(key);
     const selecting = choices?.tool === key;
+    const canExpand = live && !!tool.insightIds?.length;
+    const approved = !!(current && tool.insights);
+    const [expanded, setExpanded] = useState(selecting ? !!choices.insights : approved);
+    const [funnel, setFunnel] = useState((selecting ? choices.funnel : approved && tool.funnel) || '');
+    const permissions = canExpand && expanded ? {
+        insights: true, insightIds: tool.insightIds, ...(key === 'ga4' && funnel ? { funnel } : {}),
+    } : {};
     const adImport = ads.includes(key);
-    const exportBlocked = key === 'performance' && connectedAd?.current;
-    const blocked = exportBlocked || (adImport && (!tool.account || (connectedAd && connectedAd.key !== key)));
+    const otherAd = adImport && connectedAds.find((ad) => ad.key !== key);
+    const dual = !!(canExpand && otherAd?.insights);
+    const activeAds = connectedAds.filter((ad) => ad.current);
+    const exportBlocked = key === 'performance' && activeAds.length > 0;
+    const blocked = exportBlocked || (adImport && (!tool.account || (otherAd && !dual)))
+        || (key === 'budget' && activeAds.length > 1);
+    const eligible = tool.agents.length > 0 || (canExpand && !!tool.insightAgents?.length);
+    const needsConsent = (!tool.agents.length || dual) && !permissions.insights;
+    const changed = current && !selecting && (approved !== expanded || (expanded && funnel !== (tool.funnel || '')));
     let action = live ? 'Connect' : key === 'budget' ? 'Set target' : 'Enter data';
     if (resource) action = 'Update';
     if (suggestion) action = suggestion.action;
@@ -144,9 +205,12 @@ function Source({ business, tool, choices, connectedAd }) {
     if (key === 'hubspot') reason = 'Read deals across your selected HubSpot account to import won-deal counts without contact details.';
     if (adImport && blocked) reason = !tool.account
         ? 'Ask SiteToSpend to link your managed account for read-only reporting.'
-        : 'Remove ' + connectedAd.name + ' first to switch ad accounts.';
-    if (key === 'budget' && connectedAd?.current) reason = 'Optional. Set a target to compare daily spend with your budget.';
-    if (exportBlocked) reason = 'Agents use ' + connectedAd.name + ' for ad performance. Remove that connection to use a CSV.';
+        : 'Remove ' + otherAd.name + ' first to switch ad accounts.'
+            + (canExpand ? ' To use both, update ' + otherAd.name + ' with expanded read-only insights first.' : '');
+    if (key === 'budget' && activeAds.length) reason = activeAds.length > 1
+        ? 'Budget pacing requires one connected ad account.'
+        : 'Optional. Set a target to compare daily spend with your budget.';
+    if (exportBlocked) reason = 'Agents use ' + activeAds.map((ad) => ad.name).join(' and ') + ' for ad performance. Remove connected accounts to use a CSV.';
 
     const requestOptions = (label) => {
         setBusy(label);
@@ -163,7 +227,7 @@ function Source({ business, tool, choices, connectedAd }) {
         setError('');
         if (isGoogle || isHubSpotOAuth) {
             const url = isGoogle ? route('agents.google.start', [business.uuid, key]) : route('agents.hubspot.start', business.uuid);
-            router.post(url, {}, requestOptions('Connecting…'));
+            router.post(url, permissions, requestOptions('Connecting…'));
             return;
         }
         if (!suggestion) return setPreview({});
@@ -191,20 +255,27 @@ function Source({ business, tool, choices, connectedAd }) {
                     {current && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{resource}{!current && ' · Review access'}
                 </p>}
                 <p className="mt-1 text-sm leading-5 text-slate-600">{reason}</p>
-                {!!tool.agents.length && <p className="mt-2 text-xs font-medium text-slate-600">{tool.agents.join(' · ')}</p>}
+                {!selecting && !!tool.agents.length && <p className="mt-2 text-xs font-medium text-slate-600">{tool.agents.join(' · ')}</p>}
+                {canExpand && !blocked && eligible && !selecting && !removing && <>
+                    <InsightOptions tool={tool} expanded={expanded} setExpanded={setExpanded} funnel={funnel}
+                        setFunnel={setFunnel} disabled={!!busy || !!preview} dual={dual} />
+                    {changed && !preview && <p role="status" className="mt-2 text-sm text-amber-800">
+                        {needsConsent ? 'Select Remove to stop sharing this source.' : 'Select Update to confirm this change.'} Your existing access is still active.
+                    </p>}
+                </>}
             </div>
             {!preview && !removing && <div className="flex flex-wrap items-center gap-3 sm:flex-col sm:items-end sm:gap-2">
                 {busy && <p role="status" className="py-2.5 text-sm font-medium">{busy}</p>}
-                {!busy && !blocked && !!tool.agents.length && <>
-                    {current && live && !selecting && <button className={button + ' inline-flex items-center gap-2'}
+                {!busy && !blocked && eligible && <>
+                    {current && live && !selecting && !changed && <button className={button + ' inline-flex items-center gap-2'}
                         aria-label={'Refresh ' + name} onClick={() => {
                             const url = route('agents.tools.refresh', [business.uuid, key]);
                             router.post(url, {}, requestOptions('Refreshing…'));
                         }}><ArrowPathIcon className="h-4 w-4" />Refresh now</button>}
-                    <button className={live && current ? 'text-sm font-semibold text-brand-darker hover:underline' : button}
+                    <button className={live && current ? 'text-sm font-semibold text-brand-darker hover:underline disabled:opacity-50' : button}
                         aria-label={isGoogle ? 'Choose access for ' + name : suggestion ? action : action + ' ' + name}
-                        onClick={start}>{action}</button>
-                    {fallback && <button className="text-sm text-slate-600 underline" onClick={() => {
+                        disabled={needsConsent} onClick={start}>{action}</button>
+                    {fallback && <button disabled={needsConsent} className="text-sm text-slate-600 underline disabled:opacity-50" onClick={() => {
                         setError('');
                         setPreview({});
                     }}>{fallback}</button>}
@@ -215,7 +286,8 @@ function Source({ business, tool, choices, connectedAd }) {
         </div>
         {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
         {selecting && <GoogleChoice key={choices.selection} business={business} tool={tool} choices={choices} />}
-        {preview && <ConfirmSource key={tool.account} tool={tool} business={business} preview={preview} close={() => setPreview(null)} />}
+        {preview && !blocked && eligible && !needsConsent && <ConfirmSource key={tool.account} tool={tool} business={business} preview={preview}
+            permissions={permissions} close={() => setPreview(null)} />}
         {removing && <div className="mt-3 space-y-3 rounded-lg bg-red-50 p-4 text-sm">
             <p>Remove {name} from this workspace? Agents will lose access. Previous reports will stay available.</p>
             <button disabled={!!busy} className="mr-4 font-semibold text-red-800" onClick={() => {
@@ -228,8 +300,8 @@ function Source({ business, tool, choices, connectedAd }) {
 }
 
 const needs = {
-    conversion_manager: 'Connect Analytics, HubSpot or Clarity for activity totals.',
-    reporting_analyst: 'Connect Analytics, HubSpot or an ad account.',
+    conversion_manager: 'Connect Analytics, HubSpot or Clarity, or share expanded insights from a managed ad account.',
+    reporting_analyst: 'Connect Analytics, HubSpot or an ad account, or share expanded insights from Clarity.',
     paid_media_manager: 'Connect a managed ad account or add a daily report and budget.',
     competitor_analyst: 'Choose a suggested competitor or enter a page to compare.',
     ad_creative_producer: 'Import and approve a brief from your website.',
@@ -243,7 +315,8 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
 
     const pending = hires.filter((hire) => hire.status === 'pending' && needs[hire.role]);
     const imports = tools.filter(({ key }) => !manual.includes(key) && !web[key]);
-    const connectedAd = imports.find((tool) => ads.includes(tool.key) && (tool.resource || tool.current));
+    const connectedAds = imports.filter((tool) => ads.includes(tool.key) && (tool.resource || tool.current));
+    const adAccess = connectedAds.map((ad) => [ad.key, ad.current, ad.insights]);
     const priority = (tool) => {
         if (tool.key === choices?.tool) return 0;
         if (tool.resource) return 1;
@@ -252,8 +325,13 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
     imports.sort((first, second) => priority(first) - priority(second));
     const suggestions = tools.filter(({ key }) => web[key]);
     const extras = tools.filter(({ key }) => manual.includes(key));
+    // Discard unsubmitted choices if the recipients or available permissions change.
+    const accessKey = (tool) => [
+        business.uuid, tool.key, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.account,
+        choices?.tool === tool.key && choices.selection, [...ads, 'performance', 'budget'].includes(tool.key) && adAccess,
+    ].join(':');
     const list = (sources) => <ul className="divide-y divide-stone-200">{sources.map((tool) =>
-        <Source key={tool.key} tool={tool} choices={choices} business={business} connectedAd={connectedAd} />)}</ul>;
+        <Source key={accessKey(tool)} tool={tool} choices={choices} business={business} connectedAds={connectedAds} />)}</ul>;
 
     return <div className="space-y-5">
         <section className={panel}>
@@ -263,7 +341,7 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
                     <LockClosedIcon className="h-4 w-4" />Read-only access
                 </span>
             </div>
-            <p className="mt-2 text-sm leading-6 text-slate-600">Choose the sources your agents can read. Each connection covers the agents listed below it. You can remove access anytime. Live changes need separate approval.</p>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Choose the sources your agents can read. Expanded insights let agents use data from multiple sources in reports and include any additional agents listed beside the option. AI apps already connected to those agents can read their new reports. You can remove access anytime. Live changes need separate approval.</p>
             {pending.length > 0 && <details className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
                 <summary className="cursor-pointer font-semibold">{pending.length === 1 ? '1 agent needs input' : pending.length + ' agents need input'}</summary>
                 <ul className="mt-3 space-y-2">{pending.map((hire) =>
@@ -277,7 +355,7 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
             {[errors.google_access, errors.hubspot_access].filter(Boolean).map((error) =>
                 <p key={error} role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{error}</p>)}
             {imports.some((tool) => tool.current) && <p className="mt-3 text-sm text-slate-600">
-                <strong>Refresh now</strong> requests a new run for each active agent using that source.
+                <strong>Refresh now</strong> requests a new run for each active agent using that source. Agents can reuse expanded summaries for up to 30 minutes for Clarity and five minutes for other tools.
             </p>}
             {imports.length > 0 && list(imports)}
         </section>

@@ -102,6 +102,82 @@ describe('Business Knowledge', () => {
         expect(dialog.queryByText(/may send this note to AI providers/)).toBeNull();
     });
 
+    it.each([
+        ['note', 'Add note'],
+        ['document', 'Upload document'],
+        ['rate', 'Add rate'],
+    ])('saves a private %s when no agents are available', async (kind, action) => {
+        render(<BusinessKnowledge {...knowledge} agents={[]} studioUrl={null} />);
+        expect(screen.getByText(/agents may be paused or unassigned/)).toBeVisible();
+        expect(screen.queryByText('Preview agent context')).toBeNull();
+        click(action);
+        const dialog = within(await screen.findByRole('dialog'));
+        expect(dialog.getByLabelText('Enable for new work')).toBeDisabled();
+        expect(dialog.getByLabelText('Enable for new work')).not.toBeChecked();
+        expect(dialog.getByText(/Saving keeps it private/)).toBeVisible();
+        type('Source title', 'Private source');
+        const expected = { kind, title: 'Private source', enabled: false, roles: [] };
+        if (kind === 'note') {
+            type('Note', 'Local delivery only.');
+            expected.body = 'Local delivery only.';
+        } else if (kind === 'document') {
+            expect(dialog.getByLabelText('Search by meaning')).not.toBeChecked();
+            const file = new File(['# Bikes'], 'guide.md', { type: 'text/markdown' });
+            fireEvent.change(dialog.getByLabelText('Document'), { target: { files: [file] } });
+            expected.file = file;
+            expected.semantic = false;
+        } else {
+            type('Offer name', 'City bike');
+            type('Amount', '75');
+            type('Valid from', '2026-12-01');
+            type('Valid until', '2027-01-31');
+            expected.rate = expect.objectContaining({ offer: 'City bike', amount: '75' });
+        }
+        fireEvent.submit(button('Save private draft').form);
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/save', expect.objectContaining(expected), expect.anything());
+    });
+
+    it('explains how to upload exported snapshots without promising a live connection', () => {
+        render(<BusinessKnowledge {...knowledge} agents={[]} studioUrl={null} />);
+        fireEvent.click(screen.getByText(/Using Notion, Google Drive or OneDrive/));
+        expect(screen.getByText(/Export a Notion page as Markdown or PDF/)).toHaveTextContent(/selectable text or a spreadsheet as CSV/);
+        expect(screen.getByText(/Changes don’t sync automatically/)).toHaveTextContent(/up to 5 MB/);
+    });
+
+    it('requires a deliberate agent selection and enabling before sharing a saved draft', async () => {
+        const draft = { ...source, enabled: false, roles: [] };
+        render(<BusinessKnowledge {...knowledge} sources={[draft]} />);
+        expect(screen.getByText('Private draft')).toBeVisible();
+        click('Edit Style guide');
+        const dialog = within(await screen.findByRole('dialog'));
+        type('Category', 'brand');
+        expect(dialog.getByLabelText('Enable for new work')).not.toBeChecked();
+        fireEvent.click(dialog.getByLabelText('Enable for new work'));
+        expect(dialog.getByLabelText(creative.name)).not.toBeChecked();
+        expect(dialog.getByLabelText(seo.name)).not.toBeChecked();
+        expect(button('Save changes')).toBeDisabled();
+        fireEvent.submit(button('Save changes').form);
+        expect(router.post).not.toHaveBeenCalled();
+        fireEvent.click(dialog.getByLabelText(seo.name));
+        click('Save changes');
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/edit', expect.objectContaining({
+            enabled: true, roles: [seo.role], version: source.version,
+        }), expect.anything());
+    });
+
+    it('distinguishes an enabled source with a paused assignment from a private draft', async () => {
+        render(<BusinessKnowledge {...knowledge} agents={[]} studioUrl={null} sources={[source]} />);
+        expect(screen.queryByText('Private draft')).toBeNull();
+        expect(screen.getByText(/A paused agent could regain access/)).toBeVisible();
+        click('Edit Style guide');
+        const dialog = within(await screen.findByRole('dialog'));
+        expect(dialog.getByLabelText('Enable for new work')).toBeDisabled();
+        click('Save private draft');
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/edit', expect.objectContaining({
+            enabled: false, roles: [], version: source.version,
+        }), expect.anything());
+    });
+
     it('links from initial tool access and reports only when available', () => {
         const workspace = { business, tools: [], hires: [{ ...creative, uuid: 'hire', items: [] }], enabled: true, canApprove: true };
         const { rerender } = render(<Workspace {...workspace} knowledgeUrl="/knowledge" />);

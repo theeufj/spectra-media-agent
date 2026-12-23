@@ -137,6 +137,48 @@ describe('operator-managed agent workspaces', () => {
         expect(poll).toHaveBeenCalledWith(4500, { only: ['hires', 'enabled', 'canApprove'] });
     });
 
+    it('moves from activity to the exact report and back, including when the same report is opened again', () => {
+        const latest = { ...report, requested: '2026-12-23T01:00:10Z', finished: '2026-12-23T01:00:47Z' };
+        const earlier = { ...latest, uuid: 'earlier', finished: '2026-12-23T01:00:31Z', report: { ...report.report, summary: 'First run' } };
+        render(<Workspace enabled business={business} hires={[{ ...hire, timezone: 'Australia/Sydney', items: [latest, earlier] }]} />);
+        const article = screen.getByRole('article', { name: 'Page audit' });
+        const row = screen.getByRole('button', { name: 'View report' });
+        const scroll = vi.fn(() => article.querySelector('time').dateTime);
+        article.scrollIntoView = scroll;
+        row.scrollIntoView = vi.fn();
+        expect(article).toHaveAccessibleDescription(/12:00:47/);
+        expect(row).toHaveAccessibleDescription(/12:00:31/);
+        expect(article).toHaveClass('scroll-mt-6');
+        fireEvent.click(row);
+        expect(article).toHaveFocus();
+        expect(article).toHaveTextContent('First run');
+        expect(article).toHaveAccessibleDescription(/12:00:31/);
+        expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
+        expect(scroll).toHaveReturnedWith(earlier.finished);
+        fireEvent.click(screen.getByRole('button', { name: 'Back to activity' }));
+        expect(row).toHaveFocus();
+        expect(row).toHaveAttribute('aria-current', 'true');
+        expect(row.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
+        fireEvent.click(screen.getByRole('button', { name: 'Go to report' }));
+        expect(scroll).toHaveBeenCalledTimes(2);
+        expect(article).toHaveFocus();
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('does not scroll or steal focus when polling replaces the default report', () => {
+        const running = { ...request, status: 'running' };
+        const workspace = (item) => <Workspace enabled business={business} hires={[{ ...hire, items: [item, report] }]} />;
+        const { rerender } = render(workspace(running));
+        const article = screen.getByRole('article');
+        article.scrollIntoView = vi.fn();
+        const row = screen.getByRole('button', { name: 'Go to report' });
+        row.focus();
+        rerender(workspace({ ...running, status: 'completed', report: { title: 'A new audit' } }));
+        expect(article).toHaveAccessibleName('A new audit');
+        expect(row).toHaveFocus();
+        expect(article.scrollIntoView).not.toHaveBeenCalled();
+    });
+
     it('creates a source, removes the secret from Inertia history and never reveals it again after dismissal', () => {
         const props = { enabled: true, operator: true, business, hires: [] };
         const { rerender } = render(<Workspace {...props} />);
@@ -386,6 +428,118 @@ describe('owner imports', () => {
     const source = (key, name, extra = {}) => ({ key, name, agents: ['Reporting Analyst'], ...extra });
     const props = { business, canApprove: true, enabled: true, hires: [hire] };
     const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
+    const expanded = { insightAgents: ['SEO Auditor'], insightIds: ['reporting', 'abc'] };
+    const scope = (name) => screen.getByRole('checkbox', { name: 'Expanded read-only insights for ' + name });
+
+    it('offers an optional aggregate funnel even without a conversion manager', () => {
+        render(<Workspace {...props} tools={[source('ga4', 'Analytics', { ...expanded, resource: 'Store', current: true })]} />);
+        click('Manage tool access');
+        expect(scope('Analytics')).not.toBeChecked();
+        expect(screen.queryByLabelText(/Conversion funnel/)).toBeNull();
+        fireEvent.click(scope('Analytics'));
+        expect(screen.getByText('Also share with SEO Auditor')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Refresh Analytics' })).toBeNull();
+        const select = screen.getByLabelText(/Conversion funnel/);
+        expect(select).toHaveValue('');
+        expect(Array.from(select.options, (item) => item.value)).toEqual(['', 'lead', 'shop', 'signup']);
+        fireEvent.change(select, { target: { value: 'shop' } });
+        expect(post).not.toHaveBeenCalled();
+        click('Choose access for Analytics');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.start/one,ga4', {
+            insights: true, insightIds: expanded.insightIds, funnel: 'shop',
+        }, expect.anything());
+    });
+
+    it('shows the exact approved agents and funnel when choosing a Google property', () => {
+        render(<Workspace {...props} tools={[source('ga4', 'Analytics', expanded)]} choices={{
+            selection: 'once', tool: 'ga4', insights: true, funnel: 'lead', resources: [{ id: 'properties/1', name: 'City Cycles' }],
+        }} />);
+        expect(screen.getByText('Reporting Analyst · SEO Auditor')).toBeInTheDocument();
+        expect(screen.getByText(/Visit → Form start → Submit/)).toBeInTheDocument();
+        expect(screen.queryByLabelText(/Expanded read-only insights/)).toBeNull();
+        fireEvent.change(screen.getByLabelText('GA4 property'), { target: { value: 'properties/1' } });
+        click('Share read-only access');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.select/one,ga4', { selection: 'once', resource_id: 'properties/1' });
+    });
+
+    it('clears the selected funnel and extra recipients when an owner returns to standard access', () => {
+        const analytics = source('ga4', 'Analytics', { ...expanded, insights: true, funnel: 'signup', current: true, resource: 'Store' });
+        render(<Workspace {...props} tools={[analytics]} />);
+        click('Manage tool access');
+        expect(screen.getByLabelText(/Conversion funnel/)).toHaveValue('signup');
+        fireEvent.click(scope('Analytics'));
+        expect(screen.queryByLabelText(/Conversion funnel/)).toBeNull();
+        click('Choose access for Analytics');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.start/one,ga4', {}, expect.anything());
+    });
+
+    it('never shows extra agents as authorised during a standard Google selection', () => {
+        render(<Workspace {...props} tools={[source('ga4', 'Analytics', expanded)]} choices={{
+            selection: 'once', tool: 'ga4', insights: false, resources: [{ id: 'properties/1', name: 'City Cycles' }],
+        }} />);
+        const form = screen.getByLabelText('GA4 property').closest('form');
+        expect(form).toHaveTextContent('Reporting Analyst');
+        expect(form).not.toHaveTextContent('SEO Auditor');
+    });
+
+    it.each([
+        ['gtm', 'Choose access for GTM', '/agents.google.start/one,gtm', 'GTM'],
+        ['search_console', 'Choose access for Search Console', '/agents.google.start/one,search_console', 'Search Console'],
+        ['hubspot', 'Connect HubSpot', '/agents.hubspot.start/one', 'HubSpot'],
+    ])('requires explicit approval before %s can be added solely for extra agents', (key, action, url, name) => {
+        render(<Workspace {...props} tools={[source(key, name, { ...expanded, agents: [], insightIds: ['abc'], oauth: true })]} />);
+        expect(screen.getByRole('button', { name: action })).toBeDisabled();
+        expect(screen.getByText('Share with SEO Auditor')).toBeInTheDocument();
+        fireEvent.click(scope(name));
+        click(action);
+        expect(post).toHaveBeenCalledExactlyOnceWith(url, { insights: true, insightIds: ['abc'] }, expect.anything());
+    });
+
+    it('binds a Clarity import to the listed agents and requires a new approval if they change', () => {
+        const tool = source('clarity', 'Clarity', expanded);
+        const { rerender } = render(<Workspace {...props} tools={[tool]} />);
+        expect(screen.getByText(/Recordings and heatmaps stay in Clarity/)).toBeInTheDocument();
+        fireEvent.click(scope('Clarity'));
+        click('Connect Clarity');
+        expect(scope('Clarity')).toBeDisabled();
+        expect(screen.getByText('Share read-only data with Reporting Analyst · SEO Auditor')).toBeInTheDocument();
+        rerender(<Workspace {...props} tools={[{ ...tool, insightAgents: ['Tag Manager'], insightIds: ['reporting', 'tag'] }]} />);
+        expect(scope('Clarity')).not.toBeChecked();
+        expect(screen.queryByLabelText('Project API token')).toBeNull();
+        fireEvent.click(scope('Clarity'));
+        click('Connect Clarity');
+        expect(screen.getByText('Share read-only data with Reporting Analyst · Tag Manager')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Project API token'), { target: { value: 'test-only' } });
+        click('Allow read-only import');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,clarity', {
+            consent: true, tool_token: 'test-only', insights: true, insightIds: ['reporting', 'tag'],
+        });
+    });
+
+    it('requires expanded permission on both managed ad accounts and keeps budget pacing off while both are connected', () => {
+        const approved = { insights: true, current: true, resource: 'Store account' };
+        const googleAds = source('google_ads', 'Google Ads', { ...approved, account: '999', insightIds: ['reporting'] });
+        const microsoft = source('microsoft_ads', 'Microsoft Advertising', { account: '123:456', insightIds: ['reporting'] });
+        const budget = source('budget', 'Daily target');
+        const { rerender } = render(<Workspace {...props} tools={[googleAds, microsoft, budget]} />);
+        click('Manage tool access');
+        expect(scope('Google Ads')).toBeChecked();
+        expect(screen.getByRole('button', { name: 'Connect Microsoft Advertising' })).toBeDisabled();
+        expect(screen.getByText(/Reports keep providers separate/)).toBeInTheDocument();
+        fireEvent.click(scope('Microsoft Advertising'));
+        click('Connect Microsoft Advertising');
+        expect(post).not.toHaveBeenCalled();
+        click('Allow read-only import');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,microsoft_ads', {
+            account: '123:456', consent: true, insights: true, insightIds: ['reporting'],
+        });
+        rerender(<Workspace {...props} tools={[googleAds, { ...microsoft, ...approved }, budget]} />);
+        expect(scope('Google Ads')).toBeDisabled();
+        expect(scope('Microsoft Advertising')).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Set target Daily target' })).toBeNull();
+        expect(screen.getByText(/Budget pacing requires one connected ad account/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Remove Google Ads' })).toBeEnabled();
+    });
 
     it('imports through HubSpot OAuth when enabled and leaves CSV entry collapsed', () => {
         render(<Workspace {...props} tools={[
@@ -428,10 +582,10 @@ describe('owner imports', () => {
         expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,microsoft_ads', { account: '123:456', consent: true });
     });
 
-    it('refreshes a connected source without resending a grant or allowing two ad imports', () => {
+    it('refreshes standard access without resending a grant or allowing two ad imports', () => {
         render(<Workspace {...props} tools={[
-            source('microsoft_ads', 'Microsoft Advertising', { account: '123:456' }),
-            source('google_ads', 'Google Ads', { account: '999', resource: 'Store account', current: true }),
+            source('microsoft_ads', 'Microsoft Advertising', { account: '123:456', ...expanded }),
+            source('google_ads', 'Google Ads', { account: '999', resource: 'Store account', current: true, ...expanded }),
             source('performance', 'Ad performance export', { resource: 'Daily performance', current: true }),
         ]} />);
         click('Manage tool access');

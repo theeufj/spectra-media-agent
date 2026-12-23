@@ -79,25 +79,32 @@ export default function KnowledgeDialog({ kind, source, categories, agents, stor
     const topics = categories.filter((category) => category.key !== 'pricing');
     const defaultTopic = suggested('brand').length ? 'brand' : topics.find((topic) => suggested(topic.key).length)?.key ?? topics[0]?.key;
     const category = source?.category ?? (kind === 'rate' ? 'pricing' : defaultTopic);
-    const [manual, setManual] = useState(!!source);
-    const { data, setData, processing, post, errors } = useForm({
-        kind, title: source?.title ?? '', category, enabled: source?.enabled ?? true,
-        roles: source ? eligible(source.roles, category) : suggested(category),
+    const initialRoles = source ? eligible(source.roles, category) : suggested(category);
+    const [manual, setManual] = useState(!!source || !agents.length);
+    const { data, setData, transform, processing, post, errors } = useForm({
+        kind, title: source?.title ?? '', category,
+        enabled: source ? source.enabled && initialRoles.length > 0 : agents.length > 0,
+        roles: initialRoles,
         ...(source && { version: source.version }),
         ...(kind === 'note' && { body: source?.body ?? '' }),
         ...(kind === 'document' && { file: null, semantic: source?.semantic ?? false }),
         ...(kind === 'rate' && { rate: source?.rate ?? emptyRate }),
     });
     const tooBig = data.file?.size > 5 * 1024 * 1024;
-    const needsAgent = !data.roles.length && (!source || data.enabled);
-    const selectCategory = (key) => setData({ ...data, category: key, roles: manual ? eligible(data.roles, key) : suggested(key) });
+    const canAssign = agents.some(({ role }) => role !== creative || !internalOnly(data.category));
+    const roles = eligible(data.roles, data.category);
+    const enabled = canAssign && data.enabled;
+    const needsAgent = enabled && !roles.length;
+    const selectCategory = (key) => setData({ ...data, category: key, roles: manual || !enabled ? eligible(roles, key) : suggested(key) });
     const toggleRole = (role, checked) => {
         setManual(true);
-        setData('roles', checked ? [...data.roles, role] : data.roles.filter((value) => value !== role));
+        setData('roles', checked ? [...roles, role] : roles.filter((value) => value !== role));
     };
     return <StudioDialog title={source ? 'Edit source' : headings[kind]} close={close} busy={processing}>
         <form className="space-y-4 text-sm" onSubmit={(event) => {
             event.preventDefault();
+            if (processing || tooBig || needsAgent) return;
+            transform((values) => ({ ...values, roles, enabled }));
             post(source?.updateUrl ?? store, { preserveScroll: true, onSuccess: close });
         }}>
             <Field id="source-title" label="Source title" required maxLength={100} value={data.title}
@@ -122,13 +129,13 @@ export default function KnowledgeDialog({ kind, source, categories, agents, stor
                     accept=".pdf,.txt,.csv,.md" className="p-2" hint="PDF with selectable text, TXT, CSV or Markdown · Up to 5 MB"
                     error={tooBig ? 'Choose a file up to 5 MB.' : null}
                     onChange={(event) => setData('file', event.target.files?.[0] ?? null)} />
-                <p className="text-xs leading-5 text-slate-600">Agents search for relevant passages. Use Products and services for background information from a rate card. Add a separate rate for each price check in Creative Studio.</p>
+                <p className="text-xs leading-5 text-slate-600">This upload is a snapshot. Replace the file here when it changes. For price checks in Creative Studio, add each rate separately.</p>
                 <div className="rounded-xl bg-stone-50 p-3">
                     <label className="flex items-center gap-2 font-medium">
                         <input type="checkbox" className={CHECKBOX} checked={data.semantic}
                             onChange={(event) => setData('semantic', event.target.checked)} />Search by meaning
                     </label>
-                    <p className="mt-1 text-xs leading-5 text-slate-600">This sends passages from the whole file and search queries to an AI provider for embeddings. Report searches use preset terms. Leave off to use keyword search.</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">Once you enable this source, this option sends passages from the whole file and search queries to an AI provider for embeddings. Report searches use preset terms. Leave off to use keyword search.</p>
                 </div>
             </>}
             {kind === 'rate' && <RateFields rate={data.rate} change={(rate) => setData('rate', rate)} />}
@@ -136,30 +143,33 @@ export default function KnowledgeDialog({ kind, source, categories, agents, stor
                 <legend className="font-semibold">Which agents can use this?</legend>
                 <div className="mt-2 grid gap-x-3 gap-y-1 sm:grid-cols-2">
                     {agents.map(({ role, name }) => <label key={role} className="flex items-center gap-2 py-1.5">
-                        <input className={CHECKBOX} type="checkbox" checked={data.roles.includes(role)} disabled={role === creative && internalOnly(data.category)}
+                        <input className={CHECKBOX} type="checkbox" checked={roles.includes(role)} disabled={role === creative && internalOnly(data.category)}
                             onChange={(event) => toggleRole(role, event.target.checked)} />{name}
                     </label>)}
                 </div>
                 {internalOnly(data.category) && agents.some((agent) => agent.role === creative) &&
                     <p className="mt-1 text-xs text-slate-600">Measurement and target data are excluded from Creative Studio.</p>}
+                {!canAssign && <p className="mt-1 rounded-xl bg-stone-50 p-3 leading-6 text-slate-700">
+                    No agents are available for this source. Saving keeps it private. You can edit it later to select agents and enable sharing.
+                </p>}
                 {needsAgent && <p className="mt-1 text-xs text-amber-900">{source ? 'Select an agent or disable this source.' : 'Choose at least one agent.'}</p>}
             </fieldset>
             <label className="flex items-center gap-2 border-t border-stone-200 pt-4 font-semibold">
-                <input type="checkbox" className={CHECKBOX} checked={data.enabled} onChange={(event) => setData('enabled', event.target.checked)} />
+                <input type="checkbox" className={CHECKBOX} checked={enabled} disabled={!canAssign} onChange={(event) => setData('enabled', event.target.checked)} />
                 Enable for new work
             </label>
             <p className="text-xs leading-5 text-slate-600">
-                {data.roles.some((role) => role !== creative) && (kind === 'rate'
+                {roles.some((role) => role !== creative) && (kind === 'rate'
                     ? 'You can preview rates for any selected agent. Only the Ad Creative Producer checks them during a run. '
                     : 'SiteToSpend uses this source on its own servers to tailor report recommendations. Measured results and tool settings stay unchanged. ')}
-                {data.roles.includes(creative) && (kind === 'rate'
+                {roles.includes(creative) && (kind === 'rate'
                     ? 'The Ad Creative Producer checks prices locally. We don’t add the rate card to prompts. Anything you write in the brief can go to AI providers. '
                     : 'The Ad Creative Producer may send ' + (kind === 'note' ? 'this note' : 'matching passages, including prices in uploaded files,') + ' to AI providers when drafting copy or images. ')}
                 Saving leaves existing work unchanged and doesn’t approve or publish ads.
             </p>
             <Errors errors={errors} />
             <button className={SUBMIT} disabled={processing || tooBig || needsAgent}>
-                {processing ? 'Saving…' : source ? 'Save changes' : 'Save source'}
+                {processing ? 'Saving…' : !enabled && !roles.length ? 'Save private draft' : source ? 'Save changes' : 'Save source'}
             </button>
         </form>
     </StudioDialog>;

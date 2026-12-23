@@ -3,22 +3,52 @@
 namespace App\Services\AgentWork;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 final class ToolInsights
 {
     public function clarity(#[\SensitiveParameter] string $token): int
     {
+        // Validation always checks the supplied token, including a reconnect.
+        return $this->dashboard($token)->sessions;
+    }
+
+    /** Only the aggregate projection is shared between runs for the same grant.
+     * Callers check active assignment access first. Reconnecting creates a new grant ID.
+     */
+    public function clarityReport(#[\SensitiveParameter] string $token, ?int $grantId = null): array
+    {
+        if ($grantId === null) {
+            return $this->dashboard($token)->report();
+        }
+
+        // Clarity allows ten exports per project per day. Several agents can
+        // start together after the owner grants access or requests a refresh.
+        $key = 'agent-clarity:72h:'.$grantId;
+        $cached = Cache::get($key);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        try {
+            return Cache::lock($key.':reading', 15)->block(10, fn () => Cache::remember(
+                $key, 1800, fn () => $this->dashboard($token)->report(),
+            ));
+        } catch (LockTimeoutException) {
+            throw new WorkUnavailable('clarity', 'Another agent is reading Clarity. Try again in a few minutes.');
+        }
+    }
+
+    private function dashboard(#[\SensitiveParameter] string $token): ClarityDashboard
+    {
         try {
             $response = Http::acceptJson()->withToken($token)->withoutRedirecting()->connectTimeout(4)->timeout(8)
                 ->get('https://www.clarity.ms/export-data/api/v1/project-live-insights', ['numOfDays' => 3]);
             if ($response->ok() && is_array($response->json())) {
-                $traffic = collect($response->json())->firstWhere('metricName', 'Traffic');
-                $count = $traffic['information'][0]['totalSessionCount'] ?? null;
-                if (is_int($count) && $count >= 0 || is_string($count) && ctype_digit($count)) {
-                    return (int) $count;
-                }
+                return new ClarityDashboard($response->json());
             }
         } catch (ConnectionException) {
             // The service error below contains no provider response or credentials.

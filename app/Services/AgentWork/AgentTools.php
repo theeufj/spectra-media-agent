@@ -6,12 +6,15 @@ use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /** Credentials never live on a hire, the customer, or in a job payload. */
 final class AgentTools
 {
+    private const LIVE = ['ga4', 'search_console', 'gtm', 'clarity', 'hubspot', 'google_ads', 'microsoft_ads'];
+
     private const TOOLS = [
         'ga4' => ['Google Analytics', 'Read sessions, users and key events for one GA4 property.', ['seo_auditor', 'tag_manager', 'conversion_manager', 'reporting_analyst', 'paid_media_manager']],
         'search_console' => ['Google Search Console', 'See clicks, impressions and search position for one site.', ['seo_auditor']],
@@ -37,15 +40,42 @@ final class AgentTools
         $this->catalogue->requireEnabled($customer->id);
     }
 
-    public function requireTool(User $user, Customer $customer, string $tool): void
+    /** Consent is limited to the exact hires displayed, never future assignments. */
+    public function sharing(Request $request, Customer $customer, string $tool): array
     {
-        $this->requireOwner($user, $customer);
-        abort_unless(isset(self::TOOLS[$tool]) && $this->assignments($customer, $tool)->exists(), 404);
+        $this->requireTool($request->user(), $customer, $tool, $request->boolean('insights'));
+        $expanded = $request->boolean('insights') && in_array($tool, self::LIVE, true);
+        $input = $request->validate([
+            'insights' => in_array($tool, self::LIVE, true) ? 'sometimes|boolean' : 'prohibited',
+            'insightIds' => $expanded ? 'required|array|list|max:7' : 'prohibited',
+            'insightIds.*' => 'uuid|distinct',
+            'funnel' => $expanded && $tool === 'ga4' ? 'nullable|string|in:lead,shop,signup' : 'prohibited',
+            'write' => 'prohibited',
+        ]);
+        if (! $expanded) {
+            return [];
+        }
+        $this->checkConsent($customer, $input['insightIds']);
+
+        return ['insights' => true, 'insightIds' => $input['insightIds']] + array_intersect_key($input, ['funnel' => true]);
     }
 
-    public function assignmentIds(Customer $customer, string $tool): array
+    private function checkConsent(Customer $business, array $ids): void
     {
-        return $this->assignments($customer, $tool)->orderBy('agent_hires.id')->pluck('agent_hires.id')->all();
+        if ($ids !== $this->invitedHires($business)->orderBy('id')->pluck('uuid')->all()) {
+            throw ValidationException::withMessages(['insights' => 'Your agent list changed. Reload the workspace and review access again.']);
+        }
+    }
+
+    public function requireTool(User $user, Customer $customer, string $tool, bool $expanded = false): void
+    {
+        $this->requireOwner($user, $customer);
+        abort_unless(isset(self::TOOLS[$tool]) && $this->assignments($customer, $tool, $expanded)->exists(), 404);
+    }
+
+    public function assignmentIds(Customer $customer, string $tool, bool $expanded = false): array
+    {
+        return $this->assignments($customer, $tool, $expanded)->orderBy('agent_hires.id')->pluck('agent_hires.id')->all();
     }
 
     public function invitedHires(Customer $customer)
@@ -54,28 +84,40 @@ final class AgentTools
             ->where(fn ($query) => $query->where('status', 'pending')->orWhere('settings->invited', true));
     }
 
-    private function assignments(Customer $customer, string $tool)
+    private function assignments(Customer $customer, string $tool, bool $expanded = false)
     {
-        return $this->invitedHires($customer)->whereIn('role', self::TOOLS[$tool][2]);
+        $hires = $this->invitedHires($customer);
+
+        return $expanded && in_array($tool, self::LIVE, true)
+            ? $hires
+            : $hires->whereIn('role', self::TOOLS[$tool][2]);
     }
 
     public function checklist(Customer $customer): array
     {
         $grants = AgentToolGrant::forCustomer($customer)->get()->keyBy('tool');
-        $hires = $this->invitedHires($customer)->get();
-        $tools = [];
+        $hires = $this->invitedHires($customer)->orderBy('id')->get();
+        $tools = $extra = [];
         foreach (self::TOOLS as $key => [$name, $reason, $roles]) {
             $matching = $hires->whereIn('role', $roles);
             $grant = $grants->get($key);
-            if ($matching->isEmpty() && ! $grant) {
+            $live = in_array($key, self::LIVE, true);
+            if ($matching->isEmpty() && ! $grant && (! $live || $hires->isEmpty() || ! $customer->website)) {
                 continue;
             }
-            $tools[] = [
+            $expanded = $live && ($grant?->credentials['insights'] ?? false) === true;
+            $approved = $expanded ? $hires : $matching;
+            $entry = [
+                ...($live ? [
+                    'insights' => $expanded, 'insightIds' => $hires->pluck('uuid')->values(),
+                    'insightAgents' => $hires->whereNotIn('role', $roles)->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
+                    'funnel' => $expanded && $key === 'ga4' ? ($grant->credentials['funnel'] ?? null) : null,
+                ] : []),
                 'key' => $key, 'name' => $name, 'reason' => $reason,
                 'agents' => $matching->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
                 'resource' => $grant?->resource_name,
-                'current' => $grant && $matching->isNotEmpty() && $this->validOwner($grant, $customer)
-                    && GoogleToolReader::currentClient($grant) && ! array_diff($matching->modelKeys(), $grant->hire_ids)
+                'current' => $grant && $approved->isNotEmpty() && $this->validOwner($grant, $customer)
+                    && GoogleToolReader::currentClient($grant) && ! array_diff($approved->modelKeys(), $grant->hire_ids)
                     && self::matchesResource($grant, $customer),
                 ...($key === 'hubspot' ? ['oauth' => HubSpotAccess::configured()] : []),
                 'account' => match ($key) {
@@ -84,9 +126,14 @@ final class AgentTools
                     default => null,
                 },
             ];
+            if ($matching->isEmpty()) {
+                $extra[] = $entry;
+            } else {
+                $tools[] = $entry;
+            }
         }
 
-        return $tools;
+        return [...$tools, ...$extra];
     }
 
     /** A business cannot claim another MCC client by supplying its account number. */
@@ -125,14 +172,21 @@ final class AgentTools
     {
         return DB::transaction(function () use ($user, $customer, $tool, $resourceId, $name, $credentials, $expectedIds, $expectedGrantId) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
-            $this->requireTool($user, $business, $tool);
+            $expanded = ($credentials['insights'] ?? false) === true && in_array($tool, self::LIVE, true);
+            $this->requireTool($user, $business, $tool, $expanded);
+            if ($expanded) {
+                $this->checkConsent($business, $credentials['insightIds'] ?? []);
+                unset($credentials['insightIds']);
+            }
             abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
             abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
-            if (in_array($tool, ['google_ads', 'microsoft_ads'], true) && AgentToolGrant::forCustomer($business)
-                ->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->exists()) {
-                throw ValidationException::withMessages(['account' => 'Disconnect the other advertising account before switching sources.']);
+            if (in_array($tool, ['google_ads', 'microsoft_ads'], true)) {
+                $other = AgentToolGrant::forCustomer($business)->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->first();
+                if ($other && (! $expanded || ($other->credentials['insights'] ?? false) !== true)) {
+                    throw ValidationException::withMessages(['account' => 'Approve expanded access on both accounts or remove the other connection.']);
+                }
             }
-            $ids = $this->assignmentIds($business, $tool);
+            $ids = $this->assignmentIds($business, $tool, $expanded);
             $previous = AgentToolGrant::forCustomer($business)->where('tool', $tool)->first();
             if ($expectedIds !== null && ($ids !== $expectedIds || $previous?->id !== $expectedGrantId)) {
                 throw ValidationException::withMessages([($tool === 'hubspot' ? 'hubspot_access' : 'google_access') => 'Your agents or permissions changed. Review the new list before granting access.']);
@@ -179,7 +233,8 @@ final class AgentTools
             return [];
         }
         foreach (AgentToolGrant::forCustomer($business)->whereJsonContains('hire_ids', $hire->id)->get() as $grant) {
-            if (in_array($hire->role, self::TOOLS[$grant->tool][2] ?? [], true) && $this->validOwner($grant, $business)
+            $expanded = in_array($grant->tool, self::LIVE, true) && ($grant->credentials['insights'] ?? false) === true;
+            if (($expanded || in_array($hire->role, self::TOOLS[$grant->tool][2] ?? [], true)) && $this->validOwner($grant, $business)
                 && self::matchesResource($grant, $business)) {
                 $result[$grant->tool] = $grant;
             }
@@ -215,8 +270,8 @@ final class AgentTools
             $ads = $managedAds || isset($grants['performance']);
             $ready = match ($hire->role) {
                 'seo_auditor', 'tag_manager' => true,
-                'conversion_manager' => isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']) || isset($grants['clarity']),
-                'reporting_analyst' => $ads || isset($grants['ga4']) || isset($grants['hubspot']),
+                'conversion_manager' => $managedAds || isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']) || isset($grants['clarity']),
+                'reporting_analyst' => $ads || isset($grants['clarity']) || isset($grants['ga4']) || isset($grants['hubspot']),
                 'paid_media_manager' => $managedAds || ($ads && isset($grants['budget'])),
                 'competitor_analyst' => isset($grants['competitor']),
                 'ad_creative_producer' => isset($grants['brief']),
@@ -230,9 +285,9 @@ final class AgentTools
             }
             $weekly = match ($hire->role) {
                 'seo_auditor', 'tag_manager', 'competitor_analyst' => true,
-                'conversion_manager' => isset($grants['ga4']) || isset($grants['hubspot']) || isset($grants['clarity']),
+                'conversion_manager' => $managedAds || isset($grants['ga4']) || isset($grants['hubspot']) || isset($grants['clarity']),
                 'paid_media_manager' => $managedAds,
-                'reporting_analyst' => $managedAds || isset($grants['ga4']) || isset($grants['hubspot']),
+                'reporting_analyst' => $managedAds || isset($grants['clarity']) || isset($grants['ga4']) || isset($grants['hubspot']),
                 default => false,
             };
             app(AgentHires::class)->prepareInvitation($user, $business, $hire, $settings, $ready, $weekly);

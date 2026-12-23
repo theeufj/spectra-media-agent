@@ -24,7 +24,7 @@ final class AgentHubSpotController extends Controller
 
     public function start(Request $request, Customer $customer): Response
     {
-        $this->tools->requireTool($request->user(), $customer, 'hubspot');
+        $sharing = $this->tools->sharing($request, $customer, 'hubspot');
         abort_unless(filled($customer->website), 404);
         if (! HubSpotAccess::configured()) {
             return redirect()->route('agents.workspace', $customer)->withErrors(['hubspot_access' => 'HubSpot sign-in is not configured.']);
@@ -35,7 +35,8 @@ final class AgentHubSpotController extends Controller
             'user_id' => $request->user()->id, 'customer_id' => $customer->id,
             'expires_at' => now()->addMinutes(10)->timestamp, 'state' => hash('sha256', $state),
             'client_id' => config('services.agent_hubspot.client_id'),
-            'assignments' => $this->tools->assignmentIds($customer, 'hubspot'),
+            'sharing' => $sharing,
+            'assignments' => $this->tools->assignmentIds($customer, 'hubspot', $sharing['insights'] ?? false),
             'grant_id' => AgentToolGrant::forCustomer($customer)->where('tool', 'hubspot')->value('id'),
         ]);
 
@@ -52,14 +53,15 @@ final class AgentHubSpotController extends Controller
 
         $request->session()->forget(self::INTENT);
         $customer = Customer::findOrFail($intent['customer_id']);
-        $this->tools->requireTool($user, $customer, 'hubspot');
+        $sharing = $intent['sharing'] ?? [];
+        $this->tools->requireTool($user, $customer, 'hubspot', $sharing['insights'] ?? false);
         $back = redirect()->route('agents.workspace', $customer);
         $code = $request->query('code');
         if ($intent['expires_at'] <= now()->timestamp || $request->has('error') || ! is_string($code) || blank($code)) {
             return $back->withErrors(['hubspot_access' => 'HubSpot access was cancelled or expired. Please try again.']);
         }
         if (! $customer->website || ! HubSpotAccess::configured() || $intent['client_id'] !== config('services.agent_hubspot.client_id')
-            || $intent['assignments'] !== $this->tools->assignmentIds($customer, 'hubspot')
+            || $intent['assignments'] !== $this->tools->assignmentIds($customer, 'hubspot', $sharing['insights'] ?? false)
             || $intent['grant_id'] !== AgentToolGrant::forCustomer($customer)->where('tool', 'hubspot')->value('id')) {
             return $back->withErrors(['hubspot_access' => 'The agents or sharing settings changed. Please reconnect HubSpot.']);
         }
@@ -70,7 +72,7 @@ final class AgentHubSpotController extends Controller
             $credentials = $this->access->connect($code);
             app(ToolInsights::class)->hubspot($credentials['access_token'], $customer->timezone);
             $this->tools->grant($user, $customer, 'hubspot', $credentials['hub_id'], 'HubSpot deals · '.$credentials['hub_id'],
-                $credentials, $intent['assignments'], $intent['grant_id']);
+                $credentials + $sharing, $intent['assignments'], $intent['grant_id']);
         } catch (WorkUnavailable $error) {
             return $back->withErrors(['hubspot_access' => $error->getMessage()]);
         } catch (ValidationException) {

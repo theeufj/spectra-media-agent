@@ -145,7 +145,10 @@ class AgentGoogleAccessTest extends TestCase
         $this->get(route('agents.workspace', $this->business))
             ->assertOk()->assertInertia(fn (Assert $page) => $page->where('choices.resources.0.id', 'properties/456')->missing('choices.credentials'))
             ->assertDontSee('private-refresh')->assertDontSee('private-access')->assertDontSee('google-secret');
-        $data = ['resource_id' => 'properties/456', 'selection' => $choices['selection'], 'name' => 'spoofed', 'write' => true];
+        $this->assertFalse($choices['insights']);
+        $this->assertNull($choices['funnel']);
+        $data = ['resource_id' => 'properties/456', 'selection' => $choices['selection'], 'name' => 'spoofed', 'write' => true,
+            'insights' => true, 'funnel' => 'lead', 'insightIds' => $this->business->agentHires()->orderBy('id')->pluck('uuid')->all()];
         $route = route('agents.google.select', [$this->business, 'ga4']);
         $this->post($route, ['resource_id' => 'properties/999'] + $data)->assertSessionHasErrors('resource_id');
         $this->post(route('agents.google.select', [$this->business, 'gtm']), $data)->assertSessionHasErrors('google_access');
@@ -166,6 +169,62 @@ class AgentGoogleAccessTest extends TestCase
         app(AgentTools::class)->disconnect($this->owner, $this->business, 'ga4');
         $this->expectException(WorkUnavailable::class);
         $reader->ga4($grant, '2026-01-01', '2026-01-07');
+    }
+
+    public function test_an_expanded_only_hire_can_receive_exactly_the_analytics_consent_approved_before_google_sign_in(): void
+    {
+        $this->business->agentHires()->where('role', 'seo_auditor')->update(['role' => 'competitor_analyst']);
+        $this->business->agentHires()->where('role', 'tag_manager')->update(['status' => 'cancelled']);
+        $hire = $this->business->agentHires()->where('role', 'competitor_analyst')->sole();
+        $start = route('agents.google.start', [$this->business, 'ga4']);
+        $this->post($start)->assertNotFound();
+        $this->post($start, ['insights' => true])->assertSessionHasErrors('insightIds');
+        Http::fake([
+            self::TOKEN => Http::response($this->token(self::GA4)),
+            self::PROPERTIES => Http::response(['accountSummaries' => [['propertySummaries' => [['property' => 'properties/1']]]]]),
+        ]);
+        $auth = $this->begin('ga4', self::GA4, ['insights' => true, 'insightIds' => [$hire->uuid], 'funnel' => 'shop']);
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'good', 'funnel' => 'signup']))->assertSessionHasNoErrors();
+        $choices = $this->choices();
+        $this->assertTrue($choices['insights']);
+        $this->assertSame('shop', $choices['funnel']);
+        $this->assertArrayNotHasKey('insightIds', $choices);
+        $this->assertArrayNotHasKey('sharing', $choices);
+        $this->post(route('agents.google.select', [$this->business, 'ga4']), [
+            'selection' => $choices['selection'], 'resource_id' => 'properties/1', 'insights' => false, 'funnel' => 'lead',
+        ])->assertSessionHasNoErrors();
+        $grant = AgentToolGrant::sole();
+        $this->assertSame([$hire->id], $grant->hire_ids);
+        $this->assertTrue($grant->credentials['insights']);
+        $this->assertSame('shop', $grant->credentials['funnel']);
+        $this->assertArrayNotHasKey('insightIds', $grant->credentials);
+        Http::assertSentCount(2);
+    }
+
+    public function test_an_expanded_hire_change_invalidates_both_the_google_redirect_and_resource_picker(): void
+    {
+        Http::fake([
+            self::TOKEN => Http::response($this->token(self::SEARCH)),
+            self::SITES => Http::response(['siteEntry' => [['siteUrl' => 'sc-domain:site.test', 'permissionLevel' => 'siteOwner']]]),
+        ]);
+        $sharing = ['insights' => true, 'insightIds' => $this->business->agentHires()->orderBy('id')->pluck('uuid')->all()];
+        $extra = $this->business->agentHires()->where('role', 'tag_manager');
+        $auth = $this->begin('search_console', self::SEARCH, $sharing);
+        $extra->update(['status' => 'paused']);
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'unused']))->assertSessionHasErrors('google_access');
+        Http::assertNothingSent();
+        $this->post(route('agents.google.start', [$this->business, 'search_console']), $sharing)->assertSessionHasErrors('insights');
+
+        $extra->update(['status' => 'pending']);
+        $auth = $this->begin('search_console', self::SEARCH, $sharing);
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'good']))->assertSessionHasNoErrors();
+        $choices = $this->choices();
+        $extra->update(['status' => 'paused']);
+        $this->assertNull($this->choices());
+        $this->post(route('agents.google.select', [$this->business, 'search_console']), [
+            'selection' => $choices['selection'], 'resource_id' => 'sc-domain:site.test',
+        ])->assertSessionHasErrors('google_access');
+        $this->assertDatabaseCount('agent_tool_grants', 0);
     }
 
     public function test_the_google_flow_never_grants_access_from_a_different_user_expired_state_or_abandoned_consent(): void
@@ -356,9 +415,9 @@ class AgentGoogleAccessTest extends TestCase
         return ['access_token' => 'private-access', 'refresh_token' => 'private-refresh', 'scope' => $scope];
     }
 
-    private function begin(string $tool, string $scope): array
+    private function begin(string $tool, string $scope, array $sharing = []): array
     {
-        $response = $this->post(route('agents.google.start', [$this->business, $tool]))->assertRedirect();
+        $response = $this->post(route('agents.google.start', [$this->business, $tool]), $sharing)->assertRedirect();
         $url = $response->headers->get('Location');
         $this->assertStringStartsWith('https://accounts.google.com/o/oauth2/v2/auth?', $url);
         parse_str(parse_url($url, PHP_URL_QUERY), $parameters);

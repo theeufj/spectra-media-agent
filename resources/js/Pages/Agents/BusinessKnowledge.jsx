@@ -22,6 +22,8 @@ const states = {
     processing: ['Processing', 'bg-amber-50 text-amber-900'],
     failed: ['Failed', 'bg-red-50 text-red-800'],
     disabled: ['Disabled', 'bg-stone-100 text-slate-600'],
+    draft: ['Private draft', 'bg-stone-100 text-slate-700'],
+    unassigned: ['No eligible agents', 'bg-amber-50 text-amber-900'],
 };
 
 function ProcessingUpdates() {
@@ -32,8 +34,9 @@ function ProcessingUpdates() {
 function Source({ source, agents, category, open }) {
     const { kind, rate, status, title, version } = source;
     const Icon = kind === 'document' ? DocumentTextIcon : kinds[kind].icon;
-    const [label, colour] = states[source.enabled ? status : 'disabled'];
     const names = agents.filter((agent) => source.roles.includes(agent.role)).map((agent) => agent.name);
+    const state = source.enabled ? (names.length ? status : 'unassigned') : (names.length ? 'disabled' : 'draft');
+    const [label, colour] = states[state];
     return <li className="flex gap-3 py-5 last:pb-0">
         <div className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-brand-darker sm:flex">
             <Icon className="h-5 w-5" />
@@ -49,7 +52,11 @@ function Source({ source, agents, category, open }) {
             {source.body && <p className="line-clamp-2 whitespace-pre-line">{source.body}</p>}
             {source.filename && <p>{source.filename}</p>}
             {rate && <p>{rate.offer} · {rate.currency} {rate.amount}<br />{date(rate.valid_from)} to {date(rate.valid_until)}</p>}
-            <p className="text-xs leading-5">{names.length ? 'Agents · ' + names.join(', ') : 'No assigned agents'}</p>
+            <p className="text-xs leading-5">
+                {state === 'draft' && 'No agents have access. Edit this source to select agents and enable it.'}
+                {state === 'unassigned' && 'No eligible agents currently have access. A paused agent could regain access when it resumes. Edit to disable sharing.'}
+                {names.length > 0 && (source.enabled ? 'Assigned to ' : 'Sharing off for ') + names.join(', ')}
+            </p>
             {source.error && <p role="alert" className="text-red-800">{source.error}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 self-start sm:flex-row sm:items-center">
@@ -139,15 +146,25 @@ export default function BusinessKnowledge({ business, workspaceUrl, studioUrl, a
                 {studioUrl && <Link className={BUTTON} href={studioUrl}><PaintBrushIcon className="h-4 w-4" />Open Creative Studio</Link>}
             </header>
             {flash.success && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{flash.success}</p>}
-            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+            <div className={'grid items-start gap-5' + (agents.length ? ' lg:grid-cols-[minmax(0,1fr)_22rem]' : '')}>
                 <section className={panel}>
                     <h2 className="text-lg font-semibold tracking-tight">Sources · {sources.length}</h2>
-                    {!!agents.length && <div className="my-4 flex flex-wrap gap-2">
+                    <div className="my-4 flex flex-wrap gap-2">
                         {Object.entries(kinds).map(([kind, { label, icon: Icon }]) => <button key={kind} className={BUTTON} onClick={() => open({ kind })}>
                             <Icon className="h-4 w-4" />{label}
                         </button>)}
-                    </div>}
-                    {!agents.length && <p className="mt-3 text-sm text-slate-600">You’ll need an assigned agent to share knowledge.</p>}
+                    </div>
+                    {!agents.length && <p className="mb-4 rounded-xl bg-stone-50 p-4 text-sm leading-6 text-slate-700">
+                        Your agents may be paused or unassigned. Save private drafts now. Once an agent is available,
+                        edit a draft, select the agent and turn on <strong>Enable for new work</strong> to share it.
+                    </p>}
+                    <details className="mb-4 text-sm leading-6 text-slate-600">
+                        <summary className="cursor-pointer font-medium text-brand-darker">Using Notion, Google Drive or OneDrive?</summary>
+                        <p className="mt-2">Export a Notion page as Markdown or PDF. If you get a ZIP, extract the .md or .pdf file first.
+                            From Google Drive or OneDrive, save a document as a PDF with selectable text or a spreadsheet as CSV.</p>
+                        <p className="mt-1">Choose Upload document and select a file up to 5 MB. Each upload is a snapshot. Changes don’t sync automatically.
+                            To update a file, choose Edit and replace it.</p>
+                    </details>
                     {!sources.length ? <div className="mt-5 rounded-xl border border-dashed border-stone-300 px-5 py-10 text-center">
                         <BookOpenIcon className="mx-auto h-8 w-8 text-brand-darker" />
                         <h3 className="mt-3 font-semibold">Start with your brand voice</h3>
