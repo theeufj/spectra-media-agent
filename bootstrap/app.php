@@ -1,8 +1,10 @@
 <?php
 
+use App\Services\AgentWork\Knowledge\Cloud\CloudPrivacy;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Laravel\Nightwatch\Facades\Nightwatch;
 
 $app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -124,13 +126,12 @@ $app = Application::configure(basePath: dirname(__DIR__))
                     $request->is('mcp', 'mcp/*', 'businesses/*/agents/connections*') => '/mcp/[redacted]',
                     $request->is('agent-invitations/*') => '/agent-invitations/[redacted]',
                     $request->is('businesses/*/agents/studio', 'businesses/*/agents/studio/*') => '/businesses/[redacted]/agents/studio',
-                    $request->is('businesses/*/agents/knowledge', 'businesses/*/agents/knowledge/*') => '/businesses/[redacted]/agents/knowledge',
                     $request->is('auth/google/callback') => '/auth/google/callback',
                     $request->is('auth/hubspot/callback') => '/auth/hubspot/callback',
-                    default => null,
+                    default => CloudPrivacy::redactedPath($request->getPathInfo()),
                 };
                 $referer = (string) $request->header('referer');
-                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback');
+                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback') || CloudPrivacy::redactedPath($referer) !== null;
 
                 \App\Models\ExceptionLog::create([
                     'type' => get_class($e),
@@ -172,5 +173,9 @@ $app = Application::configure(basePath: dirname(__DIR__))
     })->create();
 
 $app->singleton(\Illuminate\Contracts\Console\Kernel::class, \App\Console\Kernel::class);
+
+$app->booted(static function (): void {
+    Nightwatch::redactRequests(CloudPrivacy::redactRequest(...));
+});
 
 return $app;

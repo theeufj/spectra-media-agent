@@ -112,20 +112,7 @@ final class IndexAgentDocument implements ShouldQueue
                 return;
             }
 
-            $rows = [];
-            $now = now();
-            foreach ($passages as $position => $content) {
-                $rows[] = [
-                    'customer_id' => $this->customerId,
-                    'agent_knowledge_source_id' => $this->sourceId,
-                    'version' => $this->version,
-                    'position' => $position,
-                    'content' => $content,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
-            }
-            AgentKnowledgeChunk::insert($rows);
+            $source->insertPassages($passages);
             $source->forceFill(['status' => 'ready', 'error' => null])->save();
         });
     }

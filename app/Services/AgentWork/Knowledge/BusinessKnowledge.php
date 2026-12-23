@@ -138,7 +138,7 @@ final class BusinessKnowledge
             ->filter(function (AgentKnowledgeSource $source) use ($business, &$owners) {
                 $source->setRelation('customer', $business);
 
-                return $owners[$source->user_id] ??= $source->authorised();
+                return $source->currentCloudAccess() && ($owners[$source->user_id] ??= $source->authorised());
             })->keyBy('id');
     }
 

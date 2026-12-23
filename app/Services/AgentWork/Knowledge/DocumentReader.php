@@ -31,11 +31,17 @@ final class DocumentReader
             fclose($stream);
         }
 
-        if ($text === false || strlen($text) > self::MAX_BYTES) {
+        return $this->extract((string) $source->filename, $text === false ? '' : $text);
+    }
+
+    /** @return list<string> */
+    public function extract(string $filename, #[\SensitiveParameter] string $text): array
+    {
+        if ($text === '' || strlen($text) > self::MAX_BYTES) {
             throw new DomainException('Upload a readable file of 5 MB or less.');
         }
 
-        $extension = strtolower(pathinfo((string) $source->filename, PATHINFO_EXTENSION));
+        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
         $text = match ($extension) {
             'pdf' => $this->pdf($text),
             'txt', 'md', 'csv' => $text,

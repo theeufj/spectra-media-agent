@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Services\AgentWork\Knowledge\Cloud;
+
+use Laravel\Nightwatch\Records\Request;
+use SensitiveParameter;
+
+/** Keep OAuth codes, searches, file selections and knowledge content out of diagnostic records. */
+final class CloudPrivacy
+{
+    public static function redactedPath(#[SensitiveParameter] string $url): ?string
+    {
+        $path = rawurldecode((string) parse_url($url, PHP_URL_PATH));
+
+        return match (true) {
+            str_contains($path, '/auth/knowledge/') => '/auth/knowledge/[redacted]/callback',
+            str_contains($path, '/agents/knowledge') => '/businesses/[redacted]/agents/knowledge',
+            default => null,
+        };
+    }
+
+    public static function redactRequest(#[SensitiveParameter] Request $record): void
+    {
+        $path = self::redactedPath($record->url);
+        if ($path !== null) {
+            $record->url = $path;
+            $record->payload->replace([]);
+            $record->files->replace([]);
+        }
+        if ($path !== null || self::redactedPath((string) $record->headers->get('referer')) !== null) {
+            $record->headers->remove('referer');
+        }
+    }
+}
