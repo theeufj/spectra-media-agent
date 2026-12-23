@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Models\AgentConnection;
 use App\Models\AgentKnowledgeChunk;
 use App\Models\AgentKnowledgeSource;
 use App\Models\Customer;
@@ -20,7 +21,7 @@ final class PrivateWorkspacePolicy extends CustomerOwnedPolicy
 
     protected function owns(User $user, Model $model): bool
     {
-        return ($model instanceof StudioAsset || $model instanceof StudioBrand
+        return ($model instanceof AgentConnection || $model instanceof StudioAsset || $model instanceof StudioBrand
             || $model instanceof AgentKnowledgeSource || $model instanceof AgentKnowledgeChunk)
             && $model->customer instanceof Customer && $user->isOwnerOf($model->customer);
     }

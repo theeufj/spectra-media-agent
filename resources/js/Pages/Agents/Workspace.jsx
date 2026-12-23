@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
     ArrowPathIcon, ArrowTrendingUpIcon, BookOpenIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
-    CircleStackIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
+    CircleStackIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, LinkIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
     ScaleIcon, TagIcon, UserPlusIcon,
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
@@ -297,7 +297,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl, connectionsUrl }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -347,6 +347,9 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                 {!operator && enabled && canApprove && <div className="flex flex-wrap gap-2">
                     {knowledgeUrl && <Link className={BUTTON} href={knowledgeUrl}>
                         <BookOpenIcon className="h-4 w-4" />Business Knowledge
+                    </Link>}
+                    {connectionsUrl && <Link className={BUTTON} href={connectionsUrl}>
+                        <LinkIcon className="h-4 w-4" />Connections
                     </Link>}
                     {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
                         <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}

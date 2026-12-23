@@ -2,9 +2,11 @@
 
 use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
+use App\Http\Controllers\AgentConnectionController;
 use App\Http\Controllers\AgentGoogleAccessController;
 use App\Http\Controllers\AgentInvitationController;
 use App\Http\Controllers\AgentKnowledgeController;
+use App\Http\Controllers\AgentMcpOAuthController;
 use App\Http\Controllers\AgentOnboardingController;
 use App\Http\Controllers\AgentToolsController;
 use App\Http\Controllers\AnalyticsController;
@@ -21,6 +23,7 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SeoController;
+use App\Http\Middleware\RequireAgentMcp;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [LandingController::class, 'index'])->name('landing');
@@ -29,6 +32,13 @@ Route::middleware('throttle:15,1')->group(function () {
     Route::post('/agent-invitations/{token}', [AgentInvitationController::class, 'accept'])->name('agents.accept');
 });
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::middleware([RequireAgentMcp::class, 'throttle:30,1,mcp-owner'])->group(function () {
+        Route::get('/mcp/authorize', [AgentMcpOAuthController::class, 'consent'])->name('agents.mcp.authorize');
+        Route::post('/mcp/authorize', [AgentMcpOAuthController::class, 'decide'])->name('agents.mcp.decide');
+        Route::get('/businesses/{customer}/agents/connections', [AgentConnectionController::class, 'index'])->name('agents.connections.index');
+        Route::delete('/businesses/{customer}/agents/connections/{connection}', [AgentConnectionController::class, 'destroy'])
+            ->whereUuid('connection')->name('agents.connections.destroy');
+    });
     Route::prefix('/businesses/{customer}/agents/knowledge')->name('agents.knowledge.')
         ->controller(AgentKnowledgeController::class)->whereUuid('source')->group(function () {
             Route::get('/', 'index')->name('index');

@@ -1,0 +1,118 @@
+<?php
+
+namespace App\Services\AgentWork\Mcp;
+
+use App\Models\AgentConnection;
+use App\Models\AgentHire;
+use App\Models\Customer;
+use App\Models\User;
+use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentTools;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Laravel\Passport\Client;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\ResourceServer;
+use Psr\Http\Message\ServerRequestInterface;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+
+final readonly class Connections
+{
+    public const SCOPE = 'agents:read';
+
+    public function __construct(private AgentCatalogue $catalogue, private AgentTools $tools) {}
+
+    public function businesses(User $user): array
+    {
+        return $user->customers()->wherePivot('role', 'owner')->where('agent_invite_only', true)
+            ->where('advertising_enabled', false)->where('is_sandbox', false)->orderBy('name')->get()
+            ->filter(fn (Customer $business) => $this->canConnect($user, $business))
+            ->map(fn (Customer $business) => [
+                ...$business->only(['uuid', 'name']),
+                'agents' => $this->hires($business)->map(fn (AgentHire $hire) => [
+                    ...$hire->only(['uuid', 'status']), 'name' => $this->catalogue->name($hire->role),
+                ])->values()->all(),
+            ])->filter(fn ($row) => $row['agents'])->values()->all();
+    }
+
+    private function canConnect(User $user, Customer $business): bool
+    {
+        try {
+            $this->tools->requireOwner($user, $business);
+
+            return true;
+        } catch (AuthorizationException|HttpExceptionInterface) {
+            return false;
+        }
+    }
+
+    /** Pausing a schedule keeps past reports readable. A replacement hire needs new consent.
+     * @return Collection<string, AgentHire>
+     */
+    public function hires(Customer $business, ?AgentConnection $grant = null): Collection
+    {
+        $hires = $business->agentHires()->where('operator_managed', true)
+            ->whereIn('status', ['pending', 'active', 'paused'])
+            ->whereIn('role', array_keys(config('agent_work.roles')))
+            ->orderBy('id')->get(['id', 'customer_id', 'uuid', 'role', 'status'])->toBase()->keyBy('uuid');
+
+        return $grant ? $hires->filter(fn (AgentHire $hire) => ($grant->assignments[$hire->uuid] ?? null) === $hire->role) : $hires;
+    }
+
+    public function grant(User $user, Customer $business, string $clientId, array $selection): AgentConnection
+    {
+        $this->tools->requireOwner($user, $business);
+        $selected = $this->hires($business)->only($selection);
+        abort_if(! $selection || count($selection) !== $selected->count(), 404);
+
+        $connection = new AgentConnection;
+        $connection->forceFill([
+            'customer_id' => $business->id, 'user_id' => $user->id, 'client_id' => $clientId,
+            'assignments' => $selected->pluck('role', 'uuid')->all(), 'expires_at' => now()->addDays(90),
+        ])->save();
+
+        return $connection;
+    }
+
+    public function authenticate(ServerRequestInterface $request): ?AgentConnection
+    {
+        // Validate a Passport bearer token only. Never fall back to a session
+        // cookie, a Sanctum personal token or the default admin guard.
+        try {
+            $verified = app(ResourceServer::class)->validateAuthenticatedRequest($request);
+        } catch (OAuthServerException) {
+            return null;
+        }
+
+        if ($verified->getAttribute('oauth_scopes') !== [self::SCOPE]) {
+            return null;
+        }
+        $grant = AgentConnection::with(['customer', 'owner'])
+            ->where('uuid', $verified->getAttribute('oauth_user_id'))
+            ->where('client_id', $verified->getAttribute('oauth_client_id'))
+            ->whereNull('revoked_at')->where('expires_at', '>', now())->first();
+        if (! $grant || ! $grant->customer || ! $grant->owner ||
+            ! Client::whereKey($grant->client_id)->where('revoked', false)->exists() ||
+            ! $this->canConnect($grant->owner, $grant->customer)) {
+            return null;
+        }
+
+        return $grant;
+    }
+
+    public function revoke(AgentConnection $connection): void
+    {
+        DB::transaction(function () use ($connection) {
+            // Use the same lock order as token exchange, including refresh.
+            Client::whereKey($connection->client_id)->lockForUpdate()->firstOrFail();
+            $connection->forceFill(['revoked_at' => now()])->save();
+            DB::table('oauth_auth_codes')->where('user_id', $connection->uuid)->update(['revoked' => true]);
+            $tokens = DB::table('oauth_access_tokens')->where('user_id', $connection->uuid);
+            DB::table('oauth_refresh_tokens')->whereIn('access_token_id', (clone $tokens)->select('id'))->update(['revoked' => true]);
+            $tokens->update(['revoked' => true]);
+        });
+        Log::info('Agent connection revoked', ['connection' => $connection->uuid]);
+    }
+}

@@ -59,6 +59,8 @@ final class AgentOnboardingController extends Controller
         $access = [];
         if ($owner && $customer->agent_invite_only && ! $customer->hasAdvertising()) {
             $access = [
+                'connectionsUrl' => \App\Http\Middleware\RequireAgentMcp::available($request) && ! $user->banned_at
+                    ? route('agents.connections.index', $customer) : null,
                 'knowledgeUrl' => route('agents.knowledge.index', $customer),
                 'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer),

@@ -89,6 +89,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Only the connector issues Passport tokens. No general API guard,
+        // cookie authentication, password grant or implicit approval routes.
+        \Laravel\Passport\Passport::ignoreRoutes();
+        \Laravel\Passport\Passport::tokensCan([\App\Services\AgentWork\Mcp\Connections::SCOPE => 'Read selected agents, reports and history']);
+        \Laravel\Passport\Passport::defaultScopes([\App\Services\AgentWork\Mcp\Connections::SCOPE]);
+        \Laravel\Passport\Passport::tokensExpireIn(new \DateInterval('PT1H'));
+        \Laravel\Passport\Passport::refreshTokensExpireIn(new \DateInterval('P30D'));
+
         $this->app->tag(FacebookMarketResearchProvider::class, 'campaign.market_research.providers');
 
         // One per request. getPlatformComparison() and getFunnelAnalysis() are
@@ -225,6 +233,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(\App\Models\AgentToolGrant::class, \App\Policies\AgentToolGrantPolicy::class);
         Gate::policy(\App\Models\StudioAsset::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\StudioBrand::class, \App\Policies\PrivateWorkspacePolicy::class);
+        Gate::policy(\App\Models\AgentConnection::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentKnowledgeSource::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentKnowledgeChunk::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentSource::class, \App\Policies\AgentSourcePolicy::class);

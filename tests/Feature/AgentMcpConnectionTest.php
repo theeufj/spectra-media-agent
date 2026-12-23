@@ -1,0 +1,399 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AgentConnection;
+use App\Models\Customer;
+use App\Models\User;
+use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\Mcp\Connections;
+use App\Services\AgentWork\WorkspaceInvitations;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Inertia\Testing\AssertableInertia as Assert;
+use Laravel\Passport\Passport;
+use Tests\TestCase;
+
+final class AgentMcpConnectionTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private Customer $business;
+
+    private User $owner;
+
+    private string $client;
+
+    private string $callback = 'https://claude.ai/api/mcp/auth_callback';
+
+    private string $recipient = 'Claude';
+
+    private string $verifier;
+
+    private static array $keys;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        if (! isset(self::$keys)) {
+            $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+            openssl_pkey_export($key, $private);
+            self::$keys = ['passport.private_key' => $private, 'passport.public_key' => openssl_pkey_get_details($key)['key']];
+        }
+        config(self::$keys + ['agent_work.enabled' => true]);
+        Mail::fake();
+        $this->business = app(WorkspaceInvitations::class)->create('owner@example.com', array_keys(config('agent_work.roles')));
+        $this->owner = User::factory()->create(['email' => 'owner@example.com']);
+        $this->business->users()->attach($this->owner, ['role' => 'owner']);
+        $this->verifier = Str::random(64);
+    }
+
+    private function register(string $method = 'none'): array
+    {
+        $data = $this->postJson('/mcp/register', [
+            'client_name' => 'Untrusted label',
+            'redirect_uris' => [$this->callback],
+            'token_endpoint_auth_method' => $method,
+        ])->assertCreated()->assertJsonPath('client_name', $this->recipient)->json();
+        $this->client = $data['client_id'];
+
+        return $data;
+    }
+
+    private function params(): array
+    {
+        return [
+            'client_id' => $this->client, 'redirect_uri' => $this->callback,
+            'response_type' => 'code', 'scope' => Connections::SCOPE, 'state' => 'state-with+symbols=/',
+            'resource' => url('/mcp'), 'code_challenge_method' => 'S256',
+            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $this->verifier, true)), '+/', '-_'), '='),
+        ];
+    }
+
+    private function consent(): string
+    {
+        $page = $this->actingAs($this->owner)->get('/mcp/authorize?'.http_build_query($this->params()))
+            ->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertInertia(fn (Assert $page) => $page->component('Agents/AuthorizeConnection')
+                ->where('client', $this->recipient)->where('redirectUri', $this->callback)->has('businesses.0.agents')->missing('businesses.0.id'));
+
+        return $page->inertiaProps('requestId');
+    }
+
+    private function code(?array $agents = null, ?Customer $business = null): string
+    {
+        $business ??= $this->business;
+        $id = $this->consent();
+        $result = $this->post('/mcp/authorize', [
+            'request_id' => $id, 'decision' => 'allow', 'business' => $business->uuid,
+            'agents' => $agents ?? $business->agentHires()->pluck('uuid')->all(),
+            'redirect_uri' => 'https://forged.invalid', 'state' => 'replaced',
+        ], ['X-Inertia' => 'true'])->assertStatus(409);
+        $location = $result->headers->get('X-Inertia-Location');
+        $this->assertStringStartsWith($this->callback.'?', $location);
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $this->assertSame($this->params()['state'], $query['state']);
+        $this->assertSame(url('/'), $query['iss']);
+
+        return $query['code'];
+    }
+
+    private function exchange(string $code, array $override = []): TestResponse
+    {
+        return $this->post('/mcp/token', $override + [
+            'client_id' => $this->client, 'redirect_uri' => $this->callback,
+            'code' => $code, 'grant_type' => 'authorization_code', 'code_verifier' => $this->verifier,
+            'resource' => url('/mcp'),
+        ]);
+    }
+
+    private function rpc(string $token, string $method, array $params = []): TestResponse
+    {
+        return $this->postJson('/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params,
+        ], ['Authorization' => 'Bearer '.$token, 'Accept' => 'application/json, text/event-stream']);
+    }
+
+    private function tool(string $token, string $name, array $args = []): TestResponse
+    {
+        return $this->rpc($token, 'tools/call', ['name' => $name, 'arguments' => $args]);
+    }
+
+    public function test_discovery_consent_and_read_only_claude_session(): void
+    {
+        $this->postJson('/mcp', ['id' => 1, 'jsonrpc' => '2.0', 'method' => 'initialize'])
+            ->assertUnauthorized()->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", resource_metadata="'.url('/.well-known/oauth-protected-resource/mcp').'"');
+        $this->getJson('/.well-known/oauth-protected-resource/mcp')->assertOk()->assertJsonPath('resource', url('/mcp'));
+        $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+            ->assertJsonPath('authorization_response_iss_parameter_supported', true)
+            ->assertJsonPath('authorization_endpoint', url('/mcp/authorize'))->assertJsonPath('token_endpoint', url('/mcp/token'));
+        $this->register();
+        $this->actingAs($this->owner)->get(route('agents.workspace', $this->business))
+            ->assertInertia(fn (Assert $page) => $page->where('connectionsUrl', route('agents.connections.index', $this->business)));
+        $token = $this->exchange($this->code())->assertOk()->assertJsonPath('scope', Connections::SCOPE)->json('access_token');
+        $this->rpc($token, 'initialize', ['protocolVersion' => '2025-11-25', 'capabilities' => [], 'clientInfo' => ['name' => 'test', 'version' => '1']])
+            ->assertOk()->assertJsonPath('result.serverInfo.name', 'SiteToSpend agents');
+        $tools = $this->rpc($token, 'tools/list')->assertOk()->assertJsonCount(5, 'result.tools')->json('result.tools');
+        $this->assertEqualsCanonicalizing(['list_agents', 'get_agent_capabilities', 'get_work_history', 'get_latest_report', 'get_report'], array_column($tools, 'name'));
+        foreach ($tools as $tool) {
+            $this->assertTrue($tool['annotations']['readOnlyHint']);
+            $this->assertFalse($tool['annotations']['destructiveHint']);
+        }
+        $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+    }
+
+    public function test_generic_clients_register_with_a_callback_identity_and_cannot_swap_recipients(): void
+    {
+        $this->actingAs($this->owner);
+        foreach ([
+            'https://assistant.example.org/oauth/complete' => 'assistant.example.org',
+            'http://127.0.0.1:45301/callback' => '127.0.0.1',
+            'http://[::1]:8172/callback' => '[::1]',
+            'http://localhost:3000/return' => 'localhost',
+            'https://chatgpt.com/connector/oauth/specific_123-456' => 'ChatGPT',
+        ] as $callback => $recipient) {
+            $this->callback = $callback;
+            $this->recipient = $recipient;
+            $this->register();
+            $this->get('/mcp/authorize?'.http_build_query(['redirect_uri' => 'https://other.example.org/login'] + $this->params()))
+                ->assertBadRequest();
+            $token = $this->exchange($this->code())->assertOk()->json('access_token');
+            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+            $this->get(route('agents.connections.index', $this->business))
+                ->assertInertia(fn (Assert $page) => $page->where('connections.0.client', $recipient));
+        }
+    }
+
+    public function test_callback_registration_rejects_unsafe_destinations_and_mixed_recipients(): void
+    {
+        foreach ([
+            ['http://assistant.example.com/callback'], ['https://chatgpt.com@evil.example/callback'],
+            ['https://example.com/callback#fragment'], ['https://example.com/callback?state=fake'],
+            ['https://chatgpt.com/something-else'], ['https://*.example.org/callback'],
+            ['https://one.example.com/return', 'https://two.example.com/return'],
+            ['javascript:alert(1)'], [[]],
+        ] as $invalid) {
+            $this->postJson('/mcp/register', ['redirect_uris' => $invalid])
+                ->assertBadRequest()->assertJsonPath('error', 'invalid_redirect_uri');
+        }
+    }
+
+    public function test_chatgpt_reads_only_selected_agents_history_and_public_reports_without_a_session(): void
+    {
+        $this->callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
+        $this->recipient = 'ChatGPT';
+        $this->withHeader('Origin', 'https://chatgpt.com');
+        $this->register();
+        $hires = $this->business->agentHires()->orderBy('id')->get();
+        $hires->first()->forceFill(['status' => 'paused'])->save();
+        foreach ($hires as $hire) {
+            $item = $hire->workItems()->create([
+                'customer_id' => $this->business->id, 'action' => app(AgentCatalogue::class)->role($hire->role)->actions()[0],
+                'status' => 'completed', 'trigger' => 'manual', 'request_key' => (string) Str::uuid(),
+                'scope_version' => 1, 'target' => 'https://example.com/?token=secret', 'deadline_at' => now()->addDay(),
+            ]);
+            $item->record('completed', null, [
+                'title' => 'Result for '.$hire->role, 'summary' => 'Summary', 'knowledge_guidance' => 'private-guidance',
+                'knowledge_sources' => [['title' => 'private-knowledge']], 'metrics' => [['label' => 'Total', 'value' => 42]],
+                'findings' => [['title' => 'Finding', 'detail' => 'An observation', 'internal' => 'private-note']],
+            ]);
+        }
+        $token = $this->exchange($this->code())->assertOk()->json('access_token');
+        $single = $this->exchange($this->code([$hires->last()->uuid]))->assertOk()->json('access_token');
+        auth()->forgetGuards();
+        $this->assertGuest();
+        foreach ($hires as $hire) {
+            $args = ['agent_uuid' => $hire->uuid];
+            $this->tool($token, 'get_agent_capabilities', $args)->assertOk()->assertJsonPath('result.structuredContent.read_only', true);
+            $history = $this->tool($token, 'get_work_history', $args)->assertOk()
+                ->assertJsonPath('result.structuredContent.items.0.status', 'completed')->assertDontSee('secret');
+            $work = $history->json('result.structuredContent.items.0.work_uuid');
+            $this->tool($token, 'get_latest_report', $args)->assertOk()
+                ->assertJsonPath('result.structuredContent.report.title', 'Result for '.$hire->role)
+                ->assertDontSee('private-');
+            $this->tool($token, 'get_report', $args + ['work_uuid' => $work])->assertOk()
+                ->assertJsonPath('result.structuredContent.report.findings.0.detail', 'An observation')->assertDontSee('private-');
+        }
+        $this->tool($single, 'list_agents')->assertJsonCount(1, 'result.structuredContent.agents');
+        $this->tool($single, 'get_latest_report', ['agent_uuid' => $hires->first()->uuid])->assertJsonPath('result.isError', true);
+        $this->tool($single, 'get_report', ['agent_uuid' => $hires->last()->uuid, 'work_uuid' => $hires->first()->workItems()->sole()->uuid])
+            ->assertJsonPath('result.isError', true)->assertDontSee('Result for');
+        $this->tool($token, 'get_work_history', ['agent_uuid' => $hires->first()->uuid, 'limit' => 500])
+            ->assertJsonPath('result.isError', true);
+        $this->tool($single, 'list_agents', ['customer_id' => $this->business->id])->assertJsonPath('result.isError', true);
+        $this->tool($single, 'run_agent')->assertJsonPath('error.code', -32602);
+        $this->tool($single, 'approve')->assertJsonPath('error.code', -32602);
+        $this->tool($single, 'search_business_knowledge')->assertJsonPath('error.code', -32602);
+        $hires->last()->forceFill(['status' => 'cancelled'])->save();
+        $this->tool($single, 'list_agents')->assertJsonCount(0, 'result.structuredContent.agents');
+        $this->assertDatabaseCount('agent_work_items', 7);
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_revocation_disables_bearer_refresh_and_unredeemed_codes_only_for_this_business(): void
+    {
+        $this->register();
+        $other = app(WorkspaceInvitations::class)->create('other@example.com', ['seo_auditor']);
+        $other->users()->attach($this->owner, ['role' => 'owner']);
+        $first = $this->exchange($this->code())->assertOk()->json();
+        $otherToken = $this->exchange($this->code(null, $other))->assertOk()->json('access_token');
+        $this->tool($otherToken, 'list_agents')->assertJsonCount(1, 'result.structuredContent.agents');
+        $this->tool($first['access_token'], 'get_latest_report', ['agent_uuid' => $other->agentHires()->sole()->uuid])
+            ->assertJsonPath('result.isError', true);
+        $grant = AgentConnection::forCustomer($this->business)->sole();
+        $this->get(route('agents.connections.index', $this->business))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Agents/Connections')->where('endpoint', url('/mcp'))
+                ->has('connections', 1)->has('connections.0.agents', 7)->where('connections.0.uuid', $grant->uuid)
+                ->whereNot('connections.0.last_used_at', null)->missing('connections.0.client_id'));
+        $this->delete(route('agents.connections.destroy', [$other, $grant]))->assertNotFound();
+        $this->delete(route('agents.connections.destroy', [$this->business, $grant]))->assertRedirect();
+        $this->rpc($first['access_token'], 'tools/list')->assertUnauthorized();
+        $this->refreshToken($first['refresh_token'])->assertBadRequest();
+        $this->rpc($otherToken, 'tools/list')->assertOk();
+        $code = $this->code();
+        $unredeemed = AgentConnection::forCustomer($this->business)->whereNull('revoked_at')->sole();
+        $this->delete(route('agents.connections.destroy', [$this->business, $unredeemed]))->assertRedirect();
+        $this->exchange($code)->assertBadRequest();
+    }
+
+    private function refreshToken(string $token): TestResponse
+    {
+        return $this->post('/mcp/token', ['grant_type' => 'refresh_token', 'client_id' => $this->client, 'refresh_token' => $token]);
+    }
+
+    public function test_pkce_single_use_codes_resource_binding_and_rotating_tokens(): void
+    {
+        $this->register();
+        $code = $this->code();
+        $this->exchange($code, ['resource' => 'https://different.invalid/mcp'])->assertBadRequest();
+        $this->exchange($code, ['code_verifier' => Str::random(64)])->assertBadRequest();
+        $this->exchange($code, ['redirect_uri' => 'https://different.invalid'])->assertBadRequest();
+        $tokens = $this->exchange($code)->assertOk()->json();
+        $this->exchange($code)->assertBadRequest();
+        $fresh = $this->refreshToken($tokens['refresh_token'])->assertOk()->json();
+        $this->assertNotSame($tokens['access_token'], $fresh['access_token']);
+        $this->rpc($tokens['access_token'], 'tools/list')->assertUnauthorized();
+        $this->refreshToken($tokens['refresh_token'])->assertBadRequest();
+        $this->rpc($fresh['access_token'], 'tools/list')->assertOk();
+        AgentConnection::sole()->forceFill(['expires_at' => now()->subMinute()])->save();
+        $this->rpc($fresh['access_token'], 'tools/list')->assertUnauthorized();
+        $this->refreshToken($fresh['refresh_token'])->assertBadRequest();
+    }
+
+    public function test_denial_is_final_and_untrusted_clients_scopes_and_callback_urls_are_rejected(): void
+    {
+        $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback.'.invalid']])->assertBadRequest();
+        $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback, 'http://localhost/test']])->assertBadRequest();
+        $this->register();
+        $url = '/mcp/authorize?'.http_build_query($this->params());
+        $this->get($url)->assertRedirect(route('login'));
+        $this->actingAs($this->owner);
+        foreach ([
+            ['redirect_uri' => 'https://claude.ai.invalid/callback'], ['scope' => 'agents:write'],
+            ['resource' => 'https://other.invalid/mcp'], ['code_challenge_method' => 'plain'],
+            ['client_id' => (string) Str::uuid()], ['code_challenge' => ''],
+        ] as $invalid) {
+            $this->get('/mcp/authorize?'.http_build_query($invalid + $this->params()))->assertBadRequest();
+        }
+        $id = $this->consent();
+        $this->post('/mcp/authorize', ['decision' => 'deny', 'request_id' => $id])
+            ->assertRedirect($this->callback.'?'.http_build_query(['error' => 'access_denied', 'state' => $this->params()['state'], 'iss' => url('/')]));
+        $this->post('/mcp/authorize', ['decision' => 'allow', 'request_id' => $id])->assertStatus(419);
+        $this->assertDatabaseCount('agent_connections', 0);
+        $this->assertDatabaseCount('oauth_auth_codes', 0);
+        $this->post('/mcp/token', ['grant_type' => 'client_credentials', 'client_id' => $this->client])->assertBadRequest();
+        $this->post('/mcp/token', ['grant_type' => 'password', 'client_id' => $this->client])->assertBadRequest();
+    }
+
+    public function test_owner_membership_is_checked_again_on_every_request_and_on_refresh(): void
+    {
+        $this->register();
+        $other = app(WorkspaceInvitations::class)->create('other@example.com', ['seo_auditor']);
+        $foreignAgent = $other->agentHires()->sole()->uuid;
+        $id = $this->consent();
+        $this->post('/mcp/authorize', [
+            'decision' => 'allow', 'request_id' => $id, 'business' => $this->business->uuid, 'agents' => [$foreignAgent],
+        ])->assertNotFound();
+        $tokens = $this->exchange($this->code())->assertOk()->json();
+        $grant = AgentConnection::sole();
+        $this->business->users()->updateExistingPivot($this->owner->id, ['role' => 'member']);
+        $this->get(route('agents.connections.index', $this->business))->assertNotFound();
+        $this->delete(route('agents.connections.destroy', [$this->business, $grant]))->assertNotFound();
+        auth()->forgetGuards();
+        $this->rpc($tokens['access_token'], 'tools/list')->assertUnauthorized();
+        $this->refreshToken($tokens['refresh_token'])->assertBadRequest();
+    }
+
+    public function test_disabling_connector_or_changing_authority_blocks_access_including_impersonation(): void
+    {
+        $this->register();
+        $token = $this->exchange($this->code())->assertOk()->json('access_token');
+        $this->postJson('/mcp', ['method' => 'tools/list', 'jsonrpc' => '2.0', 'id' => 1])->assertUnauthorized();
+        $this->rpc('invalid', 'tools/list')->assertUnauthorized();
+        $this->withSession(['impersonate_user_id' => 1])->get(route('agents.connections.index', $this->business))->assertForbidden();
+        $this->get('/mcp/authorize?'.http_build_query($this->params()))->assertForbidden();
+        $this->flushSession();
+        $this->owner->forceFill(['banned_at' => now()])->save();
+        $this->rpc($token, 'tools/list')->assertUnauthorized();
+        $this->owner->forceFill(['banned_at' => null])->save();
+        $this->business->forceFill(['advertising_enabled' => true])->save();
+        $this->rpc($token, 'tools/list')->assertUnauthorized();
+        config(['agent_work.enabled' => false]);
+        $this->rpc($token, 'tools/list')->assertNotFound();
+    }
+
+    public function test_confidential_clients_require_their_registered_secret_even_with_pkce(): void
+    {
+        $registration = $this->register('client_secret_post');
+        $code = $this->code();
+        $this->exchange($code)->assertBadRequest();
+        $this->exchange($code, ['client_secret' => $registration['client_secret']])->assertOk()->assertJsonStructure(['access_token', 'refresh_token']);
+    }
+
+    public function test_connector_is_hidden_without_keys_and_wrong_origins_are_rejected(): void
+    {
+        $this->postJson('/mcp', ['id' => 1, 'method' => 'tools/list', 'jsonrpc' => '2.0'], ['Origin' => 'https://untrusted.invalid'])->assertForbidden();
+        $original = Passport::$keyPath;
+        Passport::loadKeysFrom(storage_path('framework/testing/no-mcp-keys'));
+        try {
+            config(['passport.public_key' => null, 'passport.private_key' => null]);
+            $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+            $this->actingAs($this->owner)->get(route('agents.workspace', $this->business))->assertInertia(
+                fn (Assert $page) => $page->where('connectionsUrl', null)
+            );
+            $this->get(route('agents.connections.index', $this->business))->assertNotFound();
+        } finally {
+            Passport::$keyPath = $original;
+        }
+    }
+
+    public function test_basic_client_auth_and_explicit_approval_can_be_used_without_requesting_extra_scopes(): void
+    {
+        $client = $this->register('client_secret_basic');
+        $code = $this->code();
+        $response = $this->post('/mcp/token', [
+            'code' => $code, 'grant_type' => 'authorization_code', 'code_verifier' => $this->verifier,
+            'redirect_uri' => $this->callback,
+        ], ['Authorization' => 'Basic '.base64_encode($client['client_id'].':'.$client['client_secret'])]);
+        $response->assertOk()->assertJsonPath('scope', Connections::SCOPE);
+    }
+
+    public function test_authorization_is_bound_to_the_approving_owner_and_expires(): void
+    {
+        $this->register();
+        $id = $this->consent();
+        $other = User::factory()->create();
+        $this->business->users()->attach($other, ['role' => 'owner']);
+        $data = ['decision' => 'allow', 'request_id' => $id, 'business' => $this->business->uuid,
+            'agents' => $this->business->agentHires()->pluck('uuid')->all()];
+        $this->actingAs($other)->post('/mcp/authorize', $data)->assertStatus(419);
+        $this->travel(11)->minutes();
+        $this->actingAs($this->owner)->post('/mcp/authorize', $data)->assertStatus(419);
+        $this->assertDatabaseCount('agent_connections', 0);
+    }
+}
