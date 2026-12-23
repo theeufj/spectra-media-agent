@@ -38,7 +38,11 @@ final class AgentAdPerformance extends BaseMicrosoftAdsService
                 throw new WorkUnavailable('microsoft_ads_access', 'SiteToSpend needs to check its Microsoft Advertising connection.');
             }
 
-            $today = CarbonImmutable::today($business->timezone ?: 'UTC');
+            // Microsoft returns UTC days and conversions can take three hours to settle.
+            // Exclude the in-progress day for both UTC reporting and the business.
+            $cutoff = CarbonImmutable::now('UTC')->subHours(3)->startOfDay();
+            $localDate = CarbonImmutable::today($business->timezone ?: 'UTC')->toDateString();
+            $today = CarbonImmutable::parse(min($cutoff->toDateString(), $localDate), 'UTC');
             $url = $this->reportUrl($grant, $today);
             $this->requireCurrent($grant);
             $csv = $this->download($url);
@@ -84,7 +88,12 @@ final class AgentAdPerformance extends BaseMicrosoftAdsService
                 'ReturnOnlyCompleteData' => true, 'ExcludeColumnHeaders' => false,
                 'ExcludeReportHeader' => true, 'ExcludeReportFooter' => true,
                 'Columns' => self::COLUMNS, 'Scope' => ['AccountIds' => [(string) $this->customer->microsoft_ads_account_id]],
-                'Time' => ['CustomDateRangeStart' => $date($today->subDays(14)), 'CustomDateRangeEnd' => $date($today->subDay())],
+                // This sets Microsoft's notion of today, not the time zone of the downloaded data.
+                'Time' => [
+                    'ReportTimeZone' => 'GreenwichMeanTimeDublinEdinburghLisbonLondon',
+                    'CustomDateRangeStart' => $date($today->subDays(14)),
+                    'CustomDateRangeEnd' => $date($today->subDay()),
+                ],
             ]]);
             $id = $result['ReportRequestId'] ?? null;
             if (! is_string($id) || blank($id) || strlen($id) > 40) {
@@ -124,7 +133,7 @@ final class AgentAdPerformance extends BaseMicrosoftAdsService
             ? 'reporting.api.sandbox.bingads.microsoft.com' : 'reporting.api.bingads.microsoft.com';
         $response = Http::acceptJson()->withToken($this->accessToken)->withHeaders([
             'DeveloperToken' => $this->config['developer_token'],
-            'CustomerId' => (string) $business->microsoft_ads_customer_id,
+            'CustomerId' => (string) $this->config['manager_account_id'],
             'CustomerAccountId' => (string) $business->microsoft_ads_account_id,
         ])->withoutRedirecting()->connectTimeout(2)->timeout(5)
             ->post("https://{$host}/Reporting/v13/GenerateReport/{$operation}", $body);

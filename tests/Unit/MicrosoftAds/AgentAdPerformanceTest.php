@@ -43,7 +43,7 @@ class AgentAdPerformanceTest extends TestCase
     {
         parent::setUp();
         Sleep::fake();
-        $this->travelTo(CarbonImmutable::parse('2026-12-22 21:00:00 UTC'));
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 06:00:00 UTC'));
         config(['agent_work.enabled' => true, 'microsoftads' => [
             'developer_token' => 'developer-token', 'client_id' => 'reporter', 'client_secret' => 'secret',
             'refresh_token' => 'management-refresh', 'manager_account_id' => '9999',
@@ -94,6 +94,7 @@ class AgentAdPerformanceTest extends TestCase
             $report = $r['ReportRequest'];
             $this->assertSame('AccountPerformanceReportRequest', $report['Type']);
             $this->assertSame('Daily', $report['Aggregation']);
+            $this->assertSame('GreenwichMeanTimeDublinEdinburghLisbonLondon', $report['Time']['ReportTimeZone']);
             $this->assertSame(['AccountIds' => ['5678']], $report['Scope']);
             $this->assertSame(['Year' => 2026, 'Month' => 12, 'Day' => 9], $report['Time']['CustomDateRangeStart']);
             $this->assertSame(['Year' => 2026, 'Month' => 12, 'Day' => 22], $report['Time']['CustomDateRangeEnd']);
@@ -105,10 +106,21 @@ class AgentAdPerformanceTest extends TestCase
         foreach (['Submit', 'Poll'] as $operation) {
             Http::assertSent(fn (Request $r) => $r->url() === self::REPORT.$operation && $r->method() === 'POST'
                 && $r->hasHeader('Authorization', 'Bearer management-access') && $r->hasHeader('DeveloperToken', 'developer-token')
-                && $r->hasHeader('CustomerId', '1234') && $r->hasHeader('CustomerAccountId', '5678'));
+                && $r->hasHeader('CustomerId', '9999') && $r->hasHeader('CustomerAccountId', '5678'));
         }
         Http::assertSent(fn (Request $r) => $r->url() === self::DOWNLOAD && $r->method() === 'GET'
             && ! $r->hasHeader('Authorization') && ! $r->hasHeader('DeveloperToken') && ! $r->hasHeader('CustomerId'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['2026-12-22 21:00:00 UTC'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['2026-12-23 02:59:59 UTC'])]
+    public function test_sydney_morning_and_late_conversions_never_request_an_unfinished_utc_day(string $instant): void
+    {
+        $this->travelTo(CarbonImmutable::parse($instant));
+        $this->fakeReport(str_replace('12/22/2026', '12/21/2026', self::ROW));
+        $this->assertStringContainsString('2026-12-21,9.96,30,1.25', $this->reader->export($this->grant));
+        Http::assertSent(fn (Request $r) => $r->url() === self::REPORT.'Submit'
+            && $r['ReportRequest']['Time']['CustomDateRangeEnd'] === ['Year' => 2026, 'Month' => 12, 'Day' => 21]);
     }
 
     public function test_a_slow_report_is_bounded_and_a_retry_reuses_the_request_id(): void

@@ -70,7 +70,7 @@ final readonly class PerformanceWindow
             }
             $source = match ($hire->settings['performance_source'] ?? null) {
                 'google_ads' => 'Imported from Google Ads in the account currency.',
-                'microsoft_ads' => 'Imported from Microsoft Advertising in the account currency.',
+                'microsoft_ads' => 'Imported from Microsoft Advertising in the account currency. Reporting days use UTC.',
                 default => 'Saved CSV, in the supplied currency.',
             };
         } else {
