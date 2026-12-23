@@ -9,7 +9,7 @@ use App\Models\ImageCollateral;
 use App\Models\Strategy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The endpoint the collateral spinner polls has to answer its question.
@@ -26,7 +26,7 @@ use Tests\TestCase;
  * the first render looked right and only the polling was wrong — and why a
  * comment in Show.jsx claimed the endpoint already returned them.
  */
-class CollateralPollPayloadTest extends TestCase
+class CollateralPollPayloadTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

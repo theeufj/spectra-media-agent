@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\CustomerPage;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * `selected_pages` is a list of raw ids, and `exists:customer_pages,id` runs
@@ -16,7 +16,7 @@ use Tests\TestCase;
  * (no acting user, scope inert) would render that page's url, title and price
  * into the attacker's strategy, ad copy, and final URL.
  */
-class CampaignPageSelectionTest extends TestCase
+class CampaignPageSelectionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

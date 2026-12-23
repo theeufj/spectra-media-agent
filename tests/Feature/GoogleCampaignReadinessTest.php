@@ -27,9 +27,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Pennant\Feature;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GoogleCampaignReadinessTest extends TestCase
+class GoogleCampaignReadinessTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 
@@ -129,7 +129,7 @@ class GoogleCampaignReadinessTest extends TestCase
             Queue::assertPushed(CheckGoogleCampaignReadiness::class, fn ($job) => $job->campaignId === $campaign->id);
         }
         Queue::assertNotPushed(CheckGoogleCampaignReadiness::class, fn ($job) => in_array($job->campaignId, [$notDeployed->id, $deleted->id], true));
-        $this->assertStringContainsString("DispatchGoogleCampaignReadinessChecks)->name('check-google-campaign-readiness')->hourly()", file_get_contents(base_path('routes/console.php')));
+        $this->assertStringContainsString("DispatchGoogleCampaignReadinessChecks)->name('check-google-campaign-readiness')->hourly()", file_get_contents(base_path('routes/legacy/console.php')));
         Http::assertNothingSent();
     }
 

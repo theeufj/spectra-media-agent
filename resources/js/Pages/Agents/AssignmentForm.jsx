@@ -25,7 +25,7 @@ const LONG_TEXT = {
     performance_csv: {
         label: 'Daily performance CSV (optional)', max: 50000,
         example: 'date,spend,clicks,conversions\n2026-12-01,75.50,52,3',
-        hint: 'Use one currency and one total per day, up to 366 days. Leave blank to use this business’s saved campaign snapshots.',
+        hint: 'Use one currency and one total per day, up to 366 days. Leave blank only if this business already has saved performance data.',
     },
     events_csv: {
         label: 'Conversion events CSV', max: 100000,
@@ -216,7 +216,7 @@ export default function AssignmentForm({ business, role, hire, onClose, sources 
                 {['reporting_analyst', 'conversion_manager'].includes(role.key) && <label className="block text-sm font-medium text-slate-700">
                     Data input
                     <select className={FIELD + ' mt-1.5'} value={connected ? 'connected' : 'legacy'} onChange={(event) => switchMode(event.target.value)}>
-                        <option value="legacy">{role.key === 'conversion_manager' ? 'Conversion events CSV' : 'Saved campaigns or CSV'}</option>
+                        <option value="legacy">{role.key === 'conversion_manager' ? 'Conversion events CSV' : 'Performance CSV or saved data'}</option>
                         <option value="connected">Connected sources</option>
                     </select>
                 </label>}

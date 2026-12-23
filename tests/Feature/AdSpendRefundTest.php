@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\PaymentIntent;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A refund has to come back out of the ad spend credit it bought.
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * the nightly billing run carried on deducting live spend against money that
  * had already been given back.
  */
-class AdSpendRefundTest extends TestCase
+class AdSpendRefundTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

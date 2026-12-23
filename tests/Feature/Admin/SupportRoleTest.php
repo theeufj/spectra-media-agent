@@ -6,7 +6,7 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Support can look at the console; only a full admin can change it.
@@ -20,7 +20,7 @@ use Tests\TestCase;
  * something somebody has to maintain, and a rule enforced in one place holds
  * where a rule remembered at every call site does not.
  */
-class SupportRoleTest extends TestCase
+class SupportRoleTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

@@ -10,9 +10,10 @@ const tools = [
 
 export default function Discover() {
     const user = usePage().props.auth?.user;
-    const hasAccess = user?.isAdmin || user?.customers?.length > 0;
+    const business = user?.customers?.find(({ uuid }) => uuid === user.active_customer?.uuid) ?? user?.customers?.[0];
+    const hasAccess = user?.isAdmin || !!business;
     return (
-        <AgentLayout>
+        <AgentLayout account={!user}>
             <Head title="Agent workspace" />
             <section className="mx-auto max-w-2xl text-center">
                 <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-brand-darker">
@@ -21,16 +22,16 @@ export default function Discover() {
                 <h1 className="mt-6 text-5xl font-semibold leading-tight tracking-tight sm:text-6xl">Your agent workspace</h1>
                 {!user && <p className="mx-auto mt-5 max-w-xl text-lg leading-8 text-slate-600">
                     SiteToSpend’s AI agents help businesses find SEO issues, check conversion tracking and review ad spend.
-                    They deliver reports and recommendations in your private workspace.
+                    Read their reports in your private workspace or connect your AI app through MCP for read-only access.
                 </p>}
                 <p className={user ? 'mx-auto mt-5 max-w-lg text-lg leading-8 text-slate-600' : 'mt-4 text-sm text-slate-600'}>
                     {hasAccess ? 'Review findings, check progress and respond to requests.' :
                         'Open the invitation in your email to get started.'}
                 </p>
                 {(!user || hasAccess) && <div className="mt-8 flex flex-wrap items-center justify-center gap-6">
-                    <Link href={route(user?.isAdmin ? 'admin.agents.index' : user ? 'dashboard' : 'login')}
+                    <Link href={user?.isAdmin ? route('admin.agents.index') : business ? route('agents.workspace', business.uuid) : route('login')}
                         className="inline-flex items-center gap-4 rounded-xl bg-brand-dark px-6 py-4 font-semibold text-white hover:bg-brand-darker">
-                        {user ? 'Open workspace' : 'Sign in'} <ArrowRightIcon className="h-5 w-5" />
+                        {user?.isAdmin ? 'Manage businesses' : user ? 'Open workspace' : 'Sign in'} <ArrowRightIcon className="h-5 w-5" />
                     </Link>
                     {!user && <Link href={route('privacy')} className="font-semibold text-brand-darker underline underline-offset-4">Privacy policy</Link>}
                 </div>}

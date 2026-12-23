@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Support\Url;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Everything a user types as "their website" gets fetched by OUR servers.
@@ -13,7 +13,7 @@ use Tests\TestCase;
  * cloud metadata endpoints, localhost, the private network — and the
  * expensive endpoints must be rate limited.
  */
-class CrawlSafetyTest extends TestCase
+class CrawlSafetyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

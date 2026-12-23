@@ -37,3 +37,18 @@ public/storage
 **/.env*
 **/*.key
 **/*.pem
+
+# Legacy route collections are only loaded by the archived regression tests.
+routes/legacy
+resources/legal/legacy
+resources/js/tests
+resources/js/Pages/*
+!resources/js/Pages/Agents/
+!resources/js/Pages/Agents/**
+!resources/js/Pages/Auth/
+!resources/js/Pages/Auth/**
+resources/js/Pages/Auth/Register.jsx
+!resources/js/Pages/Legal/
+!resources/js/Pages/Legal/**
+resources/js/landingPageV2.jsx
+resources/js/visibleHomepage.js

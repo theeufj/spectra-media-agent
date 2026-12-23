@@ -13,9 +13,9 @@ use App\Support\WorkStatus;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class WorkStatusJourneyTest extends TestCase
+class WorkStatusJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

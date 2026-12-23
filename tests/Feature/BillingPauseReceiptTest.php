@@ -20,9 +20,9 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class BillingPauseReceiptTest extends TestCase
+class BillingPauseReceiptTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

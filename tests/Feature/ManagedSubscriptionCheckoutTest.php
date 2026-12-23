@@ -12,9 +12,9 @@ use Illuminate\Support\Facades\DB;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Tests\Fakes\ManagedCheckoutStripeTransport;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ManagedSubscriptionCheckoutTest extends TestCase
+class ManagedSubscriptionCheckoutTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

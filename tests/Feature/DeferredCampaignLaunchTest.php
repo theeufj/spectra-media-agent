@@ -25,9 +25,9 @@ use App\Services\FacebookAds\BusinessManagerService;
 use App\Services\GoogleAds\CreateAndLinkManagedAccount;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class DeferredCampaignLaunchTest extends TestCase
+class DeferredCampaignLaunchTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

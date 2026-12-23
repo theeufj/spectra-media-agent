@@ -12,9 +12,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SupportChatTest extends TestCase
+class SupportChatTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

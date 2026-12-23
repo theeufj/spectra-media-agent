@@ -10,9 +10,9 @@ use App\Services\KnowledgeBase\KnowledgeBaseIndexer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class KnowledgeSourceMutationTest extends TestCase
+class KnowledgeSourceMutationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

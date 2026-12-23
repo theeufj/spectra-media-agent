@@ -5,14 +5,14 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The GTM setup page is now an onboarding surface (checklist step +
  * campaign-review call-out), so its basics deserve pinning: owners see
  * their snippet page, strangers see nothing.
  */
-class GTMSetupPageTest extends TestCase
+class GTMSetupPageTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

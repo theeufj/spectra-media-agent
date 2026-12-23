@@ -14,9 +14,9 @@ use App\Services\Campaigns\CampaignTrackingUrl;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class WebsiteAttributionTrackingTest extends TestCase
+class WebsiteAttributionTrackingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -7,9 +7,9 @@ use App\Models\Product;
 use App\Models\ProductFeed;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ProductControllerTest extends TestCase
+class ProductControllerTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

@@ -13,9 +13,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Socialite\Facades\Socialite;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SiteSignupDeliveryTest extends TestCase
+class SiteSignupDeliveryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

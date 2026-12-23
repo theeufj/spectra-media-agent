@@ -7,9 +7,9 @@ use App\Models\Customer;
 use App\Models\Strategy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignAuthorizationTest extends TestCase
+class CampaignAuthorizationTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

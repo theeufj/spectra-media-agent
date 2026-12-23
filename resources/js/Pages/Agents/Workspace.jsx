@@ -297,7 +297,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl, connectionsUrl }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl, connectionsUrl }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -335,7 +335,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
     };
 
     return (
-        <AgentLayout businessUuid={business.uuid}>
+        <AgentLayout businessUuid={operator ? undefined : business.uuid}>
             <Head title={business.name} />
             {enabled && view === 'work' && updating && <ProgressUpdates key={updating} frequency={updating} />}
             <header className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-stone-200 pb-7">
@@ -360,7 +360,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                 </div>}
                 {operator && <div className="flex flex-wrap gap-2">
                     {enabled && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
-                    {!business.advertising_enabled && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
+                    {canInvite && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
                     {enabled && !!business.website && !!available.length && !!selected && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
                 </div>}
             </header>
@@ -392,7 +392,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     {view === 'edit' && editRole && <AssignmentForm key={business.uuid + chosen} business={business} role={editRole}
                         sources={sources} hire={active.find((hire) => hire.role === chosen)} onClose={() => pick(chosen)} />}
                     {view === 'sources' && operator && enabled && <DataSources key={business.uuid} business={business} sources={sources} sourceToken={sourceToken} />}
-                    {view === 'access' && operator && <Access business={business} invitations={invitations} contacts={contacts} enabled={enabled} />}
+                    {view === 'access' && operator && canInvite && <Access business={business} invitations={invitations} contacts={contacts} enabled={enabled} />}
                     {!showRoles && view === 'work' && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
                         enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={requestedWork}
                         sources={sources} onEdit={() => edit(selected.role)} /> :

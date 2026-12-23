@@ -10,7 +10,7 @@ use App\Models\Role;
 use App\Models\Strategy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A column written through update() or fill() has to be listed in $fillable,
@@ -22,7 +22,7 @@ use Tests\TestCase;
  * choice never reached the column allowedPlatforms() reads, and excluding a
  * piece of ad copy from a deployment deployed it anyway.
  */
-class SilentlyDroppedAttributesTest extends TestCase
+class SilentlyDroppedAttributesTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

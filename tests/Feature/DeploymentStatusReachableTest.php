@@ -10,7 +10,7 @@ use App\Notifications\CampaignStatusUpdated;
 use App\Notifications\DeploymentCompleted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The deployment status page has to be reachable, and only by its owner.
@@ -26,7 +26,7 @@ use Tests\TestCase;
  * asserts both: that it answers for the owner, and that the pages which now
  * link to it can actually render that link.
  */
-class DeploymentStatusReachableTest extends TestCase
+class DeploymentStatusReachableTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -3,6 +3,7 @@ import { ArrowRightIcon, UserPlusIcon } from '@heroicons/react/24/outline';
 import { useState } from 'react';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
+import AgentSelection from '@/Components/AgentConnections/AgentSelection';
 
 const attention = { waiting_for_data: 'Waiting for data', failed: 'Failed', awaiting_approval: 'Needs approval' };
 
@@ -50,28 +51,8 @@ function InviteBusiness({ roles, onCancel, onManual }) {
                     required maxLength={255} value={data.email} disabled={processing} error={errors.email}
                     onChange={(event) => setData('email', event.target.value)} />
             </div>
-            <fieldset disabled={processing}>
-                <legend className="text-sm font-medium">Choose agents</legend>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    {roles.map(({ key, name, description }) => {
-                        const selected = data.agents.includes(key);
-                        return (
-                            <label key={key} className={'flex cursor-pointer items-start gap-3 rounded-xl border p-3 ' +
-                                (selected ? 'border-brand-dark bg-orange-50' : 'border-stone-200 hover:border-brand-dark')}>
-                                <input type="checkbox" value={key} aria-label={name} checked={selected}
-                                    className="mt-0.5 rounded border-stone-300 text-brand-dark focus:ring-brand-dark"
-                                    onChange={(event) => setData('agents', event.target.checked
-                                        ? [...data.agents, key] : data.agents.filter((id) => id !== key))} />
-                                <span>
-                                    <span className="block text-sm font-semibold">{name}</span>
-                                    <span className="mt-0.5 block text-sm text-slate-600">{description}</span>
-                                </span>
-                            </label>
-                        );
-                    })}
-                </div>
-                {agentError && <p role="alert" className="mt-2 text-sm text-red-700">{agentError}</p>}
-            </fieldset>
+            <AgentSelection options={roles} selected={data.agents} setSelected={(agents) => setData('agents', agents)} pending={processing} />
+            {agentError && <p role="alert" className="text-sm text-red-700">{agentError}</p>}
             <div className="flex flex-wrap items-center gap-5">
                 <div><button className={SUBMIT} disabled={!canSend}>{processing ? 'Sending…' : 'Send invitation'}</button></div>
                 {onCancel && <button type="button" disabled={processing} onClick={onCancel}>Cancel</button>}
@@ -94,11 +75,11 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
 
     return (
         <AgentLayout>
-            <Head title="Agent workspaces" />
+            <Head title="Businesses" />
             <div className="flex flex-wrap items-center justify-between gap-5">
                 <div>
-                    <Link className="text-sm font-medium text-brand-darker hover:underline" href={route('admin.revenue.index')}>← Admin console</Link>
-                    <h1 className="mt-3 text-4xl font-semibold tracking-tight">Agent workspaces</h1>
+                    <h1 className="text-4xl font-semibold tracking-tight">Businesses</h1>
+                    <p className="mt-2 text-slate-600">Invite businesses, manage their agents and review work that needs attention.</p>
                 </div>
                 {!creating && <button onClick={() => setCreating('invite')} className="flex items-center gap-2 rounded-xl bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker">
                     <UserPlusIcon className="h-5 w-5" /> Invite a business
@@ -125,7 +106,7 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
             {exceptions.length > 0 && <Exceptions exceptions={exceptions} />}
             {businesses.length > 0 && <>
                 <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-lg font-semibold">Businesses ({businesses.length})</h2>
+                    <h2 className="text-lg font-semibold">Workspaces ({businesses.length})</h2>
                     <input type="search" aria-label="Search businesses" value={search} onChange={(event) => setSearch(event.target.value)}
                         placeholder="Search name or website" className="w-full rounded-lg border-stone-300 text-sm sm:max-w-xs" />
                 </div>
@@ -138,7 +119,7 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
                                 <h3 className="break-words font-semibold">{business.name}</h3>
                                 <p className="mt-1 truncate text-sm text-slate-600">{business.website || (business.agent_invite_only ? 'Awaiting business setup' : '')}</p>
                             </div>
-                            <span className="text-sm text-slate-600">{business.users_count} members</span>
+                            <span className="text-sm text-slate-600">{business.users_count} {business.users_count === 1 ? 'member' : 'members'}</span>
                             <span className="rounded-full bg-stone-100 px-3 py-1.5 text-sm font-medium">{business.active_count} active</span>
                             <ArrowRightIcon className="h-5 w-5 text-brand-dark" />
                         </Link>

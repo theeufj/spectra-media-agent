@@ -35,7 +35,7 @@ class AgentSignInTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['agent_work.enabled' => true, 'agent_work.customer_ids' => [], 'auth.admin_require_2fa' => false,
+        config(['agent_work.enabled' => true, 'agent_work.customer_ids' => [],
             'services.cloudflare.turnstile_site_key' => null]);
         $this->withoutVite();
         $this->admin = User::factory()->create();
@@ -70,10 +70,10 @@ class AgentSignInTest extends TestCase
         $member = User::factory()->create();
         $member->customers()->attach($this->business, ['role' => 'owner']);
         $this->actingAs($member)->post(route('admin.agents.invite', $this->business), ['email' => self::EMAIL])->assertForbidden();
-        $this->post(route('invitations.store', $this->business), ['email' => self::EMAIL, 'role' => 'marketing'])->assertNotFound();
+        $this->post("/customers/{$this->business->getRouteKey()}/invitations", ['email' => self::EMAIL, 'role' => 'marketing'])->assertNotFound();
         $link = $this->invite();
         $invite = Invitation::where('customer_id', $this->business->id)->sole();
-        $this->get(route('invitations.accept', $invite->token))->assertNotFound();
+        $this->get("/invitations/accept/{$invite->token}")->assertNotFound();
         $this->assertStringNotContainsString($invite->token, $link);
         $this->get($link)->assertInertia(fn (Assert $page) => $page->component('Agents/Invitation')
             ->where('email', self::EMAIL)->where('existing', false));
@@ -85,7 +85,8 @@ class AgentSignInTest extends TestCase
         $this->assertTrue($owner->hasVerifiedEmail());
         $this->assertFalse($owner->isFullAdmin());
         $this->assertTrue($owner->isOwnerOf($this->business));
-        $this->assertSame($owner->id, $lead->fresh()->converted_user_id);
+        $this->assertNull($lead->fresh()->converted_user_id);
+        $this->assertNull($lead->fresh()->converted_at);
         $this->assertFalse($owner->subscriptions()->exists());
         $this->assertFalse($this->business->campaigns()->exists());
         $this->assertFalse($this->business->adSpendCredit()->exists());
@@ -160,12 +161,47 @@ class AgentSignInTest extends TestCase
         $provider = $this->createMock(Provider::class);
         $provider->expects($this->exactly(2))->method('user')->willReturn($google);
         Socialite::shouldReceive('driver')->with('google')->twice()->andReturn($provider);
-        $this->get(route('google.callback'))->assertRedirect(route('login'))->assertSessionHasErrors('email');
+        $this->withSession(['agent_google_login' => ['portal_id' => null]])->get(route('google.callback'))->assertRedirect(route('login'))->assertSessionHasErrors('email');
         $this->assertFalse(User::where('email', self::EMAIL)->exists());
         $owner = User::factory()->create(['email' => self::EMAIL]);
         $owner->customers()->attach($this->business, ['role' => 'owner']);
-        $this->get(route('google.callback'))->assertRedirect(route('dashboard'));
+        $this->withSession(['agent_google_login' => ['portal_id' => null]])->get(route('google.callback'))->assertRedirect(route('dashboard'));
         $this->assertAuthenticatedAs($owner);
+        Mail::assertNothingOutgoing();
+        Queue::assertNothingPushed();
+    }
+
+    public function test_password_sign_in_preserves_mcp_authorization_and_does_not_require_admin_enrolment(): void
+    {
+        config(['auth.admin_require_2fa' => true]);
+        $this->admin->forceFill(['password' => self::PASSWORD])->save();
+        $credentials = ['email' => $this->admin->email, 'password' => self::PASSWORD];
+        $authorization = route('agents.mcp.authorize', ['client_id' => 'test-client', 'state' => 'original-return']);
+        $this->get($authorization)->assertRedirect(route('login'));
+        $this->post(route('login'), $credentials)->assertRedirect($authorization);
+        $this->assertAuthenticatedAs($this->admin);
+        $this->post(route('logout'))->assertRedirect('/');
+        $this->assertGuest();
+        $this->post(route('login'), $credentials)->assertRedirect(route('admin.agents.index'));
+        $this->get(route('admin.agents.index'))->assertOk();
+        Mail::assertNothingOutgoing();
+        Queue::assertNothingPushed();
+    }
+
+    public function test_handover_and_signup_callbacks_do_not_create_accounts_or_consume_google_codes(): void
+    {
+        Socialite::shouldReceive('driver')->never();
+        $this->withSession([
+            'setup_google_identity' => ['user_id' => $this->admin->id],
+            'oauth_signup_measurement' => ['consent' => true],
+            'oauth_demo_url' => 'https://example.org',
+            'oauth_signup_ad_preview' => 'stale-preview',
+            'state' => 'old-state',
+        ])->get(route('google.callback', ['state' => 'old-state', 'code' => 'old-code']))
+            ->assertRedirect(route('login'))->assertSessionHasErrors('email')
+            ->assertSessionMissing(['state', 'setup_google_identity', 'oauth_signup_measurement', 'oauth_demo_url', 'oauth_signup_ad_preview']);
+        $this->assertGuest();
+        Http::assertNothingSent();
         Mail::assertNothingOutgoing();
         Queue::assertNothingPushed();
     }

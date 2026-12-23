@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Editing the chains from the admin portal.
@@ -26,7 +26,7 @@ use Tests\TestCase;
  * send that claimed a row would permanently suppress the real send to that
  * person, silently, and only to whoever the admin happened to test with.
  */
-class EmailSequenceAdminTest extends TestCase
+class EmailSequenceAdminTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

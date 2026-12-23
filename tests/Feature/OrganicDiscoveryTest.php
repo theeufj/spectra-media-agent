@@ -8,9 +8,9 @@ use DOMDocument;
 use DOMXPath;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class OrganicDiscoveryTest extends TestCase
+class OrganicDiscoveryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -12,7 +12,7 @@ use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentGoogleClient;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\AgentWork\WorkUnavailable;
-use App\Services\Customers\SetupGoogleIdentity;
+use App\Support\AgentSignIn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -93,7 +93,7 @@ final class AgentInvitationController extends Controller
     private function startGoogle(Request $request, string $token): HttpResponse
     {
         $session = $request->session();
-        $session->forget([SetupGoogleIdentity::SESSION_KEY, self::GOOGLE_INTENT, 'agent_google_login', 'oauth_signup_measurement', 'oauth_signup_ad_preview', 'oauth_demo_url']);
+        AgentSignIn::clearGoogleAttempt($request);
         try {
             $provider = AgentGoogleClient::identity();
         } catch (WorkUnavailable $error) {
@@ -194,8 +194,10 @@ final class AgentInvitationController extends Controller
             }
             $user->save();
             $user->customers()->syncWithoutDetaching([$business->id => ['role' => 'owner']]);
-            LandingLead::where('email', $invite->email)->whereNull('converted_at')
-                ->update(['converted_user_id' => $user->id, 'converted_at' => now()]);
+            if (config('agent_work.legacy') === true) {
+                LandingLead::where('email', $invite->email)->whereNull('converted_at')
+                    ->update(['converted_user_id' => $user->id, 'converted_at' => now()]);
+            }
             $invite->delete();
 
             return [$user, $business];

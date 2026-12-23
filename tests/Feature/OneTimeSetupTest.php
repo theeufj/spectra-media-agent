@@ -13,14 +13,14 @@ use App\Services\SetupFeeService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The one-and-done product: US$999 once, we build their Google Ads
  * presence and hand over. No subscription ever exists — the paid setup fee
  * IS their access — and the recurring management agents never touch them.
  */
-class OneTimeSetupTest extends TestCase
+class OneTimeSetupTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

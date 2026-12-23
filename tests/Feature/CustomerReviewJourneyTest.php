@@ -20,9 +20,9 @@ use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CustomerReviewJourneyTest extends TestCase
+class CustomerReviewJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

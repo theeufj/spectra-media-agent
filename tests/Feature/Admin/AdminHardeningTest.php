@@ -6,7 +6,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\RateLimiter;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin console had no rate limit and no server-side confirmation.
@@ -17,7 +17,7 @@ use Tests\TestCase;
  * survive a mis-wired button, a replayed request, or a script written against
  * the endpoint.
  */
-class AdminHardeningTest extends TestCase
+class AdminHardeningTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

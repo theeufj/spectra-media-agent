@@ -15,14 +15,14 @@ use App\Services\BrandGuidelineExtractorService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Customer-supplied media must actually reach ads and AI generation.
  * Wizard uploads used to be stored with strategy_id null and then orphaned
  * by strategy-scoped deploy queries — these tests pin the adoption rules.
  */
-class CustomerMediaPipelineTest extends TestCase
+class CustomerMediaPipelineTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

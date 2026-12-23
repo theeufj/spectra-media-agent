@@ -16,9 +16,9 @@ use App\Services\Campaigns\CampaignMarketResearchWorkflow;
 use App\Services\Deployment\GoogleAdsDeploymentStrategy;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class DeployCampaignTest extends TestCase
+class DeployCampaignTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

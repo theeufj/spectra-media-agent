@@ -12,7 +12,7 @@ use App\Models\Strategy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A campaign at its image limit is refused out loud, and free of charge.
@@ -30,7 +30,7 @@ use Tests\TestCase;
  * Observed in production on 2026-09-11: requested 04:40:10, refused 04:40:11,
  * and the customer's September quota was spent on it regardless.
  */
-class ImageGenerationLimitRefusalTest extends TestCase
+class ImageGenerationLimitRefusalTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

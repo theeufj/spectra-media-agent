@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Collecting the customer's existing Google Ads account during onboarding.
@@ -21,7 +21,7 @@ use Tests\TestCase;
  * Two entry points matter, because customers rarely have the id to hand at
  * sign-up: on the create form, and later on the profile.
  */
-class GoogleAdsAccountOnboardingTest extends TestCase
+class GoogleAdsAccountOnboardingTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

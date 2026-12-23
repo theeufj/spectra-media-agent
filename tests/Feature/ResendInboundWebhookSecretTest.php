@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\EmailSequenceReply;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The inbound webhook is unauthenticated by necessity, so the Resend signature
@@ -15,7 +15,7 @@ use Tests\TestCase;
  * one of those, anybody could POST a sequence reply attributed to a real lead
  * and have their text mailed to every admin. It now fails closed.
  */
-class ResendInboundWebhookSecretTest extends TestCase
+class ResendInboundWebhookSecretTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

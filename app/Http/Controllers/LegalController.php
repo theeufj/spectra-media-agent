@@ -21,11 +21,11 @@ class LegalController extends Controller
     public function terms()
     {
         return \Inertia\Inertia::render('Legal/Terms', [
-            'legalContent' => file_get_contents(resource_path('legal/terms.html')),
+            'legalContent' => file_get_contents(resource_path(config('agent_work.legacy') ? 'legal/legacy/terms.html' : 'legal/terms.html')),
             'publicContent' => ['type' => 'legal'],
             'meta' => $this->meta(
                 'Terms of Service | sitetospend',
-                'The terms covering your use of sitetospend: subscriptions, ad spend billing, account access, cancellation and liability.',
+                'Terms for using SiteToSpend agents, connected tools and reports in your invited business workspace.',
             ),
         ]);
     }
@@ -38,7 +38,7 @@ class LegalController extends Controller
     public function privacy()
     {
         return \Inertia\Inertia::render('Legal/Privacy', [
-            'legalContent' => file_get_contents(resource_path('legal/privacy.html')),
+            'legalContent' => file_get_contents(resource_path(config('agent_work.legacy') ? 'legal/legacy/privacy.html' : 'legal/privacy.html')),
             'publicContent' => ['type' => 'legal'],
             'meta' => $this->meta(
                 'Privacy Policy | sitetospend',

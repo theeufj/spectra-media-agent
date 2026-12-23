@@ -17,14 +17,14 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The deployment journey's guard rails: no money taken for deploys that will
  * be refused, no unsigned strategies deployed, no silent double-deploys, and
  * verification that tells the truth per platform.
  */
-class DeploymentJourneyGuardsTest extends TestCase
+class DeploymentJourneyGuardsTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

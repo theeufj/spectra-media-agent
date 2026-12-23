@@ -11,7 +11,7 @@ use App\Services\EarlyExitFeeService;
 use App\Services\GoogleAds\VerifyAccountAccess;
 use App\Services\SetupFeeService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The seams a coverage audit found untested: the Stripe acceptance rules
@@ -19,7 +19,7 @@ use Tests\TestCase;
  * drift detection, the exact eligibility query the maintenance agents run,
  * and the deploy gate for revoked links.
  */
-class CoverageGapsTest extends TestCase
+class CoverageGapsTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

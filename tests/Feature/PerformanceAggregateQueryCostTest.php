@@ -11,7 +11,7 @@ use App\Services\CrossChannelBudgetAllocator;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Per-campaign performance aggregates cost one query per campaign per platform.
@@ -27,7 +27,7 @@ use Tests\TestCase;
  * These tests assert the *shape* of the cost rather than a magic number: the
  * query count must not move when the campaign count does.
  */
-class PerformanceAggregateQueryCostTest extends TestCase
+class PerformanceAggregateQueryCostTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

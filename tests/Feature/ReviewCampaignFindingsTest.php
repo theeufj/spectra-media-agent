@@ -25,9 +25,9 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Laravel\Pennant\Feature;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ReviewCampaignFindingsTest extends TestCase
+class ReviewCampaignFindingsTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

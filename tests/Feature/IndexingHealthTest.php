@@ -10,9 +10,9 @@ use App\Services\SEO\IndexingHealthService;
 use App\Services\SEO\SearchConsoleService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class IndexingHealthTest extends TestCase
+class IndexingHealthTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

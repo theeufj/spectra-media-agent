@@ -9,7 +9,7 @@ use App\Models\Strategy;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A customer without an ad account has nowhere to advertise.
@@ -22,7 +22,7 @@ use Tests\TestCase;
  *
  * The gate has cleared, so creating the account is now part of onboarding.
  */
-class GoogleAdsAccountProvisioningTest extends TestCase
+class GoogleAdsAccountProvisioningTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

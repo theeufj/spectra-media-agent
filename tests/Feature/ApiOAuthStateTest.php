@@ -6,7 +6,7 @@ use App\Models\Connection;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The Google/Facebook API connect flows are session-backed GET callbacks with
@@ -16,7 +16,7 @@ use Tests\TestCase;
  * the callback with an attacker-minted code had their Connection row silently
  * replaced by updateOrCreate().
  */
-class ApiOAuthStateTest extends TestCase
+class ApiOAuthStateTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

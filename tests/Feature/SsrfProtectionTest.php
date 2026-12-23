@@ -13,7 +13,7 @@ use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Every URL field in this application ends up being fetched BY OUR SERVERS —
@@ -23,7 +23,7 @@ use Tests\TestCase;
  * the worst of them: unauthenticated, three requests a minute, on the box that
  * holds the MCC credentials.
  */
-class SsrfProtectionTest extends TestCase
+class SsrfProtectionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

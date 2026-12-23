@@ -15,9 +15,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AgentHealthMonitorTest extends TestCase
+class AgentHealthMonitorTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 
@@ -231,7 +231,7 @@ class AgentHealthMonitorTest extends TestCase
 
     public function test_every_scheduled_queue_job_has_a_deadline_or_the_watchdogs_own_heartbeat(): void
     {
-        preg_match_all('/Schedule::job\(new ([^)]+)\)/', file_get_contents(base_path('routes/console.php')), $matches);
+        preg_match_all('/Schedule::job\(new ([^)]+)\)/', file_get_contents(base_path('routes/console.php')).file_get_contents(base_path('routes/legacy/console.php')), $matches);
         $scheduled = array_map('class_basename', $matches[1]);
         $registered = array_keys(MonitorAgentHealth::EXPECTED_MAX_GAP_HOURS + MonitorAgentHealth::TRACE_MAX_GAP_HOURS);
         $this->assertSame([], array_values(array_diff($scheduled, $registered, ['MonitorAgentHealth'])));

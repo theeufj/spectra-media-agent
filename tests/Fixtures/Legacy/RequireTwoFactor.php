@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Middleware;
+namespace Tests\Fixtures\Legacy;
 
 use Closure;
 use Illuminate\Http\Request;

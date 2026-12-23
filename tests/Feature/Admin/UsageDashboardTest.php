@@ -6,9 +6,9 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class UsageDashboardTest extends TestCase
+class UsageDashboardTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

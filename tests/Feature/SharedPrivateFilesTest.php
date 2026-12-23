@@ -16,9 +16,9 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Psr\Http\Message\RequestInterface;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SharedPrivateFilesTest extends TestCase
+class SharedPrivateFilesTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

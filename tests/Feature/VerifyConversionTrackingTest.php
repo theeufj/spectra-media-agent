@@ -18,9 +18,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class VerifyConversionTrackingTest extends TestCase
+class VerifyConversionTrackingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

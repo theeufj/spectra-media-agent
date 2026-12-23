@@ -437,12 +437,6 @@ parameters:
 			path: app/Http/Controllers/WarRoomController.php
 
 		-
-			message: '#^Access to an undefined property App\\Models\\User\:\:\$customers\.$#'
-			identifier: property.notFound
-			count: 3
-			path: app/Http/Middleware/HandleInertiaRequests.php
-
-		-
 			message: '#^Strict comparison using \=\=\= between array\{''06\-01'', ''08\-31''\}\|array\{''11\-01'', ''11\-30''\} and null will always evaluate to false\.$#'
 			identifier: identical.alwaysFalse
 			count: 1

@@ -19,9 +19,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GoogleSearchReachRecoveryTest extends TestCase
+class GoogleSearchReachRecoveryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

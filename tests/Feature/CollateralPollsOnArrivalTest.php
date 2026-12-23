@@ -9,7 +9,7 @@ use App\Models\User;
 use App\Services\Creative\CreativeRelease;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The collateral page has to know when work is still arriving.
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * queryable, and bounded by time so a strategy whose generation failed weeks
  * ago does not poll on every load for ever.
  */
-class CollateralPollsOnArrivalTest extends TestCase
+class CollateralPollsOnArrivalTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

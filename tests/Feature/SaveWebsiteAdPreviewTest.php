@@ -18,9 +18,9 @@ use Inertia\Testing\AssertableInertia;
 use Laravel\Socialite\Contracts\Provider;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as GoogleUser;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SaveWebsiteAdPreviewTest extends TestCase
+class SaveWebsiteAdPreviewTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

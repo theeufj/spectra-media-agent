@@ -7,9 +7,9 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignEndDateSafetyTest extends TestCase
+class CampaignEndDateSafetyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

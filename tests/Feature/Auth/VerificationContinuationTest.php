@@ -32,7 +32,7 @@ class VerificationContinuationTest extends TestCase
         $url = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
             'id' => $user->id, 'hash' => sha1($user->email),
         ], absolute: false);
-        $this->get($url)->assertRedirect(route('quick-start'));
+        $this->get($url)->assertRedirect(route('dashboard'));
 
         $this->getJson(route('verification.notice'))->assertExactJson(['verified' => true]);
     }

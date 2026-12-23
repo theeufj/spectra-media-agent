@@ -7,9 +7,9 @@ use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AttributionDisclosureTest extends TestCase
+class AttributionDisclosureTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

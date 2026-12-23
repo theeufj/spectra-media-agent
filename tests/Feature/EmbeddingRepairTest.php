@@ -8,7 +8,7 @@ use App\Models\User;
 use App\Services\GeminiService;
 use App\Support\Embeddings;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The repair tool has to actually repair something.
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * investigated. So the assertion here is not that the command exits zero, it
  * is that a row which had no vector has one afterwards.
  */
-class EmbeddingRepairTest extends TestCase
+class EmbeddingRepairTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

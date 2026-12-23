@@ -10,9 +10,9 @@ use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CreativeBoostCatalogTest extends TestCase
+class CreativeBoostCatalogTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -1,55 +1,22 @@
-import InputError from '@/Components/InputError';
-import InputLabel from '@/Components/InputLabel';
-import PrimaryButton from '@/Components/PrimaryButton';
-import TextInput from '@/Components/TextInput';
-import GuestLayout from '@/Layouts/GuestLayout';
 import { Head, useForm } from '@inertiajs/react';
+import { Field, SUBMIT } from '@/Components/Forms';
+import GuestLayout from '@/Layouts/GuestLayout';
 
 export default function ConfirmPassword() {
-    const { data, setData, post, processing, errors, reset } = useForm({
-        password: '',
-    });
+    const { data, setData, post, processing, errors, reset } = useForm({ password: '' });
 
-    const submit = (e) => {
-        e.preventDefault();
+    function submit(event) {
+        event.preventDefault();
+        post(route('password.confirm'), { onFinish: () => reset('password') });
+    }
 
-        post(route('password.confirm'), {
-            onFinish: () => reset('password'),
-        });
-    };
-
-    return (
-        <GuestLayout>
-            <Head title="Confirm Password" />
-
-            <div className="mb-4 text-sm text-gray-600">
-                This is a secure area of the application. Please confirm your
-                password before continuing.
-            </div>
-
-            <form onSubmit={submit}>
-                <div className="mt-4">
-                    <InputLabel htmlFor="password" value="Password" />
-
-                    <TextInput
-                        id="password"
-                        type="password"
-                        name="password"
-                        value={data.password}
-                        className="mt-1 block w-full"
-                        isFocused={true}
-                        onChange={(e) => setData('password', e.target.value)}
-                    />
-
-                    <InputError message={errors.password} className="mt-2" />
-                </div>
-
-                <div className="mt-4 flex items-center justify-end">
-                    <PrimaryButton className="ms-4" disabled={processing}>
-                        Confirm
-                    </PrimaryButton>
-                </div>
-            </form>
-        </GuestLayout>
-    );
+    return <GuestLayout>
+        <Head title="Confirm password" />
+        <form onSubmit={submit} className="space-y-5 rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+            <h1 className="text-2xl font-semibold tracking-tight">Confirm your password</h1>
+            <Field id="password" label="Password" type="password" autoComplete="current-password" autoFocus required
+                value={data.password} error={errors.password} onChange={(event) => setData('password', event.target.value)} />
+            <button type="submit" disabled={processing} className={SUBMIT}>{processing ? 'Checking…' : 'Continue'}</button>
+        </form>
+    </GuestLayout>;
 }

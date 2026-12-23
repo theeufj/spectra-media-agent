@@ -11,7 +11,7 @@ use App\Services\GTM\GTMContainerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Conversion tracking has to exist before a campaign runs, not after.
@@ -26,7 +26,7 @@ use Tests\TestCase;
  *
  * Eight of nine customers had no conversion action at all.
  */
-class ConversionTrackingProvisioningTest extends TestCase
+class ConversionTrackingProvisioningTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

@@ -8,7 +8,6 @@ use App\Http\Controllers\Auth\GoogleController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
-use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Auth\VerifyEmailController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,10 +19,6 @@ Route::middleware('guest')->group(function () {
     */
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
     Route::post('/login', [AuthenticatedSessionController::class, 'store']);
-
-    Route::get('/register', [RegisteredUserController::class, 'create'])->name('register');
-    Route::post('/register', [RegisteredUserController::class, 'store']);
-    Route::post('/auth/google/register', [GoogleController::class, 'redirect'])->name('register.google.redirect');
 
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])->name('password.request');
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])->name('password.email');
@@ -40,9 +35,10 @@ Route::middleware('guest')->group(function () {
 */
 Route::get('auth/google/redirect', [GoogleController::class, 'redirect'])->name('google.redirect');
 Route::get('auth/google/callback', [GoogleController::class, 'callback'])->name('google.callback');
-Route::post('/customers/{customer}/setup/google-identity', [GoogleController::class, 'setupIdentity'])
-    ->middleware(['auth', \App\Http\Middleware\AuthorizeSetupCustomer::class, 'can:update,customer', 'throttle:6,1'])
-    ->name('customers.setup.google-identity');
+
+if (config('agent_work.legacy')) {
+    require __DIR__.'/legacy/auth.php';
+}
 
 /*
 |--------------------------------------------------------------------------

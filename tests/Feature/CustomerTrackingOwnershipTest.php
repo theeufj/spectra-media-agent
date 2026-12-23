@@ -12,9 +12,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CustomerTrackingOwnershipTest extends TestCase
+class CustomerTrackingOwnershipTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

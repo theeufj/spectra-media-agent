@@ -19,9 +19,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CompetitiveCampaignActionsTest extends TestCase
+class CompetitiveCampaignActionsTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

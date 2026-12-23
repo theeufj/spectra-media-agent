@@ -21,7 +21,7 @@ class ScheduledFanOutJobsTest extends TestCase
         // Read the source rather than the built schedule: Schedule::job() is
         // also a CallbackEvent under the hood, so the two are indistinguishable
         // once registered. The distinction that matters is the one written down.
-        $source = file_get_contents(base_path('routes/console.php'));
+        $source = file_get_contents(base_path('routes/console.php')).file_get_contents(base_path('routes/legacy/console.php'));
 
         $this->assertStringNotContainsString('Schedule::call(', $source, implode("\n", [
             'A scheduled closure runs inside the scheduler process: its query,',

@@ -8,9 +8,9 @@ use App\Models\User;
 use App\Services\GoogleAds\GetAiMaxPilotPerformance;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Exceptions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AiMaxPilotReportingTest extends TestCase
+class AiMaxPilotReportingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

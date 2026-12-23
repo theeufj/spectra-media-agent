@@ -7,7 +7,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Pressing Go twice must not create two businesses.
@@ -21,7 +21,7 @@ use Tests\TestCase;
  * A double-click does it, a back-button retry does it, and an impatient second
  * press does it. The website is the natural key.
  */
-class QuickStartIdempotencyTest extends TestCase
+class QuickStartIdempotencyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

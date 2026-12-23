@@ -6,9 +6,9 @@ use App\Support\HelpArticles;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class IndustryGuideTest extends TestCase
+class IndustryGuideTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

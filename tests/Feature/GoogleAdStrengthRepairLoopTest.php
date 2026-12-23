@@ -25,9 +25,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GoogleAdStrengthRepairLoopTest extends TestCase
+class GoogleAdStrengthRepairLoopTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

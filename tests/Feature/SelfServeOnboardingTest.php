@@ -10,13 +10,13 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The self-serve funnel: a new account should land on the quick start, and
  * whichever way they create a customer, the site scan should start.
  */
-class SelfServeOnboardingTest extends TestCase
+class SelfServeOnboardingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

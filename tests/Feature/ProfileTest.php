@@ -5,9 +5,9 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ProfileTest extends TestCase
+class ProfileTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

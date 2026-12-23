@@ -139,7 +139,7 @@ class Customer extends Model
      */
     public function billingCurrency(): string
     {
-        return strtoupper($this->currency_code ?: config('cashier.currency', 'aud'));
+        return strtoupper($this->currency_code ?: config('app.currency'));
     }
 
     /**
@@ -540,6 +540,11 @@ class Customer extends Model
     public function hasAdvertising(): bool
     {
         return $this->advertising_enabled === true;
+    }
+
+    public function scopeAgentBusinesses($query)
+    {
+        return $query->where('customers.is_sandbox', false)->where('customers.advertising_enabled', false);
     }
 
     public function scopeAdvertising($query)

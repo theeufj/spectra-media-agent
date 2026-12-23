@@ -11,9 +11,9 @@ use App\Services\Reporting\YesterdayPerformanceSummary;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class MerchantOrderReceiptsTest extends TestCase
+class MerchantOrderReceiptsTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

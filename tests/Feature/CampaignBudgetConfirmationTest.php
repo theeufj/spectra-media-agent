@@ -18,9 +18,9 @@ use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignBudgetConfirmationTest extends TestCase
+class CampaignBudgetConfirmationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -18,9 +18,9 @@ use App\Services\GoogleAds\RecommendationGenerationService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class FacebookAttributedOutcomesTest extends TestCase
+class FacebookAttributedOutcomesTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

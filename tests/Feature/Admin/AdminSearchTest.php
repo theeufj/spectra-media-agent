@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Finding things across seventy-one admin routes.
@@ -18,7 +18,7 @@ use Tests\TestCase;
  * people arrive with — an email from a ticket, a domain from a complaint, a
  * numeric campaign id copied out of the Google Ads console.
  */
-class AdminSearchTest extends TestCase
+class AdminSearchTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

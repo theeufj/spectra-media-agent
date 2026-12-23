@@ -8,7 +8,7 @@ use App\Models\EnabledPlatform;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The wizard's platform step must not require infrastructure we build later.
@@ -32,7 +32,7 @@ use Tests\TestCase;
  * job — which is what every real signup stopping at or before budget_confirmed
  * looks like from the inside.
  */
-class WizardPlatformLockTest extends TestCase
+class WizardPlatformLockTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Rules\CloudflareTurnstile;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Bot protection is one switch, or it is a lockout.
@@ -24,7 +24,7 @@ use Tests\TestCase;
  * Both halves now read CloudflareTurnstile::enabled(), and this fails if they
  * ever drift apart again.
  */
-class TurnstileConfigurationTest extends TestCase
+class TurnstileConfigurationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

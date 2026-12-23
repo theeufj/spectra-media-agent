@@ -11,9 +11,9 @@ use App\Models\User;
 use App\Services\Brands\BrandProfileReview;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class BrandApprovalReturnTest extends TestCase
+class BrandApprovalReturnTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -12,9 +12,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\TestWith;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AgentSeoRegressionTest extends TestCase
+class AgentSeoRegressionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

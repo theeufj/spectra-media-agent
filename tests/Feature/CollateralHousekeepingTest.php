@@ -13,7 +13,7 @@ use App\Models\User;
 use App\Models\VideoCollateral;
 use App\Services\Creative\RetireCampaignCollateral;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * What a campaign is allowed to accumulate, and what regeneration removes.
@@ -28,7 +28,7 @@ use Tests\TestCase;
  *     only what hung off the strategies still attached, leaving every earlier
  *     round behind, keyed to strategies that no longer existed.
  */
-class CollateralHousekeepingTest extends TestCase
+class CollateralHousekeepingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -15,9 +15,9 @@ use App\Services\GoogleAds\DataManagerService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignOutcomeEvidenceTest extends TestCase
+class CampaignOutcomeEvidenceTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

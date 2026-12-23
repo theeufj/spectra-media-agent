@@ -14,9 +14,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PaidSubscriptionConversionTest extends TestCase
+class PaidSubscriptionConversionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

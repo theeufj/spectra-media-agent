@@ -6,7 +6,7 @@ use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The forecast panel's two endpoints.
@@ -17,7 +17,7 @@ use Tests\TestCase;
  * the customer is resolved through the user's own relation rather than looked
  * up by id and checked afterwards.
  */
-class ForecastEndpointTest extends TestCase
+class ForecastEndpointTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

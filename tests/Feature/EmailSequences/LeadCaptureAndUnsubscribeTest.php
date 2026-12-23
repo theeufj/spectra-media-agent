@@ -14,9 +14,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class LeadCaptureAndUnsubscribeTest extends TestCase
+class LeadCaptureAndUnsubscribeTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

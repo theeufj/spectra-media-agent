@@ -12,7 +12,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin credit ledger read the whole account and ran a platform SUM per
@@ -23,7 +23,7 @@ use Tests\TestCase;
  * Both shapes are fixed per page: deductions want the day they billed for,
  * adjustments all want the same account-wide total. Each is now fetched once.
  */
-class AdminLedgerQueryCostTest extends TestCase
+class AdminLedgerQueryCostTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

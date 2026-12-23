@@ -67,22 +67,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
 
       - name: Build production frontend
-        env:
-          # These are public browser settings, never Stripe secret keys.
-          # PRs use fixtures; master must have the real repository variables.
-          VITE_APP_NAME: ${{ github.event_name == 'pull_request' && 'Site to Spend CI' || vars.VITE_APP_NAME }}
-          VITE_STRIPE_KEY: ${{ github.event_name == 'pull_request' && 'pk_test_ci_fixture' || vars.VITE_STRIPE_KEY }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            test -n "$VITE_APP_NAME"
-            test -n "$VITE_STRIPE_KEY"
-          fi
-          python3 - <<'PYTHON'
-          import os, runpy
-          artifact = runpy.run_path('bin/frontend-artifact')
-          artifact['public_config']({key: os.environ.get(key) for key in artifact['PUBLIC_KEYS']})
-          PYTHON
-          npm run build
+        run: npm run build
+
+      - name: Build archived test fixtures outside the public directory
+        run: npm run build:fixtures
 
       - name: Formatting
         run: vendor/bin/pint --test

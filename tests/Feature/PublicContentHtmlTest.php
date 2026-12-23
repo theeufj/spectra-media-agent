@@ -6,9 +6,9 @@ use App\Models\Plan;
 use App\Support\MarketingPages;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PublicContentHtmlTest extends TestCase
+class PublicContentHtmlTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

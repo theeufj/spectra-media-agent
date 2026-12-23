@@ -7,7 +7,7 @@ use App\Models\Invitation;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Str;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * An invitation token is a grant of access to somebody else's tenant.
@@ -18,7 +18,7 @@ use Tests\TestCase;
  * link therefore joined whoever held it to the tenant, under any email,
  * indefinitely. Both paths now go through InvitationController::redeem().
  */
-class InvitationRedemptionTest extends TestCase
+class InvitationRedemptionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

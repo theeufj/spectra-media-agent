@@ -20,7 +20,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\PaymentIntent;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The charge must find the card that exists.
@@ -32,7 +32,7 @@ use Tests\TestCase;
  * method on file" against an account that plainly had one, and the account
  * walked up the payment-failure ladder towards having its campaigns paused.
  */
-class BillingPayerSelectionTest extends TestCase
+class BillingPayerSelectionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

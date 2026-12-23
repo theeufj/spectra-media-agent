@@ -7,7 +7,7 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The onboarding spine: QuickStart → narrated holding screen → brand
@@ -16,7 +16,7 @@ use Tests\TestCase;
  * from the guidelines and nobody should spend money on copy built from a
  * profile they never looked at.
  */
-class OnboardingFlowTest extends TestCase
+class OnboardingFlowTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

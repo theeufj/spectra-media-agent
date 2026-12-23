@@ -15,9 +15,9 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class IndependentReviewTest extends TestCase
+class IndependentReviewTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

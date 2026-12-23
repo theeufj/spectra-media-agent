@@ -6,9 +6,9 @@ use App\Models\BrandGuideline;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class BrandGuidelineEditingTest extends TestCase
+class BrandGuidelineEditingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

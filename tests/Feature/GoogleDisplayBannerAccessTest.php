@@ -10,9 +10,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GoogleDisplayBannerAccessTest extends TestCase
+class GoogleDisplayBannerAccessTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

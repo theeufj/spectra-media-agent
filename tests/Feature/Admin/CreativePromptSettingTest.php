@@ -7,14 +7,14 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Prompts\ImagePrompt;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin-editable creative generation prompt: quality can be tuned from
  * the portal without a deploy, and a broken edit can't silently detach
  * generation from the campaign it serves.
  */
-class CreativePromptSettingTest extends TestCase
+class CreativePromptSettingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

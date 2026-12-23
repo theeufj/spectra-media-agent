@@ -12,7 +12,7 @@ use Inertia\Testing\AssertableInertia;
 use Resend\Client;
 use Resend\Contracts\Transporter;
 use Resend\Laravel\Facades\Resend;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Inbound mail is the least trusted HTML in the application: anyone who knows
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * forward safe; formatMessage() sanitises again on the way out, which is what
  * covers rows stored before the first layer existed.
  */
-class EmailInboxHtmlSanitizationTest extends TestCase
+class EmailInboxHtmlSanitizationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

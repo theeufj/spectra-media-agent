@@ -25,9 +25,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class OperationsJourneyTest extends TestCase
+class OperationsJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

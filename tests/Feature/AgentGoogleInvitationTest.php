@@ -62,7 +62,7 @@ final class AgentGoogleInvitationTest extends TestCase
         ]);
         $owner = User::factory()->create(['email' => self::EMAIL]);
         $owner->forceFill(['google_id' => 'google-user-1'])->save();
-        Socialite::shouldReceive('buildProvider')->times(4)->with(GoogleProvider::class, [
+        Socialite::shouldReceive('buildProvider')->times(5)->with(GoogleProvider::class, [
             'client_id' => 'portal-client', 'client_secret' => 'portal-secret', 'redirect' => route('google.callback'),
         ])->andReturnUsing(function ($class, $config) {
             return (new GoogleProvider(request(), $config['client_id'], $config['client_secret'], $config['redirect']))
@@ -89,9 +89,21 @@ final class AgentGoogleInvitationTest extends TestCase
         $this->post(route('logout'));
 
         config(['agent_work.enabled' => false]);
-        $legacy = $this->get(route('google.redirect'))->assertRedirect();
-        parse_str(parse_url($legacy->headers->get('Location'), PHP_URL_QUERY), $legacyQuery);
-        $this->assertSame('identity-client', $legacyQuery['client_id']);
+        // Pausing work does not switch sign-in to the old advertising client.
+        $paused = $this->get(route('google.redirect'))->assertRedirect();
+        parse_str(parse_url($paused->headers->get('Location'), PHP_URL_QUERY), $pausedQuery);
+        $this->assertSame('portal-client', $pausedQuery['client_id']);
+    }
+
+    public function test_google_login_returns_to_the_original_mcp_consent_request(): void
+    {
+        $owner = User::factory()->create(['email' => self::EMAIL]);
+        $authorization = route('agents.mcp.authorize', ['client_id' => 'test-client', 'state' => 'keep-me']);
+        $this->get($authorization)->assertRedirect(route('login'));
+        $this->get(route('google.redirect'))->assertRedirect();
+        $this->finishGoogle(session('state'))->assertRedirect($authorization)
+            ->assertSessionMissing(['agent_google_login', 'state', 'url.intended']);
+        $this->assertAuthenticatedAs($owner);
     }
 
     public function test_partial_portal_config_does_not_mix_clients_or_consume_the_invitation(): void
@@ -248,18 +260,20 @@ final class AgentGoogleInvitationTest extends TestCase
         $this->assertFalse(User::where('email', self::EMAIL)->exists());
     }
 
-    public function test_existing_account_retains_password_and_admin_second_factor(): void
+    public function test_existing_account_retains_password_and_can_manage_agents_without_an_admin_challenge(): void
     {
         $owner = User::factory()->create(['email' => self::EMAIL]);
         $owner->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
         $owner->forceFill(['two_factor_secret' => 'ABCDEF', 'two_factor_confirmed_at' => now()])->save();
         $this->get($this->link)->assertOk();
-        $this->withSession(['two_factor_passed_at' => now()->timestamp]);
+        config(['auth.admin_require_2fa' => true]);
         $this->finishGoogle($this->begin())->assertRedirect(route('agents.workspace', $this->business));
         $this->assertAuthenticatedAs($owner);
         $this->assertSame($owner->password, $owner->fresh()->password);
         $this->assertTrue($owner->isOwnerOf($this->business));
-        $this->get(route('admin.agents.index'))->assertRedirect(route('admin.two-factor.challenge'));
+        $this->get(route('admin.agents.index'))->assertOk();
+        $this->get('/admin/two-factor/challenge')->assertNotFound();
+        $this->assertTrue($owner->fresh()->hasTwoFactorEnabled());
     }
 
     public function test_google_subject_cannot_be_replaced_or_used_to_sign_in_to_another_account(): void

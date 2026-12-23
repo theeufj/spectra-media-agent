@@ -4,9 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Plan;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GuideCalculatorTest extends TestCase
+class GuideCalculatorTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

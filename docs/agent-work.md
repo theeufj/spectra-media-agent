@@ -8,15 +8,15 @@ Owners can also [connect ChatGPT, Claude or another compatible MCP client to rea
 
 ## Enable the portal
 
-Apply migrations, build the frontend, set `AGENT_WORK_ENABLED=true`, refresh cached configuration and reload queue workers. The Laravel scheduler and the normal default queue must be running. Configure application mail for invitations. The switch defaults to off. The previous `AGENT_WORK_SIGNUP_ENABLED` setting no longer has any effect.
+Apply migrations, build the frontend and configure mail for invitations. Keep the scheduler and a Horizon worker listening on the Redis `agents` queue. See [deployment](../DEPLOYMENT.md) for the queue transition.
 
-When enabled, the SiteToSpend homepage explains the service and offers sign-in to invited businesses. Direct registration is closed and Google sign-in requires an existing verified account or a valid invitation for the same verified Google address. The old public SEO hiring routes are gone. Other advertising brands keep their advertising onboarding. The operator portal admits existing advertising businesses only if their IDs appear in `AGENT_WORK_CUSTOMER_IDS`. Use their existing members for access. The new invitation flow is for independent workspaces only.
+The portal defaults to enabled. Each owner uses a valid invitation for the same verified Google address. The portal only lists agent businesses. Public registration and former ad accounts cannot be used to create a new workspace.
 
-Turning the switch off stops invitations, assignments, approvals, dispatch and publishing results. Existing members can still review saved work. The legacy advertising homepage and registration return on SiteToSpend when the switch is off. Pause individual assignments to stop work without changing the site.
+Set `AGENT_WORK_ENABLED=false` to pause invitations, assignments, approvals, dispatch and MCP access. Refresh cached configuration and restart workers after changing it. Existing members retain access to saved work. The change does not restore advertising or registration. Pause individual assignments to stop specific work.
 
 ## Invite a business
 
-1. Open **Agent workspaces** at `/admin/agents` as a full administrator. Choose **Invite a business**, enter the owner’s Google email and select one or more agents. **Send invitation** creates a separate workspace with advertising disabled. No work starts yet.
+1. Open **Businesses** at `/admin/agents` as a full administrator. Choose **Invite a business**, enter the owner’s Google email and select one or more agents. **Send invitation** creates a separate workspace with advertising disabled. No work starts yet.
 2. The owner follows the single-use link within seven days. They sign in with the matching verified Google account. Signing in only requests identity. A different Google account cannot accept the invitation.
 3. The owner confirms their public website. The hostname and browser time zone supply defaults. Public site checks can start immediately.
 4. The owner sees the tools and inputs relevant to the selected agents. For each Google tool they approve read access, then explicitly select one resource for the listed agents. A provider account with access to that resource may differ from the sign-in account. They can skip tools and return via **Manage tool access**.
@@ -72,9 +72,9 @@ Maximum duplicate rows: 0
 
 Checks require the corresponding metric and an unambiguous, complete note. A document passage cannot set a threshold. The weekly ad checks skip partial, open or historical weeks. Duplicate or missing event limits apply to each supplied export. The daily budget and ad export must use the same currency.
 
-Only verified owners see the private recommendations. Work history keeps encrypted advice and version references without storing the original excerpts. If a source is edited, disabled, removed or no longer shared, the dependent recommendation disappears. Reports for other members, operator views and PDF downloads exclude private advice. Knowledge cannot grant access, publish tags or adjust spend. The checks apply to invited workspaces, leaving separate managed monitors and campaign workflows unchanged.
+Only verified owners see the private recommendations. Work history keeps encrypted advice and version references without storing the original excerpts. If a source is edited, disabled, removed or no longer shared, the dependent recommendation disappears. Reports for other members, operator views and PDF downloads exclude private advice. Knowledge cannot grant access, publish tags or adjust spend.
 
-Run the database migration with pgvector installed. Web and workers need the same private disk and application key as Creative Studio. `IndexAgentDocument` uses the default queue. It publishes searchable text before embedding batches. Editing a document’s sharing settings preserves unchanged text. Disabling removes the searchable index and keeps the original for reactivation. Deleting removes both. Neither action removes completed work.
+Run the database migration with pgvector installed. Web and workers need the same private disk and application key as Creative Studio. `IndexAgentDocument` uses the `agents` queue. It publishes searchable text before embedding batches. Editing a document’s sharing settings preserves unchanged text. Disabling removes the searchable index and keeps the original for reactivation. Deleting removes both. Neither action removes completed work.
 
 ### Creative Studio
 
@@ -146,7 +146,7 @@ provider,A124
 Run against a migrated PostgreSQL test database with external integrations disabled.
 
 ```sh
-php artisan test --filter='Agent(BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|AdPerformance|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
+php artisan test --filter='Agent(Portal|Schedule|BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|AdPerformance|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
 php artisan test --filter='AgentKnowledgeWorkspaceTest|AgentDocumentTest|BusinessKnowledgeTest|PerformanceTargetsTest|AgentCreativeReportTest|CreativeStudioTest'
 npm test -- agentOnboarding agentAssignment verificationContinuation businessKnowledge creativeStudio
 ```

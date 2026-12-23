@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const pixel = readFileSync(resolve(process.cwd(), 'public/js/spectra-pixel.js'), 'utf8');
+const pixel = readFileSync(resolve(process.cwd(), 'docs/legacy-site/js/spectra-pixel.js'), 'utf8');
 
 describe('website attribution pixel', () => {
     it('sends to SiteToSpend across domains without putting a secret in the page', () => {

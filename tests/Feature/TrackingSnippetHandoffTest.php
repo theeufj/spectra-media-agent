@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Installing the tracking snippet must not dead-end an owner-operator.
@@ -19,7 +19,7 @@ use Tests\TestCase;
  * conversions, so the product can never show them what their advertising
  * earned, and the optimisation agents have nothing to optimise toward.
  */
-class TrackingSnippetHandoffTest extends TestCase
+class TrackingSnippetHandoffTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

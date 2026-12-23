@@ -13,13 +13,13 @@ use Google\Ads\GoogleAds\V26\Enums\AdGroupStatusEnum\AdGroupStatus;
 use Google\Ads\GoogleAds\V26\Enums\PolicyApprovalStatusEnum\PolicyApprovalStatus;
 use Google\Ads\GoogleAds\V26\Enums\PolicyReviewStatusEnum\PolicyReviewStatus;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Policy checks alert without pausing campaigns. The customer-approved end
  * date still stops spend through the shared platform sweep.
  */
-class PolicyViolationPauseTest extends TestCase
+class PolicyViolationPauseTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

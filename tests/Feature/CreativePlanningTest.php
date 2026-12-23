@@ -12,9 +12,9 @@ use App\Services\Creative\RenderedSetReviewer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Validation\ValidationException;
 use Intervention\Image\ImageManager;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CreativePlanningTest extends TestCase
+class CreativePlanningTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

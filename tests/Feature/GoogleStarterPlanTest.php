@@ -13,9 +13,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GoogleStarterPlanTest extends TestCase
+class GoogleStarterPlanTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

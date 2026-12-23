@@ -6,7 +6,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The YouTube OAuth callback writes GOOGLE_YOUTUBE_REFRESH_TOKEN — the one
@@ -17,7 +17,7 @@ use Tests\TestCase;
  * every video ad the platform uploads would land on their channel, where it
  * could be swapped or deleted while still referenced by live ads.
  */
-class YouTubeAuthAccessTest extends TestCase
+class YouTubeAuthAccessTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

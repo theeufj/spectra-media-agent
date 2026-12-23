@@ -13,9 +13,9 @@ use App\Services\Billing\AdSpendQuote;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\TestWith;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AgentBillingRegressionTest extends TestCase
+class AgentBillingRegressionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

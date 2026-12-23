@@ -11,7 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Google does not always send a gclid.
@@ -22,7 +22,7 @@ use Tests\TestCase;
  * signal to Smart Bidding. On this account 99% of clicks are mobile or tablet,
  * so that is the majority path, not an edge case.
  */
-class GoogleClickIdentifierTest extends TestCase
+class GoogleClickIdentifierTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

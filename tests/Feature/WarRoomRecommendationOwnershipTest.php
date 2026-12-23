@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\Recommendation;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Recommendation has no `customer_id`, so it carries neither BelongsToCustomer
@@ -16,7 +16,7 @@ use Tests\TestCase;
  * via campaign->customer_id. Advisory cards must also remain advisory when
  * their approval URL is called directly.
  */
-class WarRoomRecommendationOwnershipTest extends TestCase
+class WarRoomRecommendationOwnershipTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

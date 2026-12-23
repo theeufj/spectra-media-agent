@@ -5,7 +5,8 @@ import { useTenant } from '@/hooks/useTenant';
 export default function AgentLayout({ children, account = false, businessUuid }) {
     const { auth } = usePage().props;
     const user = auth?.user;
-    const business = user?.customers?.find((entry) => entry.uuid === businessUuid);
+    const memberships = user?.customers ?? [];
+    const business = memberships.find(({ uuid }) => uuid === businessUuid);
     const tenant = useTenant();
 
     return (
@@ -19,18 +20,19 @@ export default function AgentLayout({ children, account = false, businessUuid })
                         </svg>
                         {tenant.logo_text}
                     </Link>
-                    {!account && <nav className="flex flex-wrap items-center gap-4 text-sm font-semibold">
+                    {!account && <nav aria-label="Workspace navigation" className="flex flex-wrap items-center gap-4 text-sm font-semibold">
                         {user ? <>
                             {user.isAdmin && <Link href={route('admin.agents.index')}>Businesses</Link>}
-                            {!user.isAdmin && user.customers?.length > 1 && <select
+                            {memberships.length === 1 && <Link href={route('agents.workspace', memberships[0].uuid)}>My agents</Link>}
+                            {memberships.length > 1 && <select
                                 aria-label="Switch business"
                                 className="max-w-[12rem] truncate rounded-lg border-stone-300 text-sm"
-                                value={business?.id ?? user.active_customer?.id ?? ''}
+                                value={business?.uuid ?? ''}
                                 onChange={(event) => router.post(route('customers.switch', event.target.value))}
                             >
-                                {user.customers.map((business) => <option key={business.id} value={business.id}>{business.name}</option>)}
+                                <option value="" disabled>My businesses</option>
+                                {memberships.map(({ uuid, name }) => <option key={uuid} value={uuid}>{name}</option>)}
                             </select>}
-                            {user.active_customer?.advertising_enabled && <Link href={route('dashboard')}>Advertising</Link>}
                             <Link as="button" method="post" href={route('logout')} className="text-slate-600 hover:underline">Sign out</Link>
                         </> : <Link href={route('login')} className="hover:underline">Sign in</Link>}
                     </nav>}

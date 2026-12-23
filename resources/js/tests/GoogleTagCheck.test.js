@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 
-const script = readFileSync(resolve('public/google-tag-check.js'), 'utf8');
+const script = readFileSync(resolve('docs/legacy-site/google-tag-check.js'), 'utf8');
 
 it('relays only the reviewed Google transaction and paid value to the exact opener and returns its acknowledgement', async () => {
     const host = 'https://app.example';

@@ -10,7 +10,7 @@ use App\Notifications\SiteScanFailed;
 use App\Services\BrandGuidelineExtractorService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The frontend watches /brand-guidelines/status while an extraction runs —
@@ -21,7 +21,7 @@ use Tests\TestCase;
  * the freshness skip that guards duplicate onboarding dispatches was
  * silently eating the explicit "Re-analyze Website" click.
  */
-class BrandExtractionStatusTest extends TestCase
+class BrandExtractionStatusTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -9,9 +9,9 @@ use App\Services\FeatureUsage\FeatureRecorder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class FeatureUsageRecordingTest extends TestCase
+class FeatureUsageRecordingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

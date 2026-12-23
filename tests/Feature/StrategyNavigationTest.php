@@ -10,9 +10,9 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class StrategyNavigationTest extends TestCase
+class StrategyNavigationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

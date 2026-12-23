@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\Plan;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The marketing pages' structured data has to be in the HTML the server sends,
@@ -22,7 +22,7 @@ use Tests\TestCase;
  * These assertions are on the raw response string on purpose. Asserting on the
  * Inertia props would pass just as happily with the schema back in the JSX.
  */
-class MarketingStructuredDataTest extends TestCase
+class MarketingStructuredDataTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

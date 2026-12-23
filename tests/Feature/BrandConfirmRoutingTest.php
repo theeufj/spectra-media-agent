@@ -7,7 +7,7 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Confirming the brand profile must not send you to build what you already have.
@@ -23,7 +23,7 @@ use Tests\TestCase;
  * Landing on a campaign whose strategies are still generating is fine: Show
  * seeds its polling from strategy_generation_started_at and narrates the wait.
  */
-class BrandConfirmRoutingTest extends TestCase
+class BrandConfirmRoutingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

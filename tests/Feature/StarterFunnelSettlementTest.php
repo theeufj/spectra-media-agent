@@ -9,9 +9,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class StarterFunnelSettlementTest extends TestCase
+class StarterFunnelSettlementTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -9,7 +9,7 @@ use App\Models\User;
 use App\Services\Customers\DeactivateCustomerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Deleting a customer must stop their spending first.
@@ -22,7 +22,7 @@ use Tests\TestCase;
  * The action most likely to be taken *because* someone wanted the spending to
  * stop was the one that removed every means of stopping it.
  */
-class CustomerDeletionTest extends TestCase
+class CustomerDeletionTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

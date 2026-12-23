@@ -13,7 +13,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Follow-up chains for people who tried the landing page or signed up and
@@ -24,7 +24,7 @@ use Tests\TestCase;
  * thing that turns a helpful nudge into spam, and it is the failure a person
  * cannot un-see.
  */
-class SequenceDispatcherTest extends TestCase
+class SequenceDispatcherTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 
