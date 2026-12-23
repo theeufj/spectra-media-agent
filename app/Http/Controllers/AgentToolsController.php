@@ -50,7 +50,7 @@ final class AgentToolsController extends Controller
     public function share(Request $request, Customer $customer, string $tool, AgentCatalogue $catalogue, ToolInsights $insights): RedirectResponse
     {
         $user = $request->user();
-        $this->tools->requireTool($user, $customer, $tool);
+        $sharing = $this->tools->sharing($request, $customer, $tool);
         abort_unless(filled($customer->website), 404);
         $request->validate(['consent' => 'required|accepted', 'write' => 'prohibited']);
         $credentials = [];
@@ -111,7 +111,7 @@ final class AgentToolsController extends Controller
                 // Google grants must go through verified resource discovery.
                 abort(404);
         }
-        $this->tools->grant($user, $customer, $tool, $id, $name, $credentials);
+        $this->tools->grant($user, $customer, $tool, $id, $name, $credentials + $sharing);
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Access saved for the listed agents.');
     }
@@ -122,7 +122,7 @@ final class AgentToolsController extends Controller
         $user = $request->user();
         $count = DB::transaction(function () use ($customer, $tool, $user, $work) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
-            $this->tools->requireTool($user, $business, $tool);
+            $this->tools->requireTool($user, $business, $tool, true);
             $started = 0;
             foreach ($this->tools->invitedHires($business)->where('status', 'active')->orderBy('id')->lockForUpdate()->get() as $hire) {
                 $grants = $this->tools->forHire($hire, $business);
@@ -140,7 +140,7 @@ final class AgentToolsController extends Controller
             throw ValidationException::withMessages(['refresh' => 'No import started. Check access, active assignments and any runs already in progress.']);
         }
 
-        return back()->with('success', $count === 1 ? 'One agent is importing fresh data.' : "$count agents are importing fresh data.");
+        return back()->with('success', $count === 1 ? 'One agent report was queued.' : "$count agent reports were queued.");
     }
 
     public function disconnect(Request $request, Customer $customer, string $tool): RedirectResponse

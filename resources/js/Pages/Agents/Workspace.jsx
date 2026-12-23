@@ -1,5 +1,6 @@
 import { ChangeReview, PagesChecked } from './SiteMonitoring';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
     ArrowPathIcon, ArrowTrendingUpIcon, BookOpenIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
@@ -26,7 +27,8 @@ const waiting = (item) => ['queued', 'running', 'awaiting_approval', 'waiting_fo
 const running = (item) => ['queued', 'running'].includes(item.status);
 const periodHint = { daily: 'an earlier day', weekly: 'an earlier Sunday', monthly: 'the last day of an earlier month' };
 const version = (item) => [item.period, item.revision ? 'Version ' + item.revision : ''].filter(Boolean).join(' · ');
-const timestamp = (value, timezone) => value ? new Date(value).toLocaleString('en-AU', { timeZone: timezone || 'UTC', dateStyle: 'medium', timeStyle: 'short' }) : '';
+const timestamp = (value, timezone, timeStyle = 'short') => value ? new Date(value).toLocaleString('en-AU', { timeZone: timezone || 'UTC', dateStyle: 'medium', timeStyle }) : '';
+const activityTime = (item) => (item.report && item.finished) || item.requested;
 const TITLES = { publish_tag: 'Live GTM change', audit: 'SEO audit', recheck: 'SEO recheck', inspect: 'Tag check', report: 'Performance report', draft: 'Ad draft', compare: 'Competitor comparison', review: 'Budget review', reconcile: 'Conversion check' };
 const RUN = { audit: 'Run audit', recheck: 'Recheck page', inspect: 'Check tags', report: 'Create report', draft: 'Draft ads', compare: 'Compare pages', review: 'Review spend', reconcile: 'Check conversions' };
 
@@ -87,20 +89,27 @@ function BusinessRecommendations({ knowledge }) {
     </section>;
 }
 
-function Report({ item, timezone, owner }) {
+function reveal(element) {
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView?.({ block: 'start' });
+}
+
+function Report({ item, timezone, owner, reportRef, onBack }) {
     const report = item.report;
     return (
-        <article className={PANEL}>
+        <article id="agent-report" ref={reportRef} tabIndex={-1} aria-labelledby="agent-report-title" aria-describedby="agent-report-time"
+            className={PANEL + ' scroll-mt-6 focus-visible:outline-brand-dark'}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-500">
                 {item.outdated
                     ? <span className="flex items-center gap-1.5 text-amber-800"><ExclamationTriangleIcon className="h-4 w-4" /> Earlier version</span>
                     : <span className="flex items-center gap-1.5 text-emerald-800"><CheckCircleIcon className="h-4 w-4" /> Completed</span>}
-                <time dateTime={item.finished}>{timestamp(item.finished, timezone)}</time>
+                <time id="agent-report-time" dateTime={activityTime(item)}>{timestamp(activityTime(item), timezone, 'medium')}</time>
+                <button type="button" className="py-1 text-sm text-brand-darker hover:underline" onClick={onBack}>Back to activity</button>
             </div>
             {item.outdated && <p role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Source data or the published report has changed. Check for a corrected version before using these figures.</p>}
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <h3 className="text-2xl font-semibold tracking-tight">{report.title}</h3>
+                    <h3 id="agent-report-title" className="text-2xl font-semibold tracking-tight">{report.title}</h3>
                     {item.period && <p className="mt-1 text-sm font-semibold text-slate-600">{version(item)}</p>}
                 </div>
                 {item.pdf_url && <a className={BUTTON} href={item.pdf_url} download>
@@ -186,6 +195,13 @@ function Request({ item, timezone, canApprove, busy, post, inspecting }) {
 
 function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources }) {
     const [selected, select] = useState(requestedWork);
+    const reportRef = useRef(null);
+    const activityRef = useRef(null);
+    const showReport = (uuid) => {
+        // Render the requested run before moving focus, even when the title stays the same.
+        flushSync(() => select(uuid));
+        reveal(reportRef.current);
+    };
     const [busy, setBusy] = useState(false);
     const [confirm, setConfirm] = useState(false);
     const [error, setError] = useState('');
@@ -274,7 +290,8 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                     Request owner approval
                 </button>
             </ChangeReview>}
-            {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove} />}
+            {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove}
+                reportRef={reportRef} onBack={() => reveal(activityRef.current)} />}
             {!current && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
                 {operator ? 'No runs yet. Use an enabled action above or wait for the next scheduled check.' : 'No reports yet. Your team will share results here after the first run.'}
             </p>}
@@ -284,10 +301,16 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                 <ul className="divide-y divide-stone-100">
                     {hire.items.map((item) => <li key={item.uuid} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 text-sm">
                         <span className="font-medium">{TITLES[item.action]}{item.period && ' · ' + version(item)}</span>
-                        <time className="mr-auto text-slate-600">{timestamp(item.requested, hire.timezone)}</time>
+                        <time id={'run-' + item.uuid} className="mr-auto text-slate-600" dateTime={activityTime(item)}>
+                            {timestamp(activityTime(item), hire.timezone, 'medium')}
+                        </time>
                         {item.outdated && <span className="text-xs font-semibold text-amber-800">Earlier version</span>}
-                        {item.report ? <button className="py-1 font-semibold text-brand-darker hover:underline" onClick={() => select(item.uuid)}
-                            aria-pressed={report?.uuid === item.uuid}>{report?.uuid === item.uuid ? 'Viewing report' : 'View report'}</button> : <span>{LABELS[item.status]}</span>}
+                        {item.report ? <button type="button" ref={report?.uuid === item.uuid ? activityRef : null}
+                            className="scroll-mt-20 py-1 font-semibold text-brand-darker hover:underline aria-current:underline"
+                            aria-controls="agent-report" aria-describedby={'run-' + item.uuid}
+                            aria-current={report?.uuid === item.uuid ? 'true' : undefined} onClick={() => showReport(item.uuid)}>
+                            {report?.uuid === item.uuid ? 'Go to report' : 'View report'}
+                        </button> : <span>{LABELS[item.status]}</span>}
                         {item.status === 'failed' && current !== item && <p className="w-full text-xs text-red-800">{item.failure}</p>}
                         {operator && hire.managed && <StaffTime item={item} business={business} enabled={enabled} />}
                     </li>)}

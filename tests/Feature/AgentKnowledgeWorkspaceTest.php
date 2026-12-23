@@ -269,11 +269,59 @@ class AgentKnowledgeWorkspaceTest extends TestCase
         foreach ([$member, User::factory()->create(), $admin] as $user) {
             $this->actingAs($user);
             $this->get($this->url())->assertNotFound();
+            $this->post($this->url('store'), ['enabled' => false, 'roles' => []] + self::NOTE)->assertNotFound();
             $this->post($this->url('preview'), ['role' => self::CREATIVE, 'query' => 'Private'])->assertNotFound();
             $this->delete($this->url('destroy', $source), ['version' => 1])->assertNotFound();
         }
         $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $member->id])->get($this->url())->assertForbidden();
         $this->assertTrue($source->refresh()->enabled);
+    }
+
+    public function test_an_owner_can_save_private_notes_rates_and_uploads_before_any_agent_is_available(): void
+    {
+        $this->business->agentHires()->update(['status' => 'paused']);
+        $private = ['enabled' => false, 'roles' => []];
+        $note = $this->add($private + self::NOTE);
+        $rate = $this->add($private + $this->rate());
+        $upload = ['enabled' => '0', 'semantic' => '1',
+            'file' => UploadedFile::fake()->createWithContent('guide.txt', 'Bicycle servicing at our workshop.')] + self::DOCUMENT;
+        unset($upload['roles']);
+        $document = $this->add($upload);
+        Storage::disk('local')->assertExists($document->path());
+        $this->assertSame(self::NOTE['body'], $note->details['body']);
+        $this->assertSame('75.50', $rate->details['rate']['amount']);
+        foreach ([$note, $rate, $document] as $source) {
+            $this->assertFalse($source->enabled);
+            $this->assertFalse($source->authorised());
+            $this->assertFalse($source->semantic);
+            $this->assertSame([], $source->roles);
+            $this->assertSame([], $source->hire_ids);
+        }
+        $this->get($this->url())->assertInertia(fn (Assert $page) => $page->has('agents', 0)->has('sources', 3));
+        $this->post($this->url('store'), ['roles' => []] + self::NOTE)->assertSessionHasErrors('roles');
+        $this->post($this->url('store'), self::NOTE)->assertSessionHasErrors('roles');
+        $url = $this->url('update', $document);
+        $this->post($url, ['version' => 1] + self::DOCUMENT)->assertSessionHasErrors('roles');
+
+        // An agent becoming available cannot opt itself in.
+        $this->creative->refresh()->forceFill(['status' => 'pending'])->save();
+        $task = ['role' => self::CREATIVE, 'query' => 'Bicycle servicing'];
+        $this->post($this->url('preview'), $task)->assertSessionHasNoErrors();
+        $this->get($this->url())->assertInertia(fn (Assert $page) => $page->has('preview.results', 0));
+        $this->post($url, ['version' => 1, 'kind' => 'document', 'enabled' => '1', 'category' => 'products', 'title' => 'Guide'])
+            ->assertSessionHasErrors('roles');
+        Queue::assertNotPushed(IndexAgentDocument::class);
+        $this->assertFalse($document->chunks()->exists());
+
+        $this->post($url, ['version' => 1] + self::DOCUMENT)->assertSessionHasNoErrors();
+        $this->assertSame([$this->creative->id], $document->refresh()->hire_ids);
+        $this->assertFalse($document->semantic);
+        Queue::assertPushed(IndexAgentDocument::class, fn ($job) => $job->sourceId === $document->id && $job->version === 2);
+        app()->call([new IndexAgentDocument($this->business->id, $document->id, 2), 'handle']);
+        $this->post($this->url('preview'), $task)->assertSessionHasNoErrors();
+        $this->get($this->url())->assertInertia(fn (Assert $page) => $page->has('preview.results', 1)
+            ->where('preview.results.0.uuid', $document->uuid));
+        Http::assertNothingSent();
     }
 
     public function test_owner_can_disable_a_source_when_the_only_assigned_hire_is_paused(): void

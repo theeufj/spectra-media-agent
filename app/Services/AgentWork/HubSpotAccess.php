@@ -65,7 +65,7 @@ final class HubSpotAccess
             return $credentials['access_token'];
         }
 
-        // Both report agents can run at once. Check again under the grant lock
+        // Several agents can run at once. Check again under the grant lock
         // so only the first worker refreshes, including when the token rotates.
         return DB::transaction(function () use ($grant) {
             $current = AgentToolGrant::forCustomer($grant->customer_id)->whereKey($grant->id)
@@ -80,7 +80,7 @@ final class HubSpotAccess
                 if ($fresh['hub_id'] !== $current->resource_id) {
                     throw $this->unavailable();
                 }
-                $current->credentials = $fresh;
+                $current->credentials = $fresh + array_intersect_key($stored, ['insights' => true]);
                 $current->save();
             }
 

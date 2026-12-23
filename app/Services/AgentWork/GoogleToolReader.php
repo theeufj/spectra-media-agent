@@ -69,10 +69,10 @@ final class GoogleToolReader
         return ! isset(self::SCOPES[$grant->tool]) || AgentGoogleClient::matches($grant->credentials['portal_id'] ?? null);
     }
 
-    private function token(string $tool, #[\SensitiveParameter] array $parameters): array
+    private function token(string $tool, #[\SensitiveParameter] array $parameters, int $seconds = 7): array
     {
         try {
-            $response = Http::asForm()->withoutRedirecting()->connectTimeout(3)->timeout(7)
+            $response = Http::asForm()->withoutRedirecting()->connectTimeout(3)->timeout($seconds)
                 ->post('https://oauth2.googleapis.com/token', AgentGoogleClient::tools() + $parameters);
         } catch (ConnectionException) {
             throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.');
@@ -92,17 +92,42 @@ final class GoogleToolReader
     /** Aggregate counts only. No event-level fields, search queries or GTM definitions enter the report. */
     public function ga4(AgentToolGrant $grant, string $start, string $end): array
     {
+        $expanded = ($grant->credentials['insights'] ?? false) === true;
+        $ranges = $expanded ? GoogleFunnel::periods($start, $end) : [['startDate' => $start, 'endDate' => $end]];
         $result = $this->read($grant, 'ga4', [
-            'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+            'dateRanges' => $ranges,
             'metrics' => [['name' => 'sessions'], ['name' => 'totalUsers'], ['name' => 'keyEvents']],
         ]);
-        $metrics = $result['rows'][0]['metricValues'] ?? [];
-        if (! is_numeric($metrics[0]['value'] ?? null) || ! is_numeric($metrics[1]['value'] ?? null)
-            || ! is_numeric($metrics[2]['value'] ?? null)) {
+        $totals = [];
+        foreach ($result['rows'] ?? [] as $row) {
+            $period = $expanded ? ($row['dimensionValues'][0]['value'] ?? null) : 'current';
+            $metrics = $row['metricValues'] ?? [];
+            if (! in_array($period, ['current', 'previous'], true) || isset($totals[$period])
+                || ! is_numeric($metrics[0]['value'] ?? null) || ! is_numeric($metrics[1]['value'] ?? null)
+                || ! is_numeric($metrics[2]['value'] ?? null)) {
+                throw new WorkUnavailable('google_access', 'Google Analytics returned inconsistent totals for this period.');
+            }
+            $totals[$period] = ['sessions' => (int) $metrics[0]['value'], 'users' => (int) $metrics[1]['value'], 'key_events' => (float) $metrics[2]['value']];
+        }
+        if (! isset($totals['current'])) {
             throw new WorkUnavailable('google_access', 'Google Analytics returned no usable totals for this period.');
         }
 
-        return ['sessions' => (int) $metrics[0]['value'], 'users' => (int) $metrics[1]['value'], 'key_events' => (float) $metrics[2]['value']];
+        return $totals['current'] + (isset($totals['previous']) ? ['prior' => $totals['previous']] : []);
+    }
+
+    /** A closed funnel is a separate opt-in from the GA4 totals, even on the same property. */
+    public function conversionReport(AgentToolGrant $grant, string $start, string $end, string $funnel): array
+    {
+        $credentials = $grant->credentials;
+        if (! config('agent_work.enabled') || ($credentials['insights'] ?? null) !== true || ($credentials['funnel'] ?? null) !== $funnel
+            || ! isset(GoogleFunnel::STEPS[$funnel])) {
+            throw new WorkUnavailable('funnel_access', 'Choose a funnel and approve its read-only Analytics access.');
+        }
+
+        $report = new GoogleFunnel($funnel, $start, $end);
+
+        return $report->report($this->read($grant, 'ga4', $report->request()));
     }
 
     public function searchConsole(AgentToolGrant $grant, string $start, string $end): array
@@ -144,19 +169,22 @@ final class GoogleToolReader
     private function read(AgentToolGrant $grant, string $tool, array $parameters = []): array
     {
         $this->requireCurrent($grant, $tool);
+        $funnel = $tool === 'ga4' && isset($parameters['funnel']);
         $token = $this->token($tool, [
             'grant_type' => 'refresh_token',
             'refresh_token' => $grant->credentials['refresh_token'],
-        ]);
+        ], $funnel ? 4 : 7);
         $this->requireCurrent($grant, $tool);
         $resource = $grant->resource_id;
         $url = match ($tool) {
-            'ga4' => 'https://analyticsdata.googleapis.com/v1beta/'.$resource.':runReport',
+            'ga4' => $funnel
+                ? 'https://analyticsdata.googleapis.com/v1alpha/'.$resource.':runFunnelReport'
+                : 'https://analyticsdata.googleapis.com/v1beta/'.$resource.':runReport',
             'gtm' => self::GTM.'/'.$resource.'/versions:live',
             'search_console' => self::SITES.'/'.rawurlencode($resource).'/searchAnalytics/query',
             default => throw new WorkUnavailable('google_access', 'This Google tool is not supported.'),
         };
-        $data = $this->request($token['access_token'], $url, $tool === 'gtm' ? null : $parameters);
+        $data = $this->request($token['access_token'], $url, $tool === 'gtm' ? null : $parameters, $funnel ? 5 : 7);
         $this->requireCurrent($grant, $tool);
 
         return $data;

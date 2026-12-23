@@ -42,6 +42,22 @@ afterEach(() => {
 });
 
 describe('Agent connections', () => {
+    it('suggests evidence-based questions for the agents actually approved on each connection', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        const entry = { uuid: 'connection', agents: ['Conversion Manager', 'Paid Media Manager'], client: 'Claude', created_at: '2026-01-01' };
+        render(<Connections {...setup} connections={[entry]} />);
+        fireEvent.click(screen.getByText('Questions to ask your AI'));
+        const select = screen.getByLabelText('Agent to ask about');
+        expect([...select.options].map((option) => option.value)).toEqual(entry.agents);
+        expect(screen.getByLabelText('Report question').value).toContain('Which funnel step lost the most users');
+        fireEvent.change(select, { target: { value: 'Paid Media Manager' } });
+        click('Copy question');
+        expect(await screen.findByText('Prompt copied.')).toBeVisible();
+        expect(writeText).toHaveBeenCalledWith(expect.stringContaining('by provider without adding them together'));
+        expect(fetchJson).not.toHaveBeenCalled();
+    });
+
     it('keeps the workspace link behind the owner controls and server-provided URL', () => {
         const props = { business, enabled: true, canApprove: true, hires: [{ ...agents[0], role: 'seo_auditor', items: [] }] };
         const link = () => screen.queryByRole('link', { name: 'Connect your AI' });

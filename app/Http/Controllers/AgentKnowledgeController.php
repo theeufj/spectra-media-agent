@@ -97,8 +97,7 @@ final class AgentKnowledgeController extends Controller
             'version' => [$source ? 'required' : 'prohibited', 'integer', 'min:1'],
             'category' => ['required', 'string', Rule::in($rate ? ['pricing'] : array_diff($categories, ['pricing']))],
             'title' => 'required|string|max:100',
-            // An owner can disable a source even when its last assignment is paused.
-            'roles' => $source && ! $request->boolean('enabled') ? 'present|array|list|max:7' : 'required|array|list|min:1|max:7',
+            'roles' => $request->boolean('enabled') ? 'required|array|list|min:1|max:7' : 'sometimes|array|list|max:7',
             'roles.*' => ['required', 'string', 'distinct', Rule::in(array_keys(config('agent_work.roles')))],
             'enabled' => 'required|boolean',
             'body' => 'exclude_unless:kind,note|required|string|max:1200',
@@ -112,6 +111,12 @@ final class AgentKnowledgeController extends Controller
             'rate.valid_from' => 'exclude_unless:kind,rate|required|date_format:Y-m-d',
             'rate.valid_until' => 'exclude_unless:kind,rate|required|date_format:Y-m-d|after_or_equal:rate.valid_from',
         ]);
+        // Inertia omits empty lists in multipart uploads. Unassigned drafts
+        // never carry forward permission to send content for embedding.
+        $data['roles'] ??= [];
+        if (! $data['roles']) {
+            unset($data['semantic']);
+        }
         $this->library->save($request->user(), $customer, $data, $source);
 
         return redirect()->route('agents.knowledge.index', $customer)->with('success', 'Source saved.');

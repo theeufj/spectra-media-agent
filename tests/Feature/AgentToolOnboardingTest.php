@@ -12,7 +12,10 @@ use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\GoogleFunnel;
+use App\Services\AgentWork\ManagedAdRead;
 use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\AgentWork\WorkUnavailable;
 use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
@@ -338,7 +341,9 @@ class AgentToolOnboardingTest extends TestCase
     public function test_non_owners_wrong_tools_and_unverified_manager_accounts_are_rejected(): void
     {
         $this->workspace(['reporting_analyst']);
-        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $p) => $p->has('tools', 5)
+        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $p) => $p->has('tools', 8)
+            ->where('tools.7.key', 'clarity')->has('tools.7.agents', 0)
+            ->where('tools.7.insightAgents', ['Reporting Analyst'])->where('tools.7.insights', false)
             ->where('tools.1.key', 'google_ads')->where('tools.1.account', null)
             ->where('tools.2.key', 'microsoft_ads')->where('tools.2.account', null));
         $this->post(route('agents.tools.share', [$this->business, 'google_ads']), ['account' => '1234567890', 'consent' => true])->assertNotFound();
@@ -449,5 +454,171 @@ class AgentToolOnboardingTest extends TestCase
             $this->assertStringContainsString('75.20', json_encode($report));
             $this->assertNotContains('Budget used', array_column($report['metrics'], 'label'));
         }
+    }
+
+    public function test_all_seven_invited_agents_can_use_the_same_seven_approved_sources_and_mcp_gets_the_diagnosis(): void
+    {
+        $this->workspace(array_keys(config('agent_work.roles')));
+        config(['services.google.client_id' => 'test', 'services.google.client_secret' => 'secret', 'microsoftads.manager_account_id' => '9999',
+            'passport.private_key' => 'unused', 'passport.public_key' => 'unused']);
+        $this->business->forceFill(['microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '7777', 'google_ads_customer_id' => '1234567890',
+            'google_ads_link_status' => 'managed', 'google_ads_customer_is_manager' => false])->saveQuietly();
+        $ids = $this->business->agentHires()->orderBy('id')->pluck('uuid')->all();
+        $access = ['insights' => true, 'insightIds' => $ids];
+        $scope = 'https://www.googleapis.com/auth/';
+        $ga4 = 'https://analyticsdata.googleapis.com/';
+        $gtm = 'accounts/123/containers/456';
+        $rows = [];
+        foreach (['previous' => [100, 70, 40], 'current' => [120, 100, 40]] as $period => $counts) {
+            foreach ($counts as $step => $count) {
+                $event = ($step + 1).'. '.GoogleFunnel::STEPS['lead'][$step];
+                $rows[] = ['dimensionValues' => [['value' => $event], ['value' => $period]], 'metricValues' => [['value' => (string) $count]]];
+            }
+        }
+        Http::fake([
+            self::SITE => Http::response('<html><head><title>Cycles</title></head><body><h1>Repairs</h1></body></html>'),
+            'https://8.8.8.8/shop' => Http::response('<html><body><h1>Mobile bicycle repairs</h1></body></html>'),
+            self::CLARITY => Http::response([
+                ['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '75']]],
+                ['metricName' => 'DeadClickCount', 'information' => [['subTotal' => 15, 'sessionsWithMetricPercentage' => 10]]],
+                ['metricName' => 'PopularPages', 'information' => [['url' => 'https://private-example/secret']]],
+            ]),
+            self::DEALS => Http::response(['total' => 7, 'results' => [['id' => 'secret-deal']]]),
+            'https://oauth2.googleapis.com/token' => fn ($r) => Http::response(['access_token' => 'secret-access', 'scope' => $scope.$r['refresh_token'].'.readonly']),
+            $ga4.'v1beta/properties/123:runReport' => Http::response(['rows' => [
+                ['dimensionValues' => [['value' => 'previous']], 'metricValues' => [['value' => '100'], ['value' => '95'], ['value' => '40']]],
+                ['dimensionValues' => [['value' => 'current']], 'metricValues' => [['value' => '150'], ['value' => '130'], ['value' => '40']]],
+            ]]),
+            $ga4.'v1alpha/properties/123:runFunnelReport' => Http::response(['funnelTable' => [
+                'dimensionHeaders' => [['name' => 'funnelStepName'], ['name' => 'dateRange']],
+                'metricHeaders' => [['name' => 'activeUsers']], 'rows' => $rows,
+            ]]),
+            'https://www.googleapis.com/webmasters/v3/sites/*' => Http::response(['rows' => [['clicks' => 130, 'impressions' => 500, 'ctr' => 0.26, 'position' => 4]]]),
+            'https://tagmanager.googleapis.com/tagmanager/v2/'.$gtm.'/versions:live' => Http::response([
+                'container' => ['path' => $gtm, 'publicId' => 'GTM-ABC123'], 'containerVersionId' => '2',
+                'tag' => [['name' => 'secret-tag']], 'trigger' => [],
+            ]),
+        ]);
+        $ads = $this->createMock(ManagedAdRead::class);
+        $this->instance(ManagedAdRead::class, $ads);
+        $ads->expects($this->exactly(14))->method('export')
+            ->willReturnCallback(function (Customer $business, AgentToolGrant $grant) {
+                $this->assertTrue($business->is($this->business));
+                $row = $grant->tool === 'google_ads' ? '10.01,3,1' : '4.50,6,2';
+                $csv = "date,spend,clicks,conversions\n";
+                for ($day = 1; $day <= 14; $day++) {
+                    $csv .= now('Australia/Sydney')->subDays($day)->toDateString().",{$row}\n";
+                }
+
+                return $csv;
+            });
+        $this->share('competitor', ['competitor_url' => 'https://8.8.8.8/shop']);
+        $this->share('brief', ['brief' => "Bicycle servicing\nLocal servicing for Sydney commuters. Request a quote."]);
+        $this->share('budget', ['daily_budget' => '50']);
+        $this->share('clarity', $access + ['tool_token' => 'secret-clarity']);
+        $this->share('hubspot', $access + ['tool_token' => 'secret-hubspot']);
+        $this->share('google_ads', $access + ['account' => '1234567890']);
+        $this->share('microsoft_ads', $access + ['account' => '8888:7777']);
+        foreach (['ga4' => ['analytics', 'properties/123'], 'gtm' => ['tagmanager', $gtm], 'search_console' => ['webmasters', 'sc-domain:example.org']] as $tool => [$key, $resource]) {
+            app(AgentTools::class)->grant($this->owner, $this->business, $tool, $resource, 'secret-resource',
+                $access + ['scope' => $scope.$key.'.readonly', 'refresh_token' => $key] + ($tool === 'ga4' ? ['funnel' => 'lead'] : []));
+        }
+        $token = $this->postJson(route('agents.connections.tokens.store', $this->business), ['name' => 'Assistant', 'days' => 7, 'agents' => $ids])->assertCreated()->json('token');
+        $checks = [];
+        foreach ($this->business->agentHires()->get() as $hire) {
+            $report = $this->runHire($hire->role);
+            $result = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+                'name' => 'get_latest_report', 'arguments' => ['agent_uuid' => $hire->uuid],
+            ]], ['Authorization' => 'Bearer '.$token])->assertOk()->assertDontSee('secret-')->assertDontSee('private-example')->assertDontSee('1234567890')
+                ->json('result.structuredContent.report');
+            $this->assertSame($report['title'], $result['title']);
+            $metrics = array_column($result['metrics'], 'value', 'label');
+            foreach (['GA4 sessions' => '150', 'GA4 funnel completion' => '33.3%', 'Search clicks' => '130', 'GTM tags' => '1',
+                'HubSpot won deals' => '7', 'Clarity sessions (72h)' => '75', 'Google Ads spend' => '70.07', 'Microsoft Advertising spend' => '31.50'] as $key => $value) {
+                $this->assertSame($value, $metrics[$key] ?? null, $hire->role.' '.$key);
+            }
+            $this->assertArrayNotHasKey('Budget used', $metrics);
+            $byName = array_column($result['findings'], null, 'title');
+            $checks[] = $byName['What to check first']['recommendation'];
+            $this->assertStringContainsString('10% of sessions', $byName['What to check first']['detail']);
+            $this->assertArrayHasKey('More sessions without more GA4 key events', $byName);
+            $this->assertStringContainsString('60 of 100', $byName['Largest GA4 drop by users · form_start → form_submit']['detail']);
+        }
+        $this->assertCount(7, array_unique($checks));
+        $this->assertCount(2, Http::recorded(fn ($r) => str_starts_with($r->url(), $ga4)));
+        $this->assertCount(2, Http::recorded(fn ($r) => $r->url() === self::DEALS));
+        $this->assertSame(7, AgentWorkItem::where('status', 'completed')->count());
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
+    }
+
+    public function test_partial_managed_import_never_uses_an_old_export_or_applies_one_budget_to_the_surviving_account(): void
+    {
+        $this->workspace(['paid_media_manager', 'conversion_manager']);
+        config(['microsoftads.manager_account_id' => '9999']);
+        $this->business->forceFill(['microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '7777', 'google_ads_customer_id' => '1234567890',
+            'google_ads_link_status' => 'managed', 'google_ads_customer_is_manager' => false])->saveQuietly();
+        $access = ['insights' => true, 'insightIds' => $this->business->agentHires()->orderBy('id')->pluck('uuid')->all()];
+        $date = now('Australia/Sydney')->subDay()->toDateString();
+        $this->share('performance', ['performance_csv' => "date,spend,clicks,conversions\n{$date},98765.43,30,5"]);
+        $this->share('budget', ['daily_budget' => '25']);
+        $this->share('google_ads', $access + ['account' => '1234567890']);
+        $this->share('microsoft_ads', $access + ['account' => '8888:7777']);
+        $ads = $this->createMock(ManagedAdRead::class);
+        $this->instance(ManagedAdRead::class, $ads);
+        $ads->expects($this->exactly(4))->method('export')->willReturnCallback(
+            fn ($business, $grant) => $grant->tool === 'google_ads' ? "date,spend,clicks,conversions\n{$date},99.00,200,0"
+                : throw new WorkUnavailable('unavailable', 'No reporting data.')
+        );
+        foreach (['paid_media_manager', 'conversion_manager'] as $role) {
+            $report = $this->runHire($role);
+            $metrics = array_column($report['metrics'], 'value', 'label');
+            $this->assertSame('99.00', $metrics['Google Ads spend']);
+            $this->assertArrayNotHasKey('Budget used', $metrics);
+            $this->assertArrayNotHasKey('Microsoft Advertising spend', $metrics);
+            $this->assertStringNotContainsString('98765.43', json_encode($report));
+            $this->assertStringContainsString('Could not read Microsoft Advertising', json_encode($report));
+        }
+    }
+
+    public function test_secondary_counts_cannot_hide_a_failed_primary_import(): void
+    {
+        $this->workspace(['conversion_manager', 'reporting_analyst']);
+        config(['services.google.client_id' => 'test', 'services.google.client_secret' => 'secret']);
+        $access = ['insights' => true, 'insightIds' => $this->business->agentHires()->orderBy('id')->pluck('uuid')->all()];
+        $scope = 'https://www.googleapis.com/auth/webmasters.readonly';
+        Http::fake([
+            self::CLARITY => Http::sequence()->push([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '98']]]])->whenEmpty(Http::response([], 429)),
+            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'read', 'scope' => $scope]),
+            'https://www.googleapis.com/webmasters/v3/sites/*' => Http::response(['rows' => [['clicks' => 13, 'impressions' => 50, 'ctr' => 0.26, 'position' => 4]]]),
+        ]);
+        $this->share('clarity', $access + ['tool_token' => 'secret']);
+        app(AgentTools::class)->grant($this->owner, $this->business, 'search_console', 'sc-domain:example.org', 'Website', $access + ['refresh_token' => 'read', 'scope' => $scope]);
+        foreach ($this->business->agentHires()->get() as $hire) {
+            $item = $hire->workItems()->where('status', 'queued')->sole();
+            (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+            $this->assertSame('failed', $item->refresh()->status);
+            $this->assertSame('missing_metrics', $item->failure['code']);
+        }
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/searchAnalytics/query'));
+    }
+
+    public function test_an_unavailable_funnel_preserves_weekly_totals_and_an_explicit_warning(): void
+    {
+        $this->workspace(['conversion_manager']);
+        config(['services.google.client_id' => 'test', 'services.google.client_secret' => 'secret']);
+        $access = ['insights' => true, 'insightIds' => $this->business->agentHires()->pluck('uuid')->all(), 'funnel' => 'lead'];
+        $scope = 'https://www.googleapis.com/auth/analytics.readonly';
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'read', 'scope' => $scope]),
+            'https://analyticsdata.googleapis.com/v1alpha/properties/123:runFunnelReport' => Http::response(['error' => 'private details'], 403),
+            'https://analyticsdata.googleapis.com/v1beta/properties/123:runReport' => Http::response(['rows' => [
+                ['dimensionValues' => [['value' => 'current']], 'metricValues' => [['value' => '52'], ['value' => '45'], ['value' => '3']]],
+            ]]),
+        ]);
+        app(AgentTools::class)->grant($this->owner, $this->business, 'ga4', 'properties/123', 'Web', $access + ['scope' => $scope, 'refresh_token' => 'private']);
+        $report = $this->runHire('conversion_manager');
+        $this->assertSame('52', array_column($report['metrics'], 'value', 'label')['GA4 sessions']);
+        $this->assertContains('GA4 funnel unavailable', array_column($report['findings'], 'title'));
+        $this->assertStringNotContainsString('private', json_encode($report));
     }
 }

@@ -29,7 +29,7 @@ final class AgentGoogleAccessController extends Controller
 
     public function start(Request $request, Customer $customer, string $tool): Response
     {
-        $this->tools->requireTool($request->user(), $customer, $tool);
+        $sharing = $this->tools->sharing($request, $customer, $tool);
         $state = 'agent-tool-'.Str::random(64);
         $verifier = Str::random(64);
         try {
@@ -45,7 +45,8 @@ final class AgentGoogleAccessController extends Controller
             'customer_id' => $customer->id, 'user_id' => $request->user()->id, 'tool' => $tool,
             'expires_at' => now()->addMinutes(10)->timestamp, 'state' => hash('sha256', $state),
             'verifier' => Crypt::encryptString($verifier), 'portal_id' => AgentGoogleClient::portalId(),
-            'assignments' => $this->tools->assignmentIds($customer, $tool),
+            'sharing' => $sharing,
+            'assignments' => $this->tools->assignmentIds($customer, $tool, $sharing['insights'] ?? false),
             'grant_id' => AgentToolGrant::forCustomer($customer)->where('tool', $tool)->value('id'),
         ]);
 
@@ -64,7 +65,7 @@ final class AgentGoogleAccessController extends Controller
         $request->session()->forget(self::INTENT);
         $customer = Customer::findOrFail($intent['customer_id']);
         $tool = $intent['tool'];
-        $this->tools->requireTool($user, $customer, $tool);
+        $this->tools->requireTool($user, $customer, $tool, $intent['sharing']['insights'] ?? false);
         $back = redirect()->route('agents.workspace', $customer);
         if (! $this->current($customer, $intent)) {
             return $back->withErrors(['google_access' => 'Your agents or sharing settings changed. Please reconnect this tool.']);
@@ -81,10 +82,11 @@ final class AgentGoogleAccessController extends Controller
         }
 
         // A short-lived, encrypted selection ticket keeps the refresh token
-        // out of cookies, URLs and client state. Only names and IDs reach the picker.
+        // out of cookies, URLs and client state. Sharing is fixed before the redirect.
         $selection = Str::random(48);
         Cache::put('agent-google:'.$selection, Crypt::encrypt([
             'customer_id' => $customer->id, 'user_id' => $user->id, 'tool' => $tool,
+            'sharing' => $intent['sharing'] ?? [],
             'assignments' => $intent['assignments'], 'grant_id' => $intent['grant_id'], ...$discovery,
         ]), now()->addMinutes(10));
         $request->session()->put(self::SELECTION, $selection);
@@ -102,17 +104,20 @@ final class AgentGoogleAccessController extends Controller
         // The workspace itself remains usable when a hire or membership
         // changed while Google was listing the owner's resources.
         try {
-            $this->tools->requireTool($request->user(), $customer, $pending['tool']);
+            $this->tools->requireTool($request->user(), $customer, $pending['tool'], $pending['sharing']['insights'] ?? false);
         } catch (HttpException|AuthorizationException) {
             return null;
         }
 
-        return ['tool' => $pending['tool'], 'selection' => $selection, 'resources' => $pending['resources']];
+        return [
+            'tool' => $pending['tool'], 'selection' => $selection, 'resources' => $pending['resources'],
+            'insights' => $pending['sharing']['insights'] ?? false, 'funnel' => $pending['sharing']['funnel'] ?? null,
+        ];
     }
 
     public function select(Request $request, Customer $customer, string $tool): RedirectResponse
     {
-        $this->tools->requireTool($request->user(), $customer, $tool);
+        $this->tools->requireOwner($request->user(), $customer);
         $input = $request->validate(['resource_id' => 'required|string|max:2048', 'selection' => 'required|string|size:48']);
         $pending = $this->pending($request, $customer, $input['selection']);
         if (! $pending || $pending['tool'] !== $tool) {
@@ -128,7 +133,7 @@ final class AgentGoogleAccessController extends Controller
             return back()->withErrors(['google_access' => 'Selection expired. Please reconnect this tool.']);
         }
         $this->tools->grant($request->user(), $customer, $tool, $resource['id'], $resource['name'],
-            $pending['credentials'], $pending['assignments'], $pending['grant_id']);
+            $pending['credentials'] + ($pending['sharing'] ?? []), $pending['assignments'], $pending['grant_id']);
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Read-only access granted.');
     }
@@ -152,7 +157,7 @@ final class AgentGoogleAccessController extends Controller
     private function current(Customer $customer, array $intent): bool
     {
         return AgentGoogleClient::matches($intent['portal_id'] ?? $intent['credentials']['portal_id'] ?? null)
-            && $this->tools->assignmentIds($customer, $intent['tool']) === $intent['assignments']
+            && $this->tools->assignmentIds($customer, $intent['tool'], $intent['sharing']['insights'] ?? false) === $intent['assignments']
             && AgentToolGrant::forCustomer($customer)->where('tool', $intent['tool'])->value('id') === $intent['grant_id'];
     }
 }

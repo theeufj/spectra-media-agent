@@ -48,9 +48,9 @@ class AgentHubSpotAccessTest extends TestCase
         $this->business->refresh();
     }
 
-    private function start(): string
+    private function start(array $sharing = []): string
     {
-        $response = $this->post(route('agents.hubspot.start', $this->business), ['scope' => 'crm.objects.deals.write']);
+        $response = $this->post(route('agents.hubspot.start', $this->business), $sharing + ['scope' => 'crm.objects.deals.write']);
         $url = $response->assertRedirect()->headers->get('Location');
         $this->assertStringStartsWith('https://app.hubspot.com/oauth/authorize?', $url);
         parse_str(parse_url($url, PHP_URL_QUERY), $params);
@@ -79,7 +79,7 @@ class AgentHubSpotAccessTest extends TestCase
     public function test_read_only_oauth_validates_deals_before_granting_both_assignments_and_prevents_replay(): void
     {
         Http::fake([self::TOKEN => Http::response($this->tokens()), self::DEALS => Http::response(['total' => 11])]);
-        $callback = $this->callbackUrl($this->start());
+        $callback = $this->callbackUrl($this->start()).'&insights=1';
         $this->get($callback)->assertRedirect(route('agents.workspace', $this->business))->assertSessionHasNoErrors()
             ->assertHeader('Referrer-Policy', 'no-referrer')->assertSessionMissing('agent_hubspot_consent');
         $grant = AgentToolGrant::forCustomer($this->business)->sole();
@@ -87,6 +87,7 @@ class AgentHubSpotAccessTest extends TestCase
         $this->assertSame('hubspot', $grant->tool);
         $this->assertSame($this->owner->id, $grant->user_id);
         $this->assertCount(2, $grant->hire_ids);
+        $this->assertArrayNotHasKey('insights', $grant->credentials);
         $this->assertTrue(HubSpotAccess::currentClient($grant));
         $this->assertStringNotContainsString('fixture-refresh', $grant->getRawOriginal('credentials'));
         $this->assertStringNotContainsString('fixture-access', json_encode($grant));
@@ -109,6 +110,19 @@ class AgentHubSpotAccessTest extends TestCase
         }
         Http::assertSentCount(4);
         Http::assertSent(fn (Request $r) => $r->url() === self::DEALS && $r->hasHeader('Authorization', 'Bearer fixture-access'));
+    }
+
+    public function test_hubspot_rechecks_expanded_recipients_before_exchanging_the_code(): void
+    {
+        Http::fake();
+        $this->business->agentHires()->where('role', 'conversion_manager')->update(['role' => 'competitor_analyst']);
+        $sharing = ['insights' => true, 'insightIds' => $this->business->agentHires()->orderBy('id')->pluck('uuid')->all()];
+        $state = $this->start($sharing);
+        $this->business->agentHires()->where('role', 'competitor_analyst')->update(['status' => 'paused']);
+        $this->get($this->callbackUrl($state))->assertSessionHasErrors('hubspot_access');
+        $this->post(route('agents.hubspot.start', $this->business), $sharing)->assertSessionHasErrors('insights');
+        Http::assertNothingSent();
+        $this->assertFalse(AgentToolGrant::forCustomer($this->business)->exists());
     }
 
     public function test_callback_requires_original_session_current_owner_and_unexpired_intent(): void
@@ -180,14 +194,22 @@ class AgentHubSpotAccessTest extends TestCase
 
     public function test_refresh_rotates_tokens_once_for_stale_workers_and_rejects_another_portal(): void
     {
+        $this->business->agentHires()->where('role', 'conversion_manager')->update(['role' => 'competitor_analyst']);
+        $this->business->agentHires()->where('role', 'reporting_analyst')->update(['status' => 'paused']);
+        $only = $this->business->agentHires()->where('role', 'competitor_analyst')->sole();
+        $this->post(route('agents.hubspot.start', $this->business))->assertNotFound();
         Http::fake([
             self::TOKEN => Http::sequence()->push($this->tokens())
                 ->push($this->tokens(['access_token' => 'new-access', 'refresh_token' => 'new-refresh']))
                 ->push($this->tokens(['hub_id' => 987654])),
             self::DEALS => Http::response(['total' => 1]),
         ]);
-        $this->get($this->callbackUrl($this->start()))->assertSessionHasNoErrors();
+        $state = $this->start(['insights' => true, 'insightIds' => [$only->uuid]]);
+        $this->get($this->callbackUrl($state).'&insights=0')->assertSessionHasNoErrors();
         $grant = AgentToolGrant::forCustomer($this->business)->sole();
+        $this->assertSame([$only->id], $grant->hire_ids);
+        $this->assertTrue($grant->credentials['insights']);
+        $this->assertArrayNotHasKey('insightIds', $grant->credentials);
         $stale = $grant->fresh();
         $access = app(HubSpotAccess::class);
         $this->assertSame('fixture-access', $access->token($grant));
@@ -195,6 +217,7 @@ class AgentHubSpotAccessTest extends TestCase
         $this->assertSame('new-access', $access->token($grant));
         $this->assertSame('new-access', $access->token($stale));
         $this->assertSame('new-refresh', $grant->refresh()->credentials['refresh_token']);
+        $this->assertTrue($grant->credentials['insights']);
         Http::assertSentCount(3);
         Http::assertSent(fn (Request $r) => $r->url() === self::TOKEN && $r['grant_type'] === 'refresh_token'
             && $r['refresh_token'] === 'fixture-refresh' && ! isset($r['code']));

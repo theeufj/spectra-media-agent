@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeftIcon, LinkIcon } from '@heroicons/react/24/outline';
 import ConnectionWizard from '@/Components/AgentConnections/ConnectionWizard';
+import ReportPrompt from '@/Components/AgentConnections/ReportPrompt';
 import ConnectionTest from '@/Components/AgentConnections/ConnectionTest';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { BUTTON, Errors, LINK, StudioDialog } from '@/Components/CreativeStudio/StudioControls';
@@ -96,6 +97,7 @@ function BusinessConnections({ business, workspaceUrl, endpoint, tokenUrl, conne
                                 <p>{entry.last_used_at ? 'Last used ' + date(entry.last_used_at) : 'Not used yet'}</p>
                                 {entry.expires_at && <p>Expires {date(entry.expires_at)}</p>}
                             </div>
+                            <ReportPrompt key={entry.agents.join(',')} agents={entry.agents} />
                         </li>)}
                     </ul>}
                 </section>
