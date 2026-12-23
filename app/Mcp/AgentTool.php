@@ -105,7 +105,13 @@ final class AgentTool extends Tool
         $args = $request->validate($rules);
         $hires = $connections->hires($grant->customer, $grant);
         if ($this->name === 'list_agents') {
-            return Response::structured(['business' => $grant->customer->name] + $reader->agents($hires));
+            $result = Response::structured(['business' => $grant->customer->name] + $reader->agents($hires));
+            // Discovery, failures and empty results never satisfy a connection test.
+            if ($hires->isNotEmpty() && $grant->exists) {
+                $grant->increment('list_revision');
+            }
+
+            return $result;
         }
         $hire = $hires->get($args['agent_uuid']);
         if (! $hire) {

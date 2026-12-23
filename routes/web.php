@@ -36,6 +36,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/mcp/authorize', [AgentMcpOAuthController::class, 'consent'])->name('agents.mcp.authorize');
         Route::post('/mcp/authorize', [AgentMcpOAuthController::class, 'decide'])->name('agents.mcp.decide');
         Route::get('/businesses/{customer}/agents/connections', [AgentConnectionController::class, 'index'])->name('agents.connections.index');
+        Route::post('/businesses/{customer}/agents/connections/tokens', [AgentConnectionController::class, 'storeToken'])
+            ->middleware('throttle:5,1,mcp-tokens')->name('agents.connections.tokens.store');
+        Route::get('/businesses/{customer}/agents/connections/{connection}/test', [AgentConnectionController::class, 'test'])
+            ->whereUuid('connection')->name('agents.connections.test');
         Route::delete('/businesses/{customer}/agents/connections/{connection}', [AgentConnectionController::class, 'destroy'])
             ->whereUuid('connection')->name('agents.connections.destroy');
     });

@@ -3,7 +3,8 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { EyeIcon } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { FIELD, SUBMIT } from '@/Components/Forms';
-import { BUTTON, CHECKBOX, Errors, LINK } from '@/Components/CreativeStudio/StudioControls';
+import AgentSelection from '@/Components/AgentConnections/AgentSelection';
+import { BUTTON, Errors } from '@/Components/CreativeStudio/StudioControls';
 
 function Consent({ client, redirectUri, businesses, action, requestId }) {
     const { auth, errors = {} } = usePage().props;
@@ -14,7 +15,6 @@ function Consent({ client, redirectUri, businesses, action, requestId }) {
     const business = businesses.find(({ uuid }) => uuid === businessId);
     const available = business?.agents.map(({ uuid }) => uuid) ?? [];
     const agents = available.filter((uuid) => selected.includes(uuid));
-    const all = agents.length === available.length;
 
     function decide(decision) {
         if (pending || (decision === 'allow' && !agents.length)) return;
@@ -51,25 +51,7 @@ function Consent({ client, redirectUri, businesses, action, requestId }) {
                 </select>
             </label>}
 
-            {business && (available.length ? <fieldset disabled={pending}>
-                <legend className="sr-only">Choose agents</legend>
-                <div className="mb-2 flex items-center justify-between gap-3">
-                    <p className="text-sm font-semibold" aria-live="polite">{agents.length} of {available.length} selected</p>
-                    <button type="button" className={LINK + ' min-h-10'} onClick={() => setSelected(all ? [] : available)}>
-                        {all ? 'Clear selection' : 'Select all'}
-                    </button>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                    {business.agents.map((agent) => <label key={agent.uuid}
-                        className={'flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-sm font-medium '
-                            + (agents.includes(agent.uuid) ? 'border-brand-dark bg-brand-tint-10' : 'border-stone-200 hover:bg-stone-50')}>
-                        <input type="checkbox" className={CHECKBOX + ' shrink-0'} checked={agents.includes(agent.uuid)}
-                            onChange={(event) => setSelected(event.target.checked ? [...agents, agent.uuid] : agents.filter((id) => id !== agent.uuid))} />
-                        <span className="min-w-0 break-words">{agent.name}</span>{' '}
-                        {agent.status !== 'active' && <span className="ml-auto text-xs capitalize text-slate-600">{agent.status}</span>}
-                    </label>)}
-                </div>
-            </fieldset> : <p role="status" className="text-sm text-slate-600">This business has no agents to share.</p>)}
+            {business && <AgentSelection options={business.agents} selected={agents} setSelected={setSelected} pending={pending} />}
 
             <div className="space-y-2 break-words text-sm leading-6 text-slate-700">
                 <p>For up to 90 days, {provider && provider + '’s '}{client} can read the business name and the selected agents’ names, roles,
@@ -77,7 +59,7 @@ function Consent({ client, redirectUri, businesses, action, requestId }) {
                 <p>Reports may include totals from Google Analytics, Search Console, Tag Manager and other connected tools.
                     Generated text may reflect your Business Knowledge. Only share reports you’re authorised to send to {provider || 'this app'}.</p>
                 <p>This connection can’t read credentials, open source files, see private guidance, run agents, approve work or change your accounts.</p>
-                <p>You can revoke access in Connections at any time. The app may keep information it has already received.</p>
+                <p>You can revoke access in Connect your AI at any time. The app may keep information it has already received.</p>
             </div>
             <Errors errors={errors} />
         </div>

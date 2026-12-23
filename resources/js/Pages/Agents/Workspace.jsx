@@ -349,7 +349,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                         <BookOpenIcon className="h-4 w-4" />Business Knowledge
                     </Link>}
                     {connectionsUrl && <Link className={BUTTON} href={connectionsUrl}>
-                        <LinkIcon className="h-4 w-4" />Connections
+                        <LinkIcon className="h-4 w-4" />Connect your AI
                     </Link>}
                     {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
                         <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}

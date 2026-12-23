@@ -8,10 +8,23 @@ namespace App\Services\AgentWork\Mcp;
  */
 final class ClientRedirect
 {
+    // VS Code registers all four destinations together. Only this exact set
+    // may span hosts. Consent still shows the actual destination as unverified.
+    // https://github.com/microsoft/vscode/blob/main/src/vs/base/common/oauth.ts
+    private const EDITOR_REDIRECTS = [
+        'https://insiders.vscode.dev/redirect', 'https://vscode.dev/redirect',
+        'http://127.0.0.1/', 'http://127.0.0.1:33418/',
+    ];
+
     public static function registrationName(mixed $uris): ?string
     {
         if (! is_array($uris) || ! array_is_list($uris) || ! $uris || count($uris) > 8) {
             return null;
+        }
+
+        if (count($uris) === count(self::EDITOR_REDIRECTS)
+            && array_all(self::EDITOR_REDIRECTS, fn (string $url) => in_array($url, $uris, true))) {
+            return 'vscode.dev / 127.0.0.1';
         }
 
         // A client has one recipient. Do not let an unrelated destination
