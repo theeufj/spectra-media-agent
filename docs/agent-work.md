@@ -29,12 +29,19 @@ Set `AGENT_WORK_ENABLED=false` to pause invitations, assignments, approvals, dis
 | SEO Auditor | Website | Search Console and GA4 totals |
 | Tag Manager | Website | Selected live GTM container and GA4 totals |
 | Reporting Analyst | GA4, HubSpot or ad performance | Other connected totals |
-| Conversion Manager | GA4, HubSpot or anonymous event references | Live tag inventory and Clarity sessions |
-| Paid Media Manager | Ad performance and a daily budget | GA4 totals |
-| Competitor Analyst | Competitor page | Public page comparison |
+| Conversion Manager | GA4, HubSpot, Microsoft Clarity or anonymous event references | Live tag inventory. Sessions alone cannot confirm a conversion. |
+| Paid Media Manager | A managed Google Ads or Microsoft Advertising account, or a manual performance export with a budget | Optional daily target for live account pacing, GA4 totals |
+| Competitor Analyst | Choose a suggested website or enter a public competitor page | Public page comparison |
 | Ad Creative Producer | Image prompt in Creative Studio or approved brief for ad copy | Brand kit, reference image and ad performance context |
 
-Live checks repeat weekly. Saved performance or event exports and creative drafts are one-off. A new export takes precedence over managed ad reporting until the owner removes it. GA4 key events and CRM deal counts are separate measures. Individual reconciliation requires anonymous references.
+### Importing data
+
+Connect a source once for the listed assignments. Live checks repeat weekly. **Refresh now** queues a new read for the active, eligible agents with existing permission. Pending, paused and busy agents stay untouched. Approval actions and changes to external systems are excluded. Saved exports alone and creative drafts are one-off.
+
+- Microsoft Clarity imports the selected project's 72-hour session count with its Data Export API token. HubSpot imports the count of deals won over the previous seven completed days. GA4 key events and CRM deal counts are separate measures. Individual reconciliation requires anonymous references.
+- For HubSpot sign-in, register the canonical HTTPS callback at `/auth/hubspot/callback` and configure `AGENT_HUBSPOT_CLIENT_ID` and `AGENT_HUBSPOT_CLIENT_SECRET` on the portal and workers. Request only `oauth` and `crm.objects.deals.read`. Owners can also connect with a deals-read private app token.
+- Managed ad reporting uses the existing management credentials and the verified account identifiers already linked to the business. For Microsoft Advertising, both the customer and account identifiers must be set. Owners cannot enter arbitrary IDs. Choose one managed ad provider at a time. Its data takes precedence over a saved CSV. An unsuccessful import never silently substitutes an old export.
+- **Find competitors** reuses SiteToSpend’s rival discovery and website checks. An AI provider receives the public domain, offer and any market listed on the confirmed page. SiteToSpend checks suggested websites for shared offer terms. A match is a lead for the owner to review. The agent starts after the owner chooses a page. This lookup uses neither a search API nor the ads library. **Import from website** previews the public name and description. Edit and approve the brief before drafting. Neither preview changes permissions.
 
 ### Business Knowledge
 
@@ -115,7 +122,7 @@ All roles require a public page URL. Only the page-checking roles fetch pages. T
 
 ### One-off CSV imports
 
-Paste or select a UTF-8 CSV. Performance exports use one total per day across the portfolio, up to 366 rows. Use one currency, no currency symbols and at most two decimal places. The most recent day anchors the report. Leave the export blank only if this business already has saved campaign data.
+Paste or select a UTF-8 CSV. Performance exports use one total per day across the portfolio, up to 366 rows. Use one currency, no currency symbols and at most two decimal places. The most recent day anchors the report. For a manual assignment, leave the export blank only if this business already has saved campaign data. In an invited workspace with a managed account, agents read performance directly from that account.
 
 ```csv
 date,spend,clicks,conversions
@@ -146,7 +153,7 @@ provider,A124
 Run against a migrated PostgreSQL test database with external integrations disabled.
 
 ```sh
-php artisan test --filter='Agent(Portal|Schedule|BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|AdPerformance|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
+php artisan test --filter='Agent(Portal|Schedule|BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport|HubSpotAccess|Suggestions|AdPerformance)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
 php artisan test --filter='AgentKnowledgeWorkspaceTest|AgentDocumentTest|BusinessKnowledgeTest|PerformanceTargetsTest|AgentCreativeReportTest|CreativeStudioTest'
 npm test -- agentOnboarding agentAssignment verificationContinuation businessKnowledge creativeStudio
 ```

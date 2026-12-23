@@ -6,6 +6,8 @@ import Discover from '@/Pages/Agents/Discover';
 import Invitation from '@/Pages/Agents/Invitation';
 import Operations from '@/Pages/Agents/Operations';
 
+const fetchJson = vi.hoisted(() => vi.fn());
+vi.mock('@/utils/http', () => ({ fetchJson }));
 const post = vi.hoisted(() => vi.fn());
 const poll = vi.hoisted(() => vi.fn());
 const replaceProp = vi.hoisted(() => vi.fn());
@@ -373,9 +375,148 @@ describe('business tool permissions', () => {
 
     it('keeps tool permissions out of the operator and non-owner interfaces', () => {
         const { rerender } = render(<Workspace {...props} operator={true} />);
-        expect(screen.queryByText('Choose what to share')).toBeNull();
+        expect(screen.queryByText('Connect your data')).toBeNull();
         rerender(<Workspace {...props} canApprove={false} />);
         expect(screen.queryByText('Manage tool access')).toBeNull();
-        expect(screen.queryByText('Choose what to share')).toBeNull();
+        expect(screen.queryByText('Connect your data')).toBeNull();
+    });
+});
+
+describe('owner imports', () => {
+    const source = (key, name, extra = {}) => ({ key, name, agents: ['Reporting Analyst'], ...extra });
+    const props = { business, canApprove: true, enabled: true, hires: [hire] };
+    const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
+
+    it('imports through HubSpot OAuth when enabled and leaves CSV entry collapsed', () => {
+        render(<Workspace {...props} tools={[
+            source('hubspot', 'HubSpot', { oauth: true }),
+            source('performance', 'Ad performance export'),
+            source('events', 'Bookings or CRM export'),
+        ]} />);
+        expect(screen.getByText('Manual inputs and exports').closest('details')).not.toHaveAttribute('open');
+        expect(screen.queryByLabelText(/Private app token/)).toBeNull();
+        click('Connect HubSpot');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.hubspot.start/one', {}, expect.anything());
+    });
+
+    it.each([
+        ['clarity', 'Microsoft Clarity', 'Project API token'],
+        ['hubspot', 'HubSpot', 'Private app token'],
+    ])('uses the direct read-only API for %s only after confirmation', (key, name, label) => {
+        render(<Workspace {...props} tools={[source(key, name)]} />);
+        click('Connect ' + name);
+        const token = screen.getByLabelText(label);
+        expect(token).toHaveAttribute('type', 'password');
+        fireEvent.change(token, { target: { value: 'test-only' } });
+        expect(post).not.toHaveBeenCalled();
+        click('Allow read-only import');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,' + key, { consent: true, tool_token: 'test-only' });
+    });
+
+    it('only offers verified managed ad accounts, with no account ID or credential entry', () => {
+        render(<Workspace {...props} tools={[
+            source('microsoft_ads', 'Microsoft Advertising', { account: '123:456' }),
+            source('google_ads', 'Google Ads'),
+        ]} />);
+        expect(screen.queryByRole('button', { name: 'Connect Google Ads' })).toBeNull();
+        expect(screen.getByText(/Ask SiteToSpend to link/)).toBeInTheDocument();
+        click('Connect Microsoft Advertising');
+        expect(screen.getByText(/Microsoft Advertising account 123:456/)).toBeInTheDocument();
+        expect(screen.queryByRole('textbox')).toBeNull();
+        expect(post).not.toHaveBeenCalled();
+        click('Allow read-only import');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,microsoft_ads', { account: '123:456', consent: true });
+    });
+
+    it('refreshes a connected source without resending a grant or allowing two ad imports', () => {
+        render(<Workspace {...props} tools={[
+            source('microsoft_ads', 'Microsoft Advertising', { account: '123:456' }),
+            source('google_ads', 'Google Ads', { account: '999', resource: 'Store account', current: true }),
+            source('performance', 'Ad performance export', { resource: 'Daily performance', current: true }),
+        ]} />);
+        click('Manage tool access');
+        expect(screen.queryByRole('button', { name: 'Connect Microsoft Advertising' })).toBeNull();
+        expect(screen.getByText(/Remove Google Ads first/)).toBeInTheDocument();
+        expect(screen.getByText(/Agents use Google Ads for ad performance/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Update Ad performance export' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Remove Ad performance export' })).toBeInTheDocument();
+        click('Refresh Google Ads');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.refresh/one,google_ads', {}, expect.objectContaining({ preserveScroll: true }));
+        expect(screen.queryByRole('button', { name: 'Refresh Google Ads' })).toBeNull();
+        act(() => {
+            const options = post.mock.calls[0][2];
+            options.onError({ refresh: 'No eligible agents.' });
+            options.onFinish();
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent('No eligible agents.');
+    });
+
+    it('explains discovery and shows shared terms before the owner chooses a competitor to compare', async () => {
+        const url = 'https://rival.example.org/repairs';
+        fetchJson.mockResolvedValueOnce({ competitors: [
+            { name: 'Rival Cycles', url, matches: ['Bicycle', 'repairs'] },
+            { name: 'City Bikes', url: 'https://city.example.org/', matches: [] },
+        ] });
+        render(<Workspace {...props} tools={[source('competitor', 'Competitor website')]} />);
+        expect(screen.getByText(/your domain, offer and location from your public website/)).toHaveTextContent('AI provider');
+        expect(fetchJson).not.toHaveBeenCalled();
+        click('Find competitors');
+        expect(screen.getByRole('status')).toHaveTextContent('Checking possible competitors');
+        expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/agents.import.competitors/one', { method: 'POST' });
+        expect(await screen.findByText(url)).toBeInTheDocument();
+        expect(screen.getByRole('group', { name: /Choose a possible competitor/ })).toBeInTheDocument();
+        const rival = screen.getByRole('button', { name: /Rival Cycles/ });
+        expect(rival).toHaveTextContent('Shared terms · Bicycle · repairs');
+        expect(screen.getByRole('button', { name: /City Bikes/ })).not.toHaveTextContent('Shared terms');
+        expect(screen.getByRole('button', { name: 'Compare this page' })).toBeDisabled();
+        fireEvent.click(rival);
+        expect(rival).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByLabelText('Competitor page')).toHaveValue(url);
+        expect(post).not.toHaveBeenCalled();
+        click('Compare this page');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,competitor', { competitor_url: url, consent: true });
+    });
+
+    it('keeps manual entry available when no sites have matching terms', async () => {
+        fetchJson.mockResolvedValueOnce({ competitors: [] });
+        render(<Workspace {...props} tools={[source('competitor', 'Competitor website')]} />);
+        click('Find competitors');
+        expect(await screen.findByRole('alert')).toHaveTextContent(/No matching sites found/);
+        click('Enter a URL');
+        expect(screen.getByLabelText('Competitor page')).toHaveValue('');
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('lets the owner compare a known page without requesting AI suggestions', () => {
+        render(<Workspace {...props} tools={[source('competitor', 'Competitor website')]} />);
+        click('Enter a URL');
+        const url = 'https://rival.example.org/bikes';
+        fireEvent.change(screen.getByLabelText('Competitor page'), { target: { value: url } });
+        click('Compare this page');
+        expect(fetchJson).not.toHaveBeenCalled();
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,competitor', { competitor_url: url, consent: true });
+    });
+
+    it('imports a draft from the approved site and submits only the owner’s edited text', async () => {
+        fetchJson.mockResolvedValueOnce({ brief: 'City Cycles' });
+        render(<Workspace {...props} tools={[source('brief', 'Creative brief')]} />);
+        click('Import from website');
+        expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/agents.import.brief/one', { method: 'POST' });
+        const brief = await screen.findByLabelText('Brief and brand guidelines');
+        expect(brief).toHaveValue('City Cycles');
+        fireEvent.change(brief, { target: { value: 'City Cycles repairs' } });
+        expect(post).not.toHaveBeenCalled();
+        click('Approve brief and draft');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,brief', { brief: 'City Cycles repairs', consent: true });
+    });
+
+    it('keeps an unavailable website import recoverable without sharing', async () => {
+        fetchJson.mockRejectedValueOnce({ body: { errors: { brief: ['No usable website text.'] } } });
+        render(<Workspace {...props} tools={[source('brief', 'Creative brief')]} />);
+        click('Import from website');
+        expect(await screen.findByRole('alert')).toHaveTextContent('No usable website text.');
+        click('Write a brief');
+        expect(screen.getByLabelText('Brief and brand guidelines')).toHaveValue('');
+        expect(post).not.toHaveBeenCalled();
     });
 });

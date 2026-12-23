@@ -5,7 +5,7 @@ namespace App\Services\Profitability;
 use App\Services\Crawling\PublicWebsiteFetcher;
 use Dom\HTMLDocument;
 
-/** Corroborate offer words on a candidate's own site. Never return page text or links. */
+/** Corroborate offer words on a candidate's own site. Never return page text or links extracted from the page. */
 class RivalWebsiteEvidence
 {
     private const GENERIC = ['ai', 'app', 'software', 'platform', 'service', 'product', 'tool', 'solution', 'agent'];
@@ -33,9 +33,15 @@ class RivalWebsiteEvidence
     /** @return list<string> */
     public function terms(string $domain, string $offer, float $seconds): array
     {
+        return $this->inspect($domain, $offer, $seconds)['terms'] ?? [];
+    }
+
+    /** @return array{terms: list<string>, url: string}|null */
+    public function inspect(string $domain, string $offer, float $seconds): ?array
+    {
         $domain = RivalDiscovery::domain($domain);
         if (! $domain || ! is_finite($seconds) || $seconds <= 0 || ! trim($offer)) {
-            return [];
+            return null;
         }
 
         try {
@@ -43,7 +49,7 @@ class RivalWebsiteEvidence
             $type = strtolower(trim(explode(';', $response->header('Content-Type'))[0]));
             if (! $response->ok() || ! in_array($type, ['text/html', 'application/xhtml+xml'], true)
                 || $response->header('cf-mitigated') === 'challenge') {
-                return [];
+                return null;
             }
             // PublicWebsiteFetcher has checked and pinned every hop. Verify attribution separately.
             $uri = $response->effectiveUri();
@@ -51,18 +57,24 @@ class RivalWebsiteEvidence
                 $host = RivalDiscovery::domain($uri->getHost());
                 if ($uri->getScheme() !== 'https' || $uri->getUserInfo() !== '' || $uri->getPort() !== null
                     || ! $host || ! str_ends_with('.'.$host, '.'.$domain)) {
-                    return [];
+                    return null;
                 }
             }
             $html = substr($response->body(), 0, 1500000);
             if (! preg_match('/<(?:html|head|title|meta|main|h1|body|section|article|p)\b/i', $html)) {
-                return [];
+                return null;
             }
 
-            return $this->matches(HTMLDocument::createFromString($html, LIBXML_NOERROR | LIBXML_COMPACT, 'UTF-8'), $offer);
+            $terms = $this->matches(HTMLDocument::createFromString($html, LIBXML_NOERROR | LIBXML_COMPACT, 'UTF-8'), $offer);
+
+            // The agent later reads exactly one approved page. Preserve a canonical
+            // www host or locale path, never credentials, query strings or fragments.
+            $url = $uri ? (string) $uri->withFragment('')->withQuery('') : 'https://'.$domain.'/';
+
+            return ['terms' => $terms, 'url' => $url];
         } catch (\Throwable) {
             // Timeouts, blocked hops and malformed sites provide no evidence.
-            return [];
+            return null;
         }
     }
 

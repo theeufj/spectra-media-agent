@@ -18,6 +18,7 @@ final class AgentTools
         'gtm' => ['Google Tag Manager', 'Inspect the published tags and triggers in one container.', ['tag_manager', 'conversion_manager']],
         'clarity' => ['Microsoft Clarity', 'Read aggregate session counts from the past 72 hours.', ['conversion_manager']],
         'google_ads' => ['Google Ads', 'Read spend, clicks and conversions from your managed account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
+        'microsoft_ads' => ['Microsoft Advertising', 'Import daily spend, clicks and conversions from the linked account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
         'performance' => ['Ad performance export', 'Share a daily report if your ad account is outside SiteToSpend.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
         'hubspot' => ['HubSpot', 'Count closed-won deals without exporting contact details.', ['conversion_manager', 'reporting_analyst']],
         'events' => ['Bookings or CRM export', 'Compare anonymous booking or sale references with website events.', ['conversion_manager']],
@@ -75,8 +76,13 @@ final class AgentTools
                 'resource' => $grant?->resource_name,
                 'current' => $grant && $matching->isNotEmpty() && $this->validOwner($grant, $customer)
                     && GoogleToolReader::currentClient($grant) && ! array_diff($matching->modelKeys(), $grant->hire_ids)
-                    && ($key !== 'google_ads' || $grant->resource_id === self::managedAccount($customer)),
-                'account' => $key === 'google_ads' ? self::managedAccount($customer) : null,
+                    && self::matchesResource($grant, $customer),
+                ...($key === 'hubspot' ? ['oauth' => HubSpotAccess::configured()] : []),
+                'account' => match ($key) {
+                    'google_ads' => self::managedAccount($customer),
+                    'microsoft_ads' => self::managedMicrosoftAccount($customer),
+                    default => null,
+                },
             ];
         }
 
@@ -92,16 +98,44 @@ final class AgentTools
             && preg_match('/^\d{10}$/D', $id) && $id !== str_replace('-', '', (string) config('googleads.mcc_customer_id')) ? $id : null;
     }
 
+    public static function managedMicrosoftAccount(Customer $business): ?string
+    {
+        $customer = (string) $business->microsoft_ads_customer_id;
+        $account = (string) $business->microsoft_ads_account_id;
+        $manager = (string) config('microsoftads.manager_account_id');
+        if (! preg_match('/^[1-9][0-9]{0,18}$/D', $customer) || ! preg_match('/^[1-9][0-9]{0,18}$/D', $account)
+            || ! preg_match('/^[1-9][0-9]{0,18}$/D', $manager) || in_array($manager, [$customer, $account], true)) {
+            return null;
+        }
+
+        return $customer.':'.$account;
+    }
+
+    private static function matchesResource(AgentToolGrant $grant, Customer $business): bool
+    {
+        return match ($grant->tool) {
+            'google_ads' => $grant->resource_id === self::managedAccount($business),
+            'microsoft_ads' => $grant->resource_id === self::managedMicrosoftAccount($business),
+            'hubspot' => HubSpotAccess::currentClient($grant),
+            default => true,
+        };
+    }
+
     public function grant(User $user, Customer $customer, string $tool, string $resourceId, string $name, #[\SensitiveParameter] array $credentials, ?array $expectedIds = null, ?int $expectedGrantId = null): AgentToolGrant
     {
         return DB::transaction(function () use ($user, $customer, $tool, $resourceId, $name, $credentials, $expectedIds, $expectedGrantId) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
             $this->requireTool($user, $business, $tool);
             abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
+            abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
+            if (in_array($tool, ['google_ads', 'microsoft_ads'], true) && AgentToolGrant::forCustomer($business)
+                ->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->exists()) {
+                throw ValidationException::withMessages(['account' => 'Disconnect the other advertising account before switching sources.']);
+            }
             $ids = $this->assignmentIds($business, $tool);
             $previous = AgentToolGrant::forCustomer($business)->where('tool', $tool)->first();
             if ($expectedIds !== null && ($ids !== $expectedIds || $previous?->id !== $expectedGrantId)) {
-                throw ValidationException::withMessages(['google_access' => 'Your agents or permissions changed. Review the new list before granting access.']);
+                throw ValidationException::withMessages([($tool === 'hubspot' ? 'hubspot_access' : 'google_access') => 'Your agents or permissions changed. Review the new list before granting access.']);
             }
             // A replacement always has a new identity. Old queued reads cannot
             // silently switch to another property or use a superseded credential.
@@ -146,7 +180,7 @@ final class AgentTools
         }
         foreach (AgentToolGrant::forCustomer($business)->whereJsonContains('hire_ids', $hire->id)->get() as $grant) {
             if (in_array($hire->role, self::TOOLS[$grant->tool][2] ?? [], true) && $this->validOwner($grant, $business)
-                && ($grant->tool !== 'google_ads' || $grant->resource_id === self::managedAccount($business))) {
+                && self::matchesResource($grant, $business)) {
                 $result[$grant->tool] = $grant;
             }
         }
@@ -177,12 +211,13 @@ final class AgentTools
             $grants = $this->forHire($hire, $business);
             $settings = ['invited' => true, 'url' => $business->website,
                 'tool_ids' => array_map(fn ($grant) => $grant->id, $grants)];
-            $ads = isset($grants['performance']) || isset($grants['google_ads']);
+            $managedAds = isset($grants['google_ads']) || isset($grants['microsoft_ads']);
+            $ads = $managedAds || isset($grants['performance']);
             $ready = match ($hire->role) {
                 'seo_auditor', 'tag_manager' => true,
-                'conversion_manager' => isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']),
+                'conversion_manager' => isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']) || isset($grants['clarity']),
                 'reporting_analyst' => $ads || isset($grants['ga4']) || isset($grants['hubspot']),
-                'paid_media_manager' => $ads && isset($grants['budget']),
+                'paid_media_manager' => $managedAds || ($ads && isset($grants['budget'])),
                 'competitor_analyst' => isset($grants['competitor']),
                 'ad_creative_producer' => isset($grants['brief']),
                 default => false,
@@ -195,8 +230,9 @@ final class AgentTools
             }
             $weekly = match ($hire->role) {
                 'seo_auditor', 'tag_manager', 'competitor_analyst' => true,
-                'conversion_manager' => ! isset($grants['events']),
-                'paid_media_manager', 'reporting_analyst' => ! isset($grants['performance']),
+                'conversion_manager' => isset($grants['ga4']) || isset($grants['hubspot']) || isset($grants['clarity']),
+                'paid_media_manager' => $managedAds,
+                'reporting_analyst' => $managedAds || isset($grants['ga4']) || isset($grants['hubspot']),
                 default => false,
             };
             app(AgentHires::class)->prepareInvitation($user, $business, $hire, $settings, $ready, $weekly);

@@ -338,7 +338,9 @@ class AgentToolOnboardingTest extends TestCase
     public function test_non_owners_wrong_tools_and_unverified_manager_accounts_are_rejected(): void
     {
         $this->workspace(['reporting_analyst']);
-        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $p) => $p->has('tools', 4));
+        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $p) => $p->has('tools', 5)
+            ->where('tools.1.key', 'google_ads')->where('tools.1.account', null)
+            ->where('tools.2.key', 'microsoft_ads')->where('tools.2.account', null));
         $this->post(route('agents.tools.share', [$this->business, 'google_ads']), ['account' => '1234567890', 'consent' => true])->assertNotFound();
         $this->post(route('agents.tools.share', [$this->business, 'ga4']), ['consent' => true, 'resource_id' => 'properties/123'])->assertNotFound();
         $this->post(route('agents.google.start', [$this->business, 'gtm']))->assertNotFound();
@@ -364,5 +366,88 @@ class AgentToolOnboardingTest extends TestCase
             ->assertSessionHasErrors('website');
         $this->assertSame(self::SITE, $this->business->refresh()->website);
         $this->assertFalse(AgentToolGrant::exists());
+    }
+
+    public function test_clarity_connection_starts_a_weekly_read_and_only_the_owner_can_refresh_once(): void
+    {
+        $this->workspace(['conversion_manager', 'reporting_analyst']);
+        Http::fake([self::CLARITY => Http::response([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '15']]]])]);
+        $this->share('clarity', ['tool_token' => 'test-clarity']);
+        $hire = $this->business->agentHires()->where('role', 'conversion_manager')->sole();
+        $this->assertSame('weekly', $hire->recurrence);
+        $this->assertSame('active', $hire->status);
+        $this->assertNotNull($hire->next_run_at);
+        $this->assertSame('15', $this->runHire('conversion_manager')['metrics'][0]['value']);
+        $url = route('agents.tools.refresh', [$this->business, 'clarity']);
+        $other = User::factory()->create();
+        $this->business->users()->attach($other, ['role' => 'member']);
+        $this->actingAs($other)->post($url)->assertNotFound();
+        $this->actingAs($this->owner)->post(route('agents.tools.refresh', [$this->business, 'performance']))->assertNotFound();
+        $this->post($url)->assertSessionHasNoErrors()->assertRedirect();
+        $this->post($url)->assertSessionHasErrors('refresh');
+        $this->assertSame(2, $hire->workItems()->count());
+        $this->assertSame(1, AgentToolGrant::count());
+        $this->assertSame(0, $this->business->agentHires()->where('role', 'reporting_analyst')->sole()->workItems()->count());
+        $this->assertSame('15', $this->runHire('conversion_manager')['metrics'][0]['value']);
+        $this->delete(route('agents.tools.disconnect', [$this->business, 'clarity']))->assertRedirect();
+        $this->post($url)->assertSessionHasErrors('refresh');
+        Http::assertSentCount(3);
+    }
+
+    public function test_hubspot_refresh_runs_both_eligible_agents_without_new_consent_or_a_file(): void
+    {
+        $this->workspace(['conversion_manager', 'reporting_analyst']);
+        Http::fake([self::DEALS => Http::response(['total' => 4])]);
+        $this->share('hubspot', ['tool_token' => 'read-deals']);
+        $grant = AgentToolGrant::sole();
+        foreach (['conversion_manager', 'reporting_analyst'] as $key) {
+            $this->runHire($key);
+        }
+        $this->post(route('agents.tools.refresh', [$this->business, 'hubspot']))->assertSessionHasNoErrors();
+        $this->assertTrue($grant->is(AgentToolGrant::sole()));
+        $this->assertSame(2, AgentWorkItem::where('status', 'queued')->count());
+        foreach (['conversion_manager', 'reporting_analyst'] as $key) {
+            $this->assertSame('4', $this->runHire($key)['metrics'][0]['value']);
+        }
+        Http::assertSentCount(5);
+    }
+
+    public function test_microsoft_requires_a_prelinked_subaccount_and_pauses_reads_when_it_changes(): void
+    {
+        config(['microsoftads.manager_account_id' => '12345']);
+        $this->workspace(['paid_media_manager', 'reporting_analyst']);
+        $url = route('agents.tools.share', [$this->business, 'microsoft_ads']);
+        $input = ['consent' => true, 'account' => '8888:7777'];
+        $this->post($url, $input)->assertNotFound();
+        $this->business->forceFill(['microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '12345'])->save();
+        $this->assertNull(AgentTools::managedMicrosoftAccount($this->business));
+        $this->business->forceFill(['microsoft_ads_account_id' => '7777', 'google_ads_customer_id' => '1234567890', 'google_ads_link_status' => 'managed', 'google_ads_customer_is_manager' => false])->save();
+        $this->post($url, ['consent' => true, 'account' => '9999:9999'])->assertNotFound();
+        $this->share('microsoft_ads', $input);
+        $this->assertSame('8888:7777', AgentToolGrant::sole()->resource_id);
+        $this->assertSame(2, $this->business->agentHires()->where('status', 'active')->where('recurrence', 'weekly')->count());
+        $this->post(route('agents.tools.share', [$this->business, 'google_ads']), ['consent' => true, 'account' => '1234567890'])->assertSessionHasErrors('account');
+        $this->assertSame('microsoft_ads', AgentToolGrant::sole()->tool);
+        $this->business->forceFill(['microsoft_ads_account_id' => '8889'])->save();
+        $this->assertFalse(collect(app(AgentTools::class)->checklist($this->business))->firstWhere('key', 'microsoft_ads')['current']);
+        foreach ($this->business->agentHires as $hire) {
+            $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_a_managed_import_without_a_budget_reports_actual_performance_without_inventing_pacing(): void
+    {
+        $this->workspace(['paid_media_manager']);
+        $day = now('Australia/Sydney')->subDay()->toDateString();
+        $hire = $this->business->agentHires()->sole();
+        foreach (['google_ads' => 'Google Ads', 'microsoft_ads' => 'Microsoft Advertising'] as $provider => $label) {
+            $hire->settings = ['performance_source' => $provider, 'performance_csv' => "date,spend,clicks,conversions\n{$day},75.20,25,2"];
+            $report = app(\App\Services\AgentWork\PaidMediaManager::class)->run($hire, new AgentWorkItem);
+            $this->assertStringContainsString($label, $report['summary']);
+            $this->assertStringNotContainsString('Saved CSV', $report['summary']);
+            $this->assertStringContainsString('75.20', json_encode($report));
+            $this->assertNotContains('Budget used', array_column($report['metrics'], 'label'));
+        }
     }
 }

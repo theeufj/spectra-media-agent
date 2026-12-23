@@ -73,6 +73,24 @@ final class AgentWork
         RunAgentWork::enqueue($item);
     }
 
+    /** Called under the business and assignment locks, after rechecking the owner's grant. */
+    public function refreshInvitation(AgentHire $hire, User $owner): bool
+    {
+        if (empty($hire->settings['invited']) || ! $hire->operator_managed || $hire->status !== 'active' || $this->busy($hire)) {
+            return false;
+        }
+        $role = $this->catalogue->role($hire->role);
+        $action = $role->actions()[0];
+        $target = $role->target($hire->settings);
+        if ($action === 'publish_tag' || $this->mode($hire, $hire->scope_version, $action, $target) !== 'automatic') {
+            return false;
+        }
+        $item = $this->createItem($hire, $action, $target, 'automatic', 'refresh:'.\Illuminate\Support\Str::uuid(), $owner);
+        RunAgentWork::enqueue($item);
+
+        return true;
+    }
+
     public function due(AgentHire $snapshot): ?AgentWorkItem
     {
         return DB::transaction(function () use ($snapshot) {
