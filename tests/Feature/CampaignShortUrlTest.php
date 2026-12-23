@@ -6,9 +6,9 @@ use App\Models\Campaign;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignShortUrlTest extends TestCase
+class CampaignShortUrlTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

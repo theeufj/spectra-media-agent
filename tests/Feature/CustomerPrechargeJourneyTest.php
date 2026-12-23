@@ -10,9 +10,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CustomerPrechargeJourneyTest extends TestCase
+class CustomerPrechargeJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

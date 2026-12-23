@@ -17,9 +17,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AgentObservatoryTest extends TestCase
+class AgentObservatoryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -118,7 +118,7 @@ function Source({ source, business, disabled }) {
                         day: '2026-01-12', revision: 1, rows: [EXAMPLES[source.kind]],
                     }, null, 2)}</pre>
                     <p>Send an empty rows array to confirm zero activity. For a correction, send the entire day again with a higher revision.</p>
-                    {source.kind === 'performance' && !source.last_day && <p>To use saved SiteToSpend campaigns, run the <code>agents:sync-performance</code> command before sending any data. The first successful import disables the token.</p>}
+                    {source.kind === 'performance' && !source.last_day && <p>To import previously saved daily performance, run <code>agents:sync-performance</code> before sending any data. The first successful import disables the token.</p>}
                 </div>
             </details>}
             {source.next_import && <p className="mt-2 text-slate-600">

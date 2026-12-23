@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Every admin action that changes something leaves a record.
@@ -21,7 +21,7 @@ use Tests\TestCase;
  * nineteen is the evidence for how that goes. It lives in the admin middleware
  * group instead, so a route is audited by virtue of being an admin route.
  */
-class AdminActionLoggingTest extends TestCase
+class AdminActionLoggingTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

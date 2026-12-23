@@ -5,12 +5,12 @@ namespace Tests\Feature;
 use App\Support\HelpArticles;
 use App\Support\PublicContentModifiedAt;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Every sitemap contains only that host's preferred canonical content.
  */
-class TenantSitemapTest extends TestCase
+class TenantSitemapTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

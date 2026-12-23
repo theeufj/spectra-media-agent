@@ -22,9 +22,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class BudgetChangeReceiptTest extends TestCase
+class BudgetChangeReceiptTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

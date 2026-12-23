@@ -19,9 +19,9 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\TestWith;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AgentOnboardingRegressionTest extends TestCase
+class AgentOnboardingRegressionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

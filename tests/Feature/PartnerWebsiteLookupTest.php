@@ -5,9 +5,9 @@ namespace Tests\Feature;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PartnerWebsiteLookupTest extends TestCase
+class PartnerWebsiteLookupTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

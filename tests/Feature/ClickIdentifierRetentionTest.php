@@ -4,9 +4,9 @@ namespace Tests\Feature;
 
 use App\Http\Middleware\CaptureClickIds;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ClickIdentifierRetentionTest extends TestCase
+class ClickIdentifierRetentionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -10,7 +10,7 @@ use App\Services\ActivityLogger;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The activity log knew twenty-two action types and only ever recorded two.
@@ -20,7 +20,7 @@ use Tests\TestCase;
  * labels, the filters and the CSV export were all built for events nothing
  * wrote. These tests pin the events that now do.
  */
-class ActivityLogCoverageTest extends TestCase
+class ActivityLogCoverageTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

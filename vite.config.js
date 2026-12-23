@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
     plugins: [
         laravel({
-            input: ['resources/js/app.jsx', 'resources/js/visibleHomepage.js', 'resources/js/landingPageV2.jsx'],
+            input: ['resources/js/app.jsx'],
             refresh: true,
         }),
         react(),

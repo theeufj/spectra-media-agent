@@ -46,19 +46,19 @@ class SeoAuditorOnboardingTest extends TestCase
         $hire = app(AgentHires::class)->assign($this->admin, $this->business, 'seo_auditor',
             ['url' => self::URL], ['audit' => 'automatic'], false, null, null);
         $this->actingAs($this->owner)->get(route('dashboard'))->assertRedirect(route('agents.workspace', $this->business));
-        $this->put(route('customers.update', $this->business), ['name' => 'Changed', 'website' => 'https://8.8.8.8', 'advertising_enabled' => true])->assertNotFound();
+        $this->put("/customers/{$this->business->uuid}", ['name' => 'Changed', 'website' => 'https://8.8.8.8', 'advertising_enabled' => true])->assertNotFound();
         $this->assertSame(self::URL, $hire->fresh()->settings['url']);
         $this->assertFalse($this->business->fresh()->hasAdvertising());
-        $this->post(route('customers.store'), ['name' => 'Self service'])->assertNotFound();
+        $this->post('/customers', ['name' => 'Self service'])->assertNotFound();
         config(['agent_work.enabled' => false]);
         $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $page) => $page
             ->where('enabled', false)->where('hires.0.url', self::URL)->where('canApprove', false));
-        $this->get(route('quick-start'))->assertRedirect(route('dashboard'));
-        $this->post(route('quick-start.process'), ['website_url' => 'https://1.1.1.1'])->assertNotFound();
-        $this->post(route('setup-fee.checkout'))->assertNotFound();
-        $this->post(route('customers.gtm.provision', $this->business))->assertNotFound();
-        $this->get(route('knowledge-base.index'))->assertRedirect(route('dashboard'));
-        $this->post(route('seo.audit'), ['url' => self::URL])->assertNotFound();
+        $this->get('/quick-start')->assertNotFound();
+        $this->post('/quick-start', ['website_url' => 'https://1.1.1.1'])->assertNotFound();
+        $this->post('/setup-fee/checkout')->assertNotFound();
+        $this->post("/customers/{$this->business->uuid}/gtm/provision")->assertNotFound();
+        $this->get('/knowledge-base')->assertNotFound();
+        $this->post('/seo/audit', ['url' => self::URL])->assertNotFound();
         $this->assertFalse($this->business->campaigns()->exists());
         $this->assertFalse($this->owner->subscriptions()->exists());
         Queue::assertNothingPushed();
@@ -66,7 +66,7 @@ class SeoAuditorOnboardingTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_an_existing_business_is_explicitly_selected_and_advertising_is_unchanged(): void
+    public function test_historical_advertising_workspaces_cannot_be_assigned_even_with_the_old_allowlist(): void
     {
         $ad = Customer::factory()->create(['website' => 'https://1.1.1.1']);
         $other = Customer::factory()->create();
@@ -75,15 +75,15 @@ class SeoAuditorOnboardingTest extends TestCase
         Queue::fake();
         $before = $ad->fresh()->getAttributes();
         $payload = ['role' => 'seo_auditor', 'url' => self::URL, 'actions' => ['audit' => 'automatic']];
-        $this->actingAs($this->admin)->post(route('admin.agents.assign', $ad), $payload)->assertSessionHasNoErrors()->assertRedirect();
+        $this->actingAs($this->admin)->post(route('admin.agents.assign', $ad), $payload)->assertNotFound();
         $this->post(route('admin.agents.assign', $other), $payload)->assertNotFound();
         $this->assertSame($before, $ad->fresh()->getAttributes());
-        $this->assertTrue($ad->agentHires()->exists());
+        $this->assertFalse($ad->agentHires()->exists());
         $this->assertFalse($other->agentHires()->exists());
         $this->assertTrue($ad->hasAdvertising());
         $this->assertTrue($ad->hasPaidDeploymentAccess());
         $this->actingAs($this->owner)->withSession(['active_customer_id' => $other->id])->get(route('agents.workspace', $ad))
-            ->assertInertia(fn (Assert $page) => $page->where('business.uuid', $ad->uuid)->where('hires.0.url', self::URL));
+            ->assertNotFound();
         $this->post(route('admin.agents.assign', $ad), $payload)->assertForbidden();
         Queue::assertNothingPushed();
         Http::assertNothingSent();
@@ -97,7 +97,7 @@ class SeoAuditorOnboardingTest extends TestCase
         $this->assertFalse($ads->is($this->business));
         $this->assertTrue($ads->hasAdvertising());
         $this->actingAs($this->owner)->withSession(['active_customer_id' => $ads->id])
-            ->post(route('customers.gtm.provision', $this->business))->assertNotFound();
+            ->post("/customers/{$this->business->uuid}/gtm/provision")->assertNotFound();
     }
 
     public function test_private_urls_create_no_partial_workspace_or_hire(): void

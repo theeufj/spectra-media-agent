@@ -13,13 +13,13 @@ use App\Models\Strategy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin workspace review page: brand guidelines, strategies, and
  * creative for one customer, in one place, for monitoring.
  */
-class CustomerWorkspaceTest extends TestCase
+class CustomerWorkspaceTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

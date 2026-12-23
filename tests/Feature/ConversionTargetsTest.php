@@ -7,7 +7,7 @@ use App\Models\User;
 use App\Support\ConversionTargets;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A gtag conversion only counts when the account id and the label in `send_to`
@@ -23,7 +23,7 @@ use Tests\TestCase;
  * quietly: the account id must always come from the same provisioning step as
  * the label it is paired with.
  */
-class ConversionTargetsTest extends TestCase
+class ConversionTargetsTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

@@ -54,8 +54,6 @@ RUN COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --no-interaction \
 
 COPY . .
 
-ARG VITE_APP_NAME="Site to Spend"
-ARG VITE_STRIPE_KEY
 RUN mkdir -p bootstrap/cache storage/app/private storage/app/public \
         storage/framework/cache/data storage/framework/sessions \
         storage/framework/views storage/framework/chromium/config \

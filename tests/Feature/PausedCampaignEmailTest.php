@@ -7,7 +7,7 @@ use App\Models\Customer;
 use App\Models\User;
 use App\Notifications\DeploymentCompleted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A one-time setup campaign is not live, and the email must not say it is.
@@ -24,7 +24,7 @@ use Tests\TestCase;
  * proposition they bought is that they choose when it starts. Caught by
  * reading the customer's own email log after a real end-to-end deploy.
  */
-class PausedCampaignEmailTest extends TestCase
+class PausedCampaignEmailTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

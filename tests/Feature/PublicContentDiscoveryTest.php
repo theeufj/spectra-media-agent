@@ -8,9 +8,9 @@ use DOMDocument;
 use DOMXPath;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PublicContentDiscoveryTest extends TestCase
+class PublicContentDiscoveryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -232,8 +232,9 @@ class CampaignSpendSafetyTest extends TestCase
         Queue::assertPushed(CheckGoogleCampaignSpendSafety::class, fn ($job) => $job->campaignId === $active->id && $job->queue === 'spend-safety');
         Queue::assertPushed(CheckGoogleCampaignSpendSafety::class, fn ($job) => $job->campaignId === $held->id);
         Queue::assertNotPushed(CheckGoogleCampaignSpendSafety::class, fn ($job) => $job->campaignId === $draft->id);
-        $this->assertSame(['spend-safety'], config('horizon.defaults.spend-safety.queue'));
-        $this->assertStringContainsString('new Scheduled\\DispatchCampaignSpendSafetyChecks)->everyFifteenMinutes()', file_get_contents(base_path('routes/console.php')));
+        $legacy = require __DIR__.'/../Fixtures/Legacy/horizon.php';
+        $this->assertSame(['spend-safety'], $legacy['defaults']['spend-safety']['queue']);
+        $this->assertStringContainsString('new Scheduled\\DispatchCampaignSpendSafetyChecks)->everyFifteenMinutes()', file_get_contents(base_path('routes/legacy/console.php')));
     }
 
     public function test_safety_failure_is_visible_and_rethrown_for_queue_retry(): void

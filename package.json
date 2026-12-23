@@ -4,6 +4,7 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
+        "build:fixtures": "vite build --config tests/Fixtures/Legacy/vite.config.js",
         "dev": "vite",
         "test": "vitest run",
         "test:watch": "vitest",

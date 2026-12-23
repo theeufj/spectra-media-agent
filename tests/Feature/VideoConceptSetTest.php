@@ -18,7 +18,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Video had the same bug as the images, and an expensive one to leave.
@@ -34,7 +34,7 @@ use Tests\TestCase;
  * bounded twice: by config, and by the plan's own video allowance, which had no
  * gate at all before this.
  */
-class VideoConceptSetTest extends TestCase
+class VideoConceptSetTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

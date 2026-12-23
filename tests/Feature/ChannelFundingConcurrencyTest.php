@@ -11,9 +11,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ChannelFundingConcurrencyTest extends TestCase
+class ChannelFundingConcurrencyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 
@@ -144,7 +144,7 @@ class ChannelFundingConcurrencyTest extends TestCase
         $application = 'agency_race_'.Str::random(16);
         $bootstrap = <<<'BOOT'
             require 'vendor/autoload.php';
-            $app = require 'bootstrap/app.php';
+            $app = require 'tests/Fixtures/Legacy/bootstrap.php';
             $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
             Illuminate\Support\Facades\DB::selectOne("select set_config('application_name', ?, false)", [$argv[2]]);
             BOOT;

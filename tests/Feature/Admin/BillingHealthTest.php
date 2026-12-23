@@ -11,9 +11,9 @@ use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class BillingHealthTest extends TestCase
+class BillingHealthTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

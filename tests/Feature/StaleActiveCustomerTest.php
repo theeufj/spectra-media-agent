@@ -7,7 +7,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A session pointing at a customer you cannot reach is not a missing page.
@@ -27,7 +27,7 @@ use Tests\TestCase;
  * anything. That is precisely the behaviour the other fourteen were missing,
  * and it is now in getActiveCustomer() where all of them can reach it.
  */
-class StaleActiveCustomerTest extends TestCase
+class StaleActiveCustomerTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

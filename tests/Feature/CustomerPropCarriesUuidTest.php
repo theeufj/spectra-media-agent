@@ -8,7 +8,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A page that links by uuid must be given the uuid.
@@ -32,7 +32,7 @@ use Tests\TestCase;
  * crash, which is why it is asserted here, against the prop the controller
  * actually sends.
  */
-class CustomerPropCarriesUuidTest extends TestCase
+class CustomerPropCarriesUuidTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

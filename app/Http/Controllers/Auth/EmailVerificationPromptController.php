@@ -23,7 +23,7 @@ class EmailVerificationPromptController extends Controller
         }
 
         // Do not send an already-verified user back to an intended verification
-        // page. Dashboard routes new accounts through Quick Start as needed.
+        // page. The dashboard resolves their workspace.
         return $verified
                     ? redirect()->route('dashboard')
                     : Inertia::render('Auth/VerifyEmail', ['status' => session('status')]);

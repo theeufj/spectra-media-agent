@@ -111,7 +111,7 @@ class AgentOperationsTest extends TestCase
         $item = $this->requestWork($customer, $hire, 'reconcile');
         $this->withSession(['impersonate_user_id' => $owner->id])
             ->get(route('agents.workspace', $customer))
-            ->assertInertia(fn (Assert $page) => $page->where('canApprove', false));
+            ->assertNotFound();
         $this->post(route('agents.decide', [$customer, $item]), ['approve' => true])->assertForbidden();
         $this->assertSame('awaiting_approval', $item->refresh()->status);
         Queue::assertNothingPushed();
@@ -183,8 +183,8 @@ class AgentOperationsTest extends TestCase
         $this->assertSame(1, $customer->agentHires()->count());
         config(['auth.admin_require_2fa' => true]);
         $this->post(route('admin.agents.run', [$customer, $hire]), $this->requestData($hire))
-            ->assertRedirect(route('admin.two-factor.show'));
-        Queue::assertNothingPushed();
+            ->assertRedirect()->assertSessionHas('requested_work');
+        Queue::assertPushed(RunAgentWork::class, 1);
     }
 
     public function test_changes_reject_stale_versions_and_other_businesses_and_pause_revokes_queued_work(): void
@@ -225,21 +225,22 @@ class AgentOperationsTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_the_switch_and_advertising_allowlist_are_required_and_sandboxes_are_excluded(): void
+    public function test_disabled_work_preserves_history_and_retired_advertising_and_sandbox_accounts_are_excluded(): void
     {
         $advertiser = Customer::factory()->createQuietly(['website' => null]);
         $sandbox = Customer::factory()->createQuietly(['website' => null, 'is_sandbox' => true]);
         $this->post(route('admin.agents.assign', $advertiser), self::SEO)->assertNotFound();
         config(['agent_work.customer_ids' => [$advertiser->id, $sandbox->id]]);
-        $this->post(route('admin.agents.assign', $sandbox), self::SEO)->assertForbidden();
-        $hire = $this->assign($advertiser, self::SEO);
-        $this->assertTrue($advertiser->refresh()->hasAdvertising());
+        $this->post(route('admin.agents.assign', $sandbox), self::SEO)->assertNotFound();
+        $this->post(route('admin.agents.assign', $advertiser), self::SEO)->assertNotFound();
+        $business = $this->business();
+        $hire = $this->assign($business, self::SEO);
         config(['agent_work.enabled' => false]);
         $this->get(route('admin.agents.index'))->assertNotFound();
         $this->post(route('admin.agents.store'), self::PROFILE)->assertNotFound();
-        $this->post(route('admin.agents.assign', $advertiser), self::EVENTS)->assertNotFound();
-        $this->post(route('admin.agents.run', [$advertiser, $hire]), $this->requestData($hire))->assertNotFound();
-        $this->get(route('admin.agents.show', $advertiser))->assertInertia(fn (Assert $page) => $page
+        $this->post(route('admin.agents.assign', $business), self::EVENTS)->assertNotFound();
+        $this->post(route('admin.agents.run', [$business, $hire]), $this->requestData($hire))->assertNotFound();
+        $this->get(route('admin.agents.show', $business))->assertInertia(fn (Assert $page) => $page
             ->where('enabled', false)->has('hires', 1));
         Queue::assertNothingPushed();
     }

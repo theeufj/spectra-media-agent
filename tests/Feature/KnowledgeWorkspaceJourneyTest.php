@@ -16,9 +16,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
 use Pgvector\Laravel\Vector;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class KnowledgeWorkspaceJourneyTest extends TestCase
+class KnowledgeWorkspaceJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

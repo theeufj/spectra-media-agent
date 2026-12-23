@@ -17,9 +17,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignAlertBudgetPacingTest extends TestCase
+class CampaignAlertBudgetPacingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

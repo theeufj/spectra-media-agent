@@ -9,11 +9,10 @@ use App\Services\AgentWork\SeoAuditor;
 use App\Services\AgentWork\TagManager;
 
 return [
-    'enabled' => env('AGENT_WORK_ENABLED', false),
-    'customer_ids' => array_values(array_filter(
-        array_map('trim', explode(',', (string) env('AGENT_WORK_CUSTOMER_IDS', ''))),
-        static fn (string $id) => ctype_digit($id) && (int) $id > 0,
-    )),
+    // The retired application is available only in the archival regression suite.
+    'legacy' => false,
+    'enabled' => env('AGENT_WORK_ENABLED', true),
+    'customer_ids' => [],
     'roles' => [
         'seo_auditor' => SeoAuditor::class,
         'tag_manager' => TagManager::class,

@@ -4,7 +4,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 
-return Application::configure(basePath: dirname(__DIR__))
+$app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
@@ -14,39 +14,25 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->redirectUsersTo(fn () => route('dashboard'));
 
-        $middleware->web(replace: [
-            \Illuminate\Session\Middleware\StartSession::class => \App\Http\Middleware\FunnelAwareSession::class,
-        ]);
-        $middleware->web(prepend: [
-            \App\Http\Middleware\DetectTenant::class,
-            \App\Http\Middleware\SecurityHeaders::class,
-            \App\Http\Middleware\CanonicalRedirect::class,
-            \App\Http\Middleware\PublicIndexing::class,
-        ]);
+        if (app()->bound('config') && config('agent_work.legacy')) {
+            (require __DIR__.'/../tests/Fixtures/Legacy/middleware.php')($middleware);
+        } else {
+            $middleware->web(prepend: [
+                \App\Http\Middleware\DetectTenant::class,
+                \App\Http\Middleware\SecurityHeaders::class,
+            ], append: [
+                \App\Http\Middleware\ForceHttpsUrls::class,
+                \App\Http\Middleware\CheckForBannedUser::class,
+                \App\Http\Middleware\HandleInertiaRequests::class,
+                \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
+            ]);
 
-        $middleware->web(append: [
-            // MUST run after StartSession: it persists ad click IDs (gclid/fbclid/…)
-            // into the session for capture at registration. Prepended (pre-session) the
-            // writes were silently discarded, so no user ever got a gclid.
-            \App\Http\Middleware\CaptureClickIds::class,
-            \App\Http\Middleware\ObserveSignupFunnel::class,
-            \App\Http\Middleware\HandleInertiaRequests::class,
-            \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
-        ]);
-
-        $middleware->validateCsrfTokens(except: [
-            'email/verify/*',
-            // Server-to-server callback from Resend; authenticity comes from
-            // the Svix signature, which the controller verifies.
-            'webhooks/resend/*',
-        ]);
-
-        $middleware->web(append: [
-            \App\Http\Middleware\ForceHttpsUrls::class,
-            \App\Http\Middleware\ImpersonationMiddleware::class,
-            \App\Http\Middleware\CheckForBannedUser::class,
-            \App\Http\Middleware\EnsureAdvertisingWorkspace::class,
-        ]);
+            $middleware->group('admin', [
+                'throttle:120,1',
+                \App\Http\Middleware\AdminMiddleware::class,
+                \App\Http\Middleware\LogAdminActions::class,
+            ]);
+        }
 
         // X_FORWARDED_HOST is deliberately absent from this bitmask. Forge runs
         // nginx → php-fpm on one box, so REMOTE_ADDR is the caller itself and
@@ -86,25 +72,6 @@ return Application::configure(basePath: dirname(__DIR__))
             ->values()
             ->all(), subdomains: false);
 
-        // 'admin' is a group, not a single alias, so that every admin route is
-        // audited by virtue of being an admin route. Doing this per controller
-        // meant remembering nineteen times, and three of nineteen remembered.
-        $middleware->group('admin', [
-            // Generous enough that no honest admin will notice, tight enough
-            // that a stolen session cannot enumerate or mass-delete at machine
-            // speed. Nothing under /admin was rate limited at all, while the
-            // public endpoints were held to 5 and 3 a minute.
-            'throttle:120,1',
-            \App\Http\Middleware\AdminMiddleware::class,
-            \App\Http\Middleware\RequireTwoFactor::class,
-            \App\Http\Middleware\ConfirmDestructiveAction::class,
-            \App\Http\Middleware\LogAdminActions::class,
-        ]);
-
-        $middleware->alias([
-            'ensureUserHasCustomer' => \App\Http\Middleware\EnsureUserHasCustomer::class,
-            'subscribed' => \App\Http\Middleware\EnsureSubscribed::class,
-        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief', 'code', 'code_verifier', 'refresh_token', 'client_secret']);
@@ -202,3 +169,7 @@ return Application::configure(basePath: dirname(__DIR__))
             return false;
         });
     })->create();
+
+$app->singleton(\Illuminate\Contracts\Console\Kernel::class, \App\Console\Kernel::class);
+
+return $app;

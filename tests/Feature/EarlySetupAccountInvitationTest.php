@@ -22,9 +22,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class EarlySetupAccountInvitationTest extends TestCase
+class EarlySetupAccountInvitationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

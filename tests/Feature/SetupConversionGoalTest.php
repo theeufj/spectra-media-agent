@@ -18,9 +18,9 @@ use App\Services\Onboarding\SetupConversionGoal;
 use Google\Ads\GoogleAds\V26\Enums\CampaignStatusEnum\CampaignStatus as GoogleStatus;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SetupConversionGoalTest extends TestCase
+class SetupConversionGoalTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

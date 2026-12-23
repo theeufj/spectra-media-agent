@@ -8,9 +8,9 @@ use App\Services\GoogleAds\PlannerLocation;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PartnerKeywordPlanTest extends TestCase
+class PartnerKeywordPlanTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

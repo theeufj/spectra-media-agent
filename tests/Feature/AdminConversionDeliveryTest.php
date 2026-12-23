@@ -9,9 +9,9 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AdminConversionDeliveryTest extends TestCase
+class AdminConversionDeliveryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

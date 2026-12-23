@@ -27,10 +27,10 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\ValidationException;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\LegacyTestCase;
 use Tests\Support\FakePlatformExecutionAgent;
-use Tests\TestCase;
 
-class CampaignMarketResearchBoundaryTest extends TestCase
+class CampaignMarketResearchBoundaryTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

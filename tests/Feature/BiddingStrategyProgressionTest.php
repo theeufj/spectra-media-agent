@@ -11,9 +11,9 @@ use App\Services\GoogleAds\CommonServices\UpdateCampaignBiddingStrategy;
 use App\Services\GoogleAds\ConversionTrackingService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class BiddingStrategyProgressionTest extends TestCase
+class BiddingStrategyProgressionTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

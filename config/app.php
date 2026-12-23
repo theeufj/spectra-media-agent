@@ -2,6 +2,9 @@
 
 return [
 
+    // Preserve the existing account currency setting when reading ad performance.
+    'currency' => env('CASHIER_CURRENCY', 'usd'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Name

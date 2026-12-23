@@ -8,9 +8,9 @@ use App\Models\Strategy;
 use App\Services\Onboarding\SetupJourney;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SetupJourneyConversionGoalTest extends TestCase
+class SetupJourneyConversionGoalTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

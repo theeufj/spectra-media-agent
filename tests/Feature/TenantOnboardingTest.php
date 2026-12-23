@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Notifications\VerifyEmailAddress;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Onboarding on a tenant skin must stay on that skin. The stock
@@ -16,7 +16,7 @@ use Tests\TestCase;
  * carried the callback host's tenant, so the customer created at QuickStart
  * inherited the wrong skin for every lifecycle email after.
  */
-class TenantOnboardingTest extends TestCase
+class TenantOnboardingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

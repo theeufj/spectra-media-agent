@@ -8,7 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * /settings/google-api and /settings/facebook-api are the flows Spectra walks
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * Nothing links here. It is reached by typing the URL, which is what an admin
  * doing a verification recording does.
  */
-class PlatformApiOAuthAccessTest extends TestCase
+class PlatformApiOAuthAccessTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

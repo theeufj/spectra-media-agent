@@ -100,8 +100,7 @@ return [
     */
 
     'waits' => [
-        'redis:default' => 60,
-        'redis:spend-safety' => 60,
+        'redis:agents' => 60,
     ],
 
     /*
@@ -201,23 +200,9 @@ return [
     */
 
     'defaults' => [
-        'spend-safety' => [
-            'connection' => 'redis',
-            'queue' => ['spend-safety'],
-            'balance' => 'simple',
-            'maxProcesses' => 1,
-            // Native advertising SDK handles/RSS can outlive a job without
-            // appearing in PHP's memory guard. Exit cleanly after each job.
-            'maxTime' => 3600,
-            'maxJobs' => 1,
-            'memory' => 128,
-            'tries' => 3,
-            'timeout' => 150,
-            'nice' => 0,
-        ],
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['default'],
+            'queue' => ['agents'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 1,
@@ -226,20 +211,6 @@ return [
             'memory' => 128,
             'tries' => 1,
             'timeout' => 3600,
-            'nice' => 0,
-        ],
-        // Single-worker supervisor for email notifications — keeps send rate
-        // well below Resend's 5 req/s limit when multiple alerts fire at once.
-        'supervisor-2' => [
-            'connection' => 'redis',
-            'queue' => ['notifications'],
-            'balance' => 'simple',
-            'maxProcesses' => 1,
-            'maxTime' => 0,
-            'maxJobs' => 0,
-            'memory' => 128,
-            'tries' => 3,
-            'timeout' => 60,
             'nice' => 0,
         ],
     ],
@@ -252,18 +223,11 @@ return [
                 'balanceMaxShift' => 3,
                 'balanceCooldown' => 3,
             ],
-            'supervisor-2' => [
-                'minProcesses' => 1,
-                'maxProcesses' => 1,
-            ],
         ],
 
         'local' => [
             'supervisor-1' => [
                 'maxProcesses' => 3,
-            ],
-            'supervisor-2' => [
-                'maxProcesses' => 1,
             ],
         ],
     ],

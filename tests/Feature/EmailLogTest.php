@@ -10,7 +10,7 @@ use App\Models\User;
 use App\Notifications\SiteScanCompleted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Every email the platform sends leaves a row in email_logs, stamped with
@@ -18,7 +18,7 @@ use Tests\TestCase;
  * per-customer send history. The row is written on MessageSent — i.e. the
  * transport accepted the message, not merely that a job meant to send one.
  */
-class EmailLogTest extends TestCase
+class EmailLogTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

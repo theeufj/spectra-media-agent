@@ -23,9 +23,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignPolicyVisibilityTest extends TestCase
+class CampaignPolicyVisibilityTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

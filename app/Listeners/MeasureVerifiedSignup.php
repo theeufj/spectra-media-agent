@@ -10,7 +10,7 @@ class MeasureVerifiedSignup
 {
     public function handle(Verified $event): void
     {
-        if ($event->user instanceof User) {
+        if (config('agent_work.legacy') === true && $event->user instanceof User) {
             app(\App\Services\SignupFunnel::class)->verified(request(), $event->user);
             app(SiteSignupConversionService::class)->emailVerified($event->user);
         }

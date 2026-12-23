@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use ReflectionMethod;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The cross-platform half of the deploy story: Microsoft and LinkedIn campaigns
@@ -34,7 +34,7 @@ use Tests\TestCase;
  * and was not scheduled at all, so even a Google campaign that legitimately
  * deployed paused stayed paused until somebody ran the command by hand.
  */
-class PlatformActivationFollowUpsTest extends TestCase
+class PlatformActivationFollowUpsTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 
@@ -322,7 +322,7 @@ class PlatformActivationFollowUpsTest extends TestCase
         // unscheduled, which is why a paused deploy stayed paused.
         $this->assertStringContainsString(
             "Schedule::command('campaigns:activate')",
-            file_get_contents(base_path('routes/console.php')),
+            file_get_contents(base_path('routes/legacy/console.php')),
         );
     }
 

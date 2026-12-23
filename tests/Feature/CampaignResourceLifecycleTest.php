@@ -45,9 +45,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignResourceLifecycleTest extends TestCase
+class CampaignResourceLifecycleTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -6,9 +6,9 @@ use App\Services\Profitability\PartnerCompetitorAgent;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PartnerCompetitorResearchTest extends TestCase
+class PartnerCompetitorResearchTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

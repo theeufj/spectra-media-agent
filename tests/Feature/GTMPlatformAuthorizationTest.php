@@ -18,9 +18,9 @@ use Illuminate\Support\Facades\Http;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\GoogleProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class GTMPlatformAuthorizationTest extends TestCase
+class GTMPlatformAuthorizationTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

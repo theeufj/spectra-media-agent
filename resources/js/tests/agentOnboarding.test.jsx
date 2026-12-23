@@ -108,13 +108,18 @@ describe('operator-managed agent workspaces', () => {
     });
 
     it('allows the operator to configure a private workspace before sending the invitation', () => {
-        render(<Workspace enabled operator business={business} hires={[]} roles={[role]} />);
+        render(<Workspace enabled operator canInvite business={business} hires={[]} roles={[role]} />);
         fireEvent.click(screen.getByText('SEO Auditor'));
         expect(screen.getByLabelText('Public page URL').value).toBe(business.website);
         fireEvent.click(screen.getByText('Business access'));
         fireEvent.change(screen.getByLabelText('Owner email'), { target: { value: 'new@example.test' } });
         fireEvent.click(screen.getByText('Send invitation'));
         expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invite/one', { email: 'new@example.test' });
+    });
+
+    it('requires an explicit business invitation permission in operator mode', () => {
+        render(<Workspace enabled operator business={business} hires={[hire]} />);
+        expect(screen.queryByText('Business access')).toBeNull();
     });
 
     it('runs only eligible actions with the version and request key from this hire', () => {
@@ -273,6 +278,8 @@ describe('inviting a business', () => {
 
     it('sends only the recipient and selected agent keys with no business or permission setup', () => {
         render(<Operations businesses={[]} roles={roles} />);
+        expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Businesses');
+        expect(screen.queryByRole('link', { name: /Admin console/ })).toBeNull();
         const send = screen.getByRole('button', { name: 'Send invitation' });
         expect(screen.queryByLabelText('Business name')).toBeNull();
         expect(screen.queryByLabelText('Website')).toBeNull();
@@ -286,6 +293,22 @@ describe('inviting a business', () => {
         fireEvent.click(send);
         expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invitations.store', {
             email: 'owner@example.test', agents: ['tag_manager', 'reporting_analyst'],
+        });
+    });
+
+    it('can select or clear the whole team before sending just the email and role keys', () => {
+        const catalogue = roles.map((entry) => ({ ...entry, description: entry.name + ' details' }));
+        render(<Operations businesses={[]} roles={catalogue} />);
+        fireEvent.change(screen.getByLabelText('Owner email'), { target: { value: 'owner@example.test' } });
+        expect(screen.getByText('SEO Auditor details')).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+        expect(screen.getByLabelText('SEO Auditor')).toBeChecked();
+        fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+        expect(screen.getByRole('button', { name: 'Send invitation' })).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invitations.store', {
+            email: 'owner@example.test', agents: roles.map(({ key }) => key),
         });
     });
 

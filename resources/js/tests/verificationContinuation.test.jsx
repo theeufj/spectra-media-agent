@@ -9,7 +9,6 @@ vi.mock('@inertiajs/react', () => ({
     useForm: () => ({ post: vi.fn(), processing: false }),
 }));
 vi.mock('@/Layouts/GuestLayout', () => ({ default: ({ children }) => <div>{children}</div> }));
-vi.mock('@/Components/Marketing/Hero', () => ({ brandTint: () => '#eee' }));
 vi.mock('@/utils/http', () => ({ fetchJson: vi.fn() }));
 
 import { router } from '@inertiajs/react';

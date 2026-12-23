@@ -10,10 +10,10 @@ use Tests\TestCase;
 
 class HorizonWorkerResourceTest extends TestCase
 {
-    private function productionPlan(?string $minimum = null, ?string $maximum = null): ProvisioningPlan
+    private function productionPlan(?string $minimum = null, ?string $maximum = null, bool $legacy = false): ProvisioningPlan
     {
         $repository = Env::getRepository();
-        $overrides = ['HORIZON_DEFAULT_MIN_PROCESSES' => $minimum, 'HORIZON_DEFAULT_MAX_PROCESSES' => $maximum];
+        $overrides = ['HORIZON_DEFAULT_MIN_PROCESSES' => $minimum, 'HORIZON_DEFAULT_MAX_PROCESSES' => $maximum, 'REDIS_QUEUE' => 'default'];
         $original = [];
         foreach ($overrides as $key => $value) {
             $original[$key] = $repository->get($key);
@@ -23,7 +23,7 @@ class HorizonWorkerResourceTest extends TestCase
             }
         }
         try {
-            $configuration = require config_path('horizon.php');
+            $configuration = require $legacy ? __DIR__.'/../Fixtures/Legacy/horizon.php' : config_path('horizon.php');
 
             return new ProvisioningPlan('worker-resource-test', $configuration['environments'], $configuration['defaults']);
         } finally {
@@ -36,9 +36,9 @@ class HorizonWorkerResourceTest extends TestCase
         }
     }
 
-    public function test_production_workers_release_native_handles_between_jobs_without_changing_queue_retry_policies(): void
+    public function test_legacy_workers_release_native_handles_between_jobs_without_changing_queue_retry_policies(): void
     {
-        $plan = $this->productionPlan();
+        $plan = $this->productionPlan(legacy: true);
         $default = $plan->optionsFor('production', 'supervisor-1');
         $safety = $plan->optionsFor('production', 'spend-safety');
         $notifications = $plan->optionsFor('production', 'supervisor-2');
@@ -83,8 +83,12 @@ class HorizonWorkerResourceTest extends TestCase
         $this->assertSame($expectedMinimum, $default->minProcesses);
         $this->assertSame($expectedMaximum, $default->maxProcesses);
         $this->assertSame(1, $default->maxJobs);
+        $this->assertSame('agents', $default->queue);
+        $this->assertCount(1, $plan->plan['production']);
+
+        $legacy = $this->productionPlan($minimum, $maximum, legacy: true);
         foreach (['spend-safety', 'supervisor-2'] as $name) {
-            $this->assertSame(1, $plan->optionsFor('production', $name)->maxProcesses);
+            $this->assertSame(1, $legacy->optionsFor('production', $name)->maxProcesses);
         }
     }
 }

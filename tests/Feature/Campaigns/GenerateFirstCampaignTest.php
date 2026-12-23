@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Build the customer's first campaign from their own website.
@@ -29,7 +29,7 @@ use Tests\TestCase;
  * and deployment charges seven days of it up front, so these tests pin that
  * nothing can be billed against a figure no human has accepted.
  */
-class GenerateFirstCampaignTest extends TestCase
+class GenerateFirstCampaignTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

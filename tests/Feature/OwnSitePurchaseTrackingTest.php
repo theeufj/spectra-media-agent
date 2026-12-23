@@ -26,9 +26,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class OwnSitePurchaseTrackingTest extends TestCase
+class OwnSitePurchaseTrackingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

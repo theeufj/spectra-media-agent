@@ -8,7 +8,7 @@ use App\Models\Role;
 use App\Models\Strategy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * URLs must not count the business for anyone who sees one.
@@ -22,7 +22,7 @@ use Tests\TestCase;
  * foreign key, fragment the indexes on the insert-heavy performance tables, and
  * break in-flight queued jobs, which serialise ids.
  */
-class PublicUuidRoutingTest extends TestCase
+class PublicUuidRoutingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

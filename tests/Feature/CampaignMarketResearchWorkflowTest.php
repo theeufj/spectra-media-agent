@@ -16,9 +16,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class CampaignMarketResearchWorkflowTest extends TestCase
+class CampaignMarketResearchWorkflowTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -11,7 +11,7 @@ use App\Services\Crawling\WebsiteRenderer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A WAF / bot-protection service doesn't fail the homepage fetch — it serves
@@ -20,7 +20,7 @@ use Tests\TestCase;
  * SiteScanFailed email that tells the customer their site is blocking us,
  * instead of letting the chain die into a misleading generic failure.
  */
-class BlockedSiteScanTest extends TestCase
+class BlockedSiteScanTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

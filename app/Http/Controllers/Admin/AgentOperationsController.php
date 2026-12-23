@@ -25,8 +25,7 @@ final class AgentOperationsController extends Controller
     public function index(Request $request, AgentCatalogue $catalogue): Response
     {
         abort_unless(config('agent_work.enabled') && $request->user()->isFullAdmin(), 404);
-        $businesses = Customer::where('is_sandbox', false)
-            ->where(fn ($query) => $query->where('advertising_enabled', false)->orWhereIn('id', config('agent_work.customer_ids')))
+        $businesses = Customer::agentBusinesses()
             ->withCount(['users', 'agentHires as active_count' => fn ($query) => $query->where('status', 'active')])
             ->orderBy('name')->get(['id', 'uuid', 'name', 'website', 'timezone', 'agent_invite_only'])
             ->map(fn (Customer $business) => $business->only(['uuid', 'name', 'website', 'timezone', 'agent_invite_only', 'users_count', 'active_count']));
@@ -36,7 +35,7 @@ final class AgentOperationsController extends Controller
             ->join('customers as c', 'c.id', '=', 'agent_work_items.customer_id')
             ->where('c.is_sandbox', false)->where('h.operator_managed', true)->where('h.status', 'active')
             ->whereColumn('h.scope_version', 'agent_work_items.scope_version')
-            ->where(fn ($query) => $query->where('c.advertising_enabled', false)->orWhereIn('c.id', config('agent_work.customer_ids')))
+            ->where('c.advertising_enabled', false)
             ->where(function ($query) {
                 $query->where('agent_work_items.status', 'waiting_for_data')
                     ->orWhere(fn ($q) => $q->where('agent_work_items.status', 'awaiting_approval')->where('deadline_at', '<=', now()->addDay()))
@@ -90,6 +89,7 @@ final class AgentOperationsController extends Controller
         $business = new Customer($data);
         $business->tenant_key = 'sitetospend';
         $business->advertising_enabled = false;
+        $business->agent_invite_only = true;
         $business->save();
 
         return redirect()->route('admin.agents.show', $business);

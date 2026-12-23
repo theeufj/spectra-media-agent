@@ -14,9 +14,9 @@ use App\Services\Onboarding\SetupJourney;
 use App\Services\SetupFeeService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SetupJourneyReadinessTest extends TestCase
+class SetupJourneyReadinessTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -1,17 +1,12 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import GuestLayout from '@/Layouts/GuestLayout';
 import PlatformIcon from '@/Components/PlatformIcon';
 import TurnstileField from '@/Components/TurnstileField';
 import { Field, OrDivider, OAUTH_BUTTON, SUBMIT } from '@/Components/Forms';
 
-/*
- * The page had no heading of any kind — it opened on a bare "Email" label — and
- * its submit button was white on brand-primary at 3.33:1. Both are fixed by the
- * shared pieces now: Forms.jsx owns the field and button treatments, and
- * TurnstileField owns the bot-check including the failure state this page used
- * to swallow silently.
- */
-export default function Login({ status, enabledPlatforms = [], canResetPassword = false, inviteOnly }) {
+export default function Login({ status, enabledPlatforms = [], canResetPassword = false }) {
+    const google = enabledPlatforms.some(({ slug }) => slug === 'google');
+    const signInError = usePage().props.errors?.email;
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
         password: '',
@@ -29,8 +24,8 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
             <Head title="Log in" />
 
             <div className="mb-6 text-center">
-                <h1 className="text-2xl font-bold tracking-tight text-gray-900">Welcome back</h1>
-                <p className="mt-1.5 text-sm text-gray-600">{inviteOnly ? 'Sign in to your business workspace.' : 'Sign in to pick up where you left off.'}</p>
+                <h1 className="text-2xl font-bold tracking-tight text-gray-900">Sign in to your workspace</h1>
+                <p className="mt-1.5 text-sm text-gray-600">Use the email address on your SiteToSpend invitation.</p>
             </div>
 
             {status && (
@@ -40,6 +35,13 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
             )}
 
             <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+                {signInError && !errors.email && <p role="alert" className="mb-4 text-sm font-medium text-red-700">{signInError}</p>}
+                {google && <>
+                    <a href={route('google.redirect')} className={OAUTH_BUTTON}>
+                        <PlatformIcon slug="google" />Sign in with Google
+                    </a>
+                    <OrDivider>Or use your password</OrDivider>
+                </>}
                 <form onSubmit={submit} className="space-y-4">
                     <Field
                         id="email"
@@ -96,35 +98,9 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
                         {processing ? 'Signing in…' : 'Sign in'}
                     </button>
                 </form>
-
-                {enabledPlatforms.length > 0 && (
-                    <>
-                        <OrDivider />
-                        <div className="space-y-3">
-                            {enabledPlatforms.map((platform) => (
-                                <a
-                                    key={platform.slug}
-                                    href={route(`${platform.slug}.redirect`)}
-                                    className={OAUTH_BUTTON}
-                                >
-                                    <PlatformIcon slug={platform.slug} />
-                                    Sign in with {platform.name}
-                                </a>
-                            ))}
-                        </div>
-                    </>
-                )}
             </div>
 
-            {inviteOnly ? <p className="mt-6 text-center text-sm text-gray-600">New here? Open the invitation from your Site to Spend contact.</p> : <p className="mt-6 text-center text-sm text-gray-600">
-                Don't have an account?{' '}
-                <Link
-                    href={route('register')}
-                    className="font-semibold text-brand-darker hover:underline"
-                >
-                    Create one free
-                </Link>
-            </p>}
+            <p className="mt-6 text-center text-sm text-gray-600">First visit? Open the invitation in your email to get started.</p>
         </GuestLayout>
     );
 }

@@ -8,14 +8,14 @@ use App\Models\Plan;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * There is no free tier. The 'free' plan row exists only as the internal
  * default-limits profile plan-less users resolve by slug — it must never
  * render as a purchasable tier, and it must never let anyone deploy.
  */
-class FreeTierTest extends TestCase
+class FreeTierTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

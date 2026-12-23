@@ -8,7 +8,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Proposal is tenant-scoped, so it may never be written with a NULL customer_id.
@@ -19,7 +19,7 @@ use Tests\TestCase;
  * carry no ensureUserHasCustomer, so a subscriber who has not onboarded yet gets
  * all the way here.
  */
-class ProposalTenancyTest extends TestCase
+class ProposalTenancyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

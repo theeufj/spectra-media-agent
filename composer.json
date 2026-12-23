@@ -110,7 +110,11 @@
     },
     "extra": {
         "laravel": {
-            "dont-discover": []
+            "dont-discover": [
+                "laravel/cashier",
+                "laravel/horizon",
+                "resend/resend-laravel"
+            ]
         }
     },
     "config": {

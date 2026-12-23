@@ -9,7 +9,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Laravel\Pennant\Feature;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin feature-flag page evaluated every flag against every user.
@@ -21,7 +21,7 @@ use Tests\TestCase;
  * PauseWastefulAdGroups and RecommendationApplier all ask
  * Feature::for($customer).
  */
-class FeatureFlagScopeTest extends TestCase
+class FeatureFlagScopeTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

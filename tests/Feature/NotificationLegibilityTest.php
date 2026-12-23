@@ -9,7 +9,7 @@ use App\Models\User;
 use App\Notifications\CampaignStatusUpdated;
 use App\Notifications\StrategyGenerationFailed;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A notification in the bell has to say what happened.
@@ -24,7 +24,7 @@ use Tests\TestCase;
  * serving") and 273 StrategyGenerationFailed, whose actual reason was sitting
  * unread in the data column the whole time.
  */
-class NotificationLegibilityTest extends TestCase
+class NotificationLegibilityTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

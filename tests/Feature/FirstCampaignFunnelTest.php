@@ -13,14 +13,14 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The first-campaign funnel beyond the crawl kickoff (which
  * SelfServeOnboardingTest covers): locale/currency at creation, the demo
  * hand-off, the setup checklist's states, and deploy failures being loud.
  */
-class FirstCampaignFunnelTest extends TestCase
+class FirstCampaignFunnelTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

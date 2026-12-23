@@ -40,3 +40,4 @@ scripts/generate_google_ads_token_simple.php
 
 # Python infrastructure checks
 __pycache__/
+/docs/legacy-site/build

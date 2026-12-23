@@ -9,7 +9,7 @@ use App\Models\Customer;
 use App\Models\GoogleAdsPerformanceData;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin "Reconcile Spend" button must charge what is owed, and only once.
@@ -24,7 +24,7 @@ use Tests\TestCase;
  * It was self-concealing, too — the positive adjustment brought the debit total
  * up to exactly the actual spend, so afterwards the page read $0.00 in green.
  */
-class AdSpendReconciliationTest extends TestCase
+class AdSpendReconciliationTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

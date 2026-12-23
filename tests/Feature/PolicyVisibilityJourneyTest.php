@@ -9,9 +9,9 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PolicyVisibilityJourneyTest extends TestCase
+class PolicyVisibilityJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

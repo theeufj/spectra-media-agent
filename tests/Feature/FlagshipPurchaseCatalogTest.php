@@ -9,9 +9,9 @@ use App\Services\SetupFeeService;
 use Database\Seeders\StarterPlanSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Inertia\Testing\AssertableInertia;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class FlagshipPurchaseCatalogTest extends TestCase
+class FlagshipPurchaseCatalogTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

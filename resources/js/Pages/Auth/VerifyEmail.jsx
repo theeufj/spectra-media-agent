@@ -3,19 +3,9 @@ import { Head, Link, router, useForm } from '@inertiajs/react';
 import { useEffect } from 'react';
 import { usePolling } from '@/hooks/usePolling';
 import { EnvelopeIcon } from '@heroicons/react/24/outline';
-import { brandTint } from '@/Components/Marketing/Hero';
 import { SUBMIT } from '@/Components/Forms';
 
-/*
- * The wall every new client hits between registering and reaching Quick Start,
- * so it is worth it being clear about what happens next.
- *
- * The icon medallion was `bg-brand-primary/10` — an opacity modifier on a brand
- * token, which compiles to no CSS — so the circle it was drawn in did not exist
- * and the glyph floated on white. And the page's only heading was an <h2>, on a
- * page with no <h1> above it.
- */
-export default function VerifyEmail({ status, auth, inviteOnly }) {
+export default function VerifyEmail({ status, auth }) {
     const { post, processing } = useForm({});
     const { data: verification } = usePolling(route('verification.notice'), {
         interval: 5000,
@@ -38,10 +28,7 @@ export default function VerifyEmail({ status, auth, inviteOnly }) {
             <Head title="Verify your email" />
 
             <div className="rounded-xl border border-gray-200 bg-white p-6 text-center shadow-sm sm:p-8">
-                <span
-                    className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full text-brand-darker"
-                    style={{ backgroundColor: brandTint(12) }}
-                >
+                <span className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-brand-tint-10 text-brand-darker">
                     <EnvelopeIcon className="h-8 w-8" aria-hidden="true" />
                 </span>
 
@@ -49,9 +36,7 @@ export default function VerifyEmail({ status, auth, inviteOnly }) {
                 <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-gray-600">
                     We've sent a verification link to{' '}
                     <strong className="break-all font-semibold">{auth?.user?.email || 'your email address'}</strong>.
-                    {' '}{inviteOnly
-                        ? 'Follow the link to verify your email and return to your workspace.'
-                        : "Click it and we'll take you straight to setting up your first campaign."}
+                    {' '}Follow the link to verify your email and return to your workspace.
                 </p>
                 <p className="mt-3 text-xs text-gray-500">
                     You can open the link in another tab. This page will continue automatically once your email is verified.

@@ -5,9 +5,9 @@ namespace Tests\Feature;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class LandingPageV2Test extends TestCase
+class LandingPageV2Test extends LegacyTestCase
 {
     use DatabaseTransactions;
 

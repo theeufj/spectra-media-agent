@@ -6,7 +6,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PragmaRX\Google2FA\Google2FA;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * A password was the only thing between a stolen session and everything.
@@ -19,7 +19,7 @@ use Tests\TestCase;
  * deploy time locks out every existing admin, including whoever would need to be
  * logged in to fix it.
  */
-class TwoFactorTest extends TestCase
+class TwoFactorTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

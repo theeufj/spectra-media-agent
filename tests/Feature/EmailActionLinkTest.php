@@ -17,9 +17,9 @@ use App\Notifications\AdSpendReconciliationAlert;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class EmailActionLinkTest extends TestCase
+class EmailActionLinkTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

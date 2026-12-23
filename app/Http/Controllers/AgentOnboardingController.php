@@ -28,7 +28,7 @@ final class AgentOnboardingController extends Controller
     public function workspace(Request $request, Customer $customer): Response
     {
         // The operator view, including raw inputs, always passes the separate
-        // admin group with its two-factor check. A client cannot request it via props.
+        // admin group. A client cannot request it via props.
         $operator = $request->routeIs('admin.agents.show');
         $user = $request->user();
         abort_if($customer->is_sandbox, 404);
@@ -75,7 +75,8 @@ final class AgentOnboardingController extends Controller
         return Inertia::render('Agents/Workspace', [
             ...$access,
             ...($operator ? ['sources' => $sources, 'sourceToken' => $secret, 'requestedWork' => $requested] : []),
-            'business' => $customer->only(['uuid', 'name', 'website', 'timezone', 'advertising_enabled']),
+            'business' => $customer->only(['uuid', 'name', 'website', 'timezone']),
+            'canInvite' => $operator && ! $customer->hasAdvertising(),
             'operator' => $operator,
             'enabled' => $enabled,
             'canApprove' => $owner,

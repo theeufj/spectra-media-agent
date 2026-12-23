@@ -17,9 +17,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Socialite\Facades\Socialite;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ConsentedSignupImportTest extends TestCase
+class ConsentedSignupImportTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

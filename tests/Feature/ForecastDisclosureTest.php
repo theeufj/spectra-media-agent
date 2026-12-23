@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The forecast makes a forward-looking claim, so the disclosure has to hold.
@@ -20,7 +20,7 @@ use Tests\TestCase;
  * disclosure is therefore the part that matters most, which is why it is
  * asserted here and again in the component's own tests.
  */
-class ForecastDisclosureTest extends TestCase
+class ForecastDisclosureTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

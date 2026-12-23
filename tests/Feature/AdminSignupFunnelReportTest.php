@@ -10,9 +10,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AdminSignupFunnelReportTest extends TestCase
+class AdminSignupFunnelReportTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

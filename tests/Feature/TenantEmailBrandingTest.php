@@ -16,7 +16,7 @@ use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Mailer\SentMessage;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Lifecycle email must speak the skin the customer signed up under. Every
@@ -26,7 +26,7 @@ use Tests\TestCase;
  * Spend. Also pins the per-video email flood fix: VideosGenerated only
  * sends once nothing is left pending.
  */
-class TenantEmailBrandingTest extends TestCase
+class TenantEmailBrandingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -10,9 +10,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SignupFunnelCaptureTest extends TestCase
+class SignupFunnelCaptureTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -10,7 +10,7 @@ use App\Models\MicrosoftAdsPerformanceData;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The admin reconciliation tool must count every platform the ledger debits.
@@ -22,7 +22,7 @@ use Tests\TestCase;
  * ReconcileAdSpend::platformSpend() had always summed all four, so the two paths
  * disagreed about what the same customer owed.
  */
-class AdSpendPlatformCoverageTest extends TestCase
+class AdSpendPlatformCoverageTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -4,9 +4,9 @@ namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class PublicIndexingTest extends TestCase
+class PublicIndexingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

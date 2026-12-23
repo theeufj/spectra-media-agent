@@ -10,7 +10,7 @@ use App\Models\MccAccount;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Linking a customer's existing Google Ads account is the way around the
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * nothing until they accept, which is the correct shape: access to someone's
  * advertising account should require them to say yes.
  */
-class GoogleAdsAccountLinkingTest extends TestCase
+class GoogleAdsAccountLinkingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

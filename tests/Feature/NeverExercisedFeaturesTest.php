@@ -12,7 +12,7 @@ use App\Models\ProductFeed;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Smoke tests for the six features with zero production rows.
@@ -26,7 +26,7 @@ use Tests\TestCase;
  * writes what it claims to. They are deliberately shallow — the aim is to catch
  * the class of bug that only appears when something actually runs.
  */
-class NeverExercisedFeaturesTest extends TestCase
+class NeverExercisedFeaturesTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -89,6 +89,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        if (config('agent_work.legacy')) {
+            $this->app->register(\Laravel\Horizon\HorizonServiceProvider::class);
+            $this->app->register(\Resend\Laravel\ResendServiceProvider::class);
+            $this->app->register(\Laravel\Cashier\CashierServiceProvider::class);
+        } else {
+            $this->app->register(AgentHorizonServiceProvider::class);
+            $this->app->register(AgentMailServiceProvider::class);
+            config(['sanctum.routes' => false, 'filesystems.disks.local.serve' => false]);
+        }
+
         // Only the connector issues Passport tokens. No general API guard,
         // cookie authentication, password grant or implicit approval routes.
         \Laravel\Passport\Passport::ignoreRoutes();
@@ -207,7 +217,9 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // Register model observers
-        Customer::observe(CustomerObserver::class);
+        if (config('agent_work.legacy')) {
+            Customer::observe(CustomerObserver::class);
+        }
         // On the model, not in the two controllers that delete users: the
         // pivot's ON DELETE CASCADE orphans the customer from any deletion
         // path, including ones nobody has written yet.

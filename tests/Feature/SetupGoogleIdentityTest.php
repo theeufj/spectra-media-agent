@@ -16,9 +16,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\GoogleProvider;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SetupGoogleIdentityTest extends TestCase
+class SetupGoogleIdentityTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

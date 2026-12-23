@@ -6,7 +6,7 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * An admin who starts impersonating has to be able to stop.
@@ -20,7 +20,7 @@ use Tests\TestCase;
  * impersonate_admin_id from the session: a user who was never impersonated gains
  * nothing by calling it.
  */
-class ImpersonationTest extends TestCase
+class ImpersonationTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

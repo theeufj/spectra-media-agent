@@ -4,7 +4,7 @@ Start in [Agent workspaces](agent-work.md#enable-the-portal). Either agent can b
 
 ## First inspection
 
-1. Apply migrations including [site monitoring](../database/migrations/2026_12_22_000008_monitor_agent_sites.php), build the frontend, refresh cached configuration and reload the queue workers. Keep the scheduler, default queue and a shared lock-capable cache running. The existing `AGENT_WORK_ENABLED` switch controls both agents.
+1. Apply migrations including [site monitoring](../database/migrations/2026_12_22_000008_monitor_agent_sites.php), build the frontend, refresh cached configuration and reload the queue workers. Keep the scheduler, `agents` queue and a shared lock-capable cache running. The existing `AGENT_WORK_ENABLED` switch controls both agents.
 2. In `/admin/agents`, open the business, choose the agent and set **Inspection scope** to **Monitored pages**. Existing single-page assignments stay source-only until edited. Use the final public URL on the exact host registered for the business.
 3. Enter approved paths, one per line. For example, start at `https://www.example.com/services` and add `/contact` and `/services/*`. Exact paths are seeds. A wildcard permits following links discovered under that prefix. Use `/*` only if all public paths are authorised. A blank list checks just the starting page.
 4. Set a page limit of 1–20, including the starting page. It defaults to 10. The exact seeds must fit. The agent prioritises previously affected pages before following new links. Query strings, encoded paths, private addresses, custom ports, common account actions and redirects to other pages are excluded. Check the report for any limit reached. Split a large site into targeted checks as appropriate.

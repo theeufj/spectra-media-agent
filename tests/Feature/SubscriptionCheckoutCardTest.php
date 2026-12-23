@@ -9,9 +9,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SubscriptionCheckoutCardTest extends TestCase
+class SubscriptionCheckoutCardTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * Build a campaign for free; pay to put it live.
@@ -31,7 +31,7 @@ use Tests\TestCase;
  * pin the new contract in both directions: a guest can build and review, and
  * cannot deploy.
  */
-class FreeToBuildPaidToDeployTest extends TestCase
+class FreeToBuildPaidToDeployTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

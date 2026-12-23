@@ -7,9 +7,9 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class FacebookAdAccountControllerTest extends TestCase
+class FacebookAdAccountControllerTest extends LegacyTestCase
 {
     /**
      * Fakes hardcoded v18.0 while the service reads

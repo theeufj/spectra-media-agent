@@ -12,9 +12,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Stripe\PaymentIntent;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class ChannelFundingTest extends TestCase
+class ChannelFundingTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

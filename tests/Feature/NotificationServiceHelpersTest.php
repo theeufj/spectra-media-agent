@@ -8,7 +8,7 @@ use App\Models\Strategy;
 use App\Models\User;
 use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The helpers that tell a customer their work is ready.
@@ -31,7 +31,7 @@ use Tests\TestCase;
  * These now pin the fan-out, which is what every other notifying path in the
  * product already does.
  */
-class NotificationServiceHelpersTest extends TestCase
+class NotificationServiceHelpersTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

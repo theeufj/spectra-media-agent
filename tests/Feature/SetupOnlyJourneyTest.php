@@ -8,7 +8,7 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
 /**
  * The one-time setup is a different journey, not the managed one with a
@@ -25,7 +25,7 @@ use Tests\TestCase;
  * Paying is the step that unlocks everything, so it comes before everything that
  * needs it.
  */
-class SetupOnlyJourneyTest extends TestCase
+class SetupOnlyJourneyTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 

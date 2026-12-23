@@ -7,9 +7,9 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class AiCostControllerTest extends TestCase
+class AiCostControllerTest extends LegacyTestCase
 {
     use RefreshDatabase;
 

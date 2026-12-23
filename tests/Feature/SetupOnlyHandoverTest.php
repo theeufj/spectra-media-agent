@@ -14,9 +14,9 @@ use App\Services\GTM\CustomerTrackingOwnership;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
-use Tests\TestCase;
+use Tests\LegacyTestCase;
 
-class SetupOnlyHandoverTest extends TestCase
+class SetupOnlyHandoverTest extends LegacyTestCase
 {
     use DatabaseTransactions;
 
