@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToCustomer;
 use App\Models\Concerns\HasPublicUuid;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Laravel\Passport\Client;
@@ -19,16 +20,25 @@ final class AgentConnection extends Model
 {
     use BelongsToCustomer, HasPublicUuid;
 
-    protected $hidden = ['assignments', 'client_id', 'customer_id', 'user_id'];
+    protected $hidden = ['token_hash', 'assignments', 'client_id', 'customer_id', 'user_id'];
 
     protected function casts(): array
     {
         return [
             'assignments' => 'array',
+            'list_revision' => 'integer',
             'expires_at' => 'immutable_datetime',
             'last_used_at' => 'immutable_datetime',
             'revoked_at' => 'immutable_datetime',
         ];
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNull('revoked_at')->where('expires_at', '>', now())
+            ->where(fn (Builder $q) => $q
+                ->whereHas('client', fn (Builder $client) => $client->where('revoked', false))
+                ->orWhere(fn (Builder $token) => $token->whereNull('client_id')->whereNotNull('token_hash')));
     }
 
     /** @return BelongsTo<Client, $this> */

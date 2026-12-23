@@ -143,7 +143,10 @@ final class AgentMcpConnectionTest extends TestCase
             $this->assertTrue($tool['annotations']['readOnlyHint']);
             $this->assertFalse($tool['annotations']['destructiveHint']);
         }
+        $url = route('agents.connections.test', [$this->business, AgentConnection::sole()]);
+        $this->getJson($url)->assertOk()->assertJsonPath('revision', 0)->assertJsonCount(7, 'agents');
         $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+        $this->getJson($url)->assertOk()->assertJsonPath('revision', 1);
     }
 
     public function test_generic_clients_register_with_a_callback_identity_and_cannot_swap_recipients(): void
@@ -165,6 +168,22 @@ final class AgentMcpConnectionTest extends TestCase
             $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
             $this->get(route('agents.connections.index', $this->business))
                 ->assertInertia(fn (Assert $page) => $page->where('connections.0.client', $recipient));
+        }
+    }
+
+    public function test_editor_registration_supports_its_exact_callback_set_and_displays_the_real_recipient(): void
+    {
+        $uris = ['https://vscode.dev/redirect', 'http://127.0.0.1:33418/', 'https://insiders.vscode.dev/redirect', 'http://127.0.0.1/'];
+        $this->postJson('/mcp/register', ['redirect_uris' => [...$uris, 'https://other.example.org/']])->assertBadRequest();
+        $this->postJson('/mcp/register', ['redirect_uris' => array_replace($uris, ['https://other.example.org/'])])->assertBadRequest();
+        $this->client = $this->postJson('/mcp/register', ['redirect_uris' => $uris])
+            ->assertCreated()->assertJsonPath('client_name', 'vscode.dev / 127.0.0.1')->json('client_id');
+
+        foreach (['https://vscode.dev/redirect' => 'vscode.dev', 'http://127.0.0.1:35000/' => '127.0.0.1'] as $uri => $recipient) {
+            $this->callback = $uri;
+            $this->recipient = $recipient;
+            $token = $this->exchange($this->code())->assertOk()->json('access_token');
+            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
         }
     }
 

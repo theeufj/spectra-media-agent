@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { router } from '@inertiajs/react';
+import { fetchJson } from '@/utils/http';
 import Workspace from '@/Pages/Agents/Workspace';
 import Connections from '@/Pages/Agents/Connections';
 import AuthorizeConnection from '@/Pages/Agents/AuthorizeConnection';
 
+vi.mock('@/utils/http', () => ({ fetchJson: vi.fn() }));
 vi.mock('@/Layouts/AgentLayout', () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock('@inertiajs/react', async (original) => ({
     ...await original(),
@@ -20,7 +22,7 @@ const consent = {
     businesses: [business], action: '/authorize', client: 'Claude',
     redirectUri: 'https://claude.ai/api/mcp/auth_callback', requestId: 'unique-request',
 };
-const setup = { business, workspaceUrl: '/workspace', endpoint: 'https://example.org/mcp', connections: [] };
+const setup = { business, tokenUrl: '/tokens', workspaceUrl: '/workspace', endpoint: 'https://example.org/mcp', connections: [] };
 const button = (name) => screen.getByRole('button', { name });
 const click = (name) => fireEvent.click(button(name));
 const allow = 'Allow read-only access';
@@ -35,13 +37,14 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    fetchJson.mockReset();
     vi.unstubAllGlobals();
 });
 
 describe('Agent connections', () => {
     it('keeps the workspace link behind the owner controls and server-provided URL', () => {
         const props = { business, enabled: true, canApprove: true, hires: [{ ...agents[0], role: 'seo_auditor', items: [] }] };
-        const link = () => screen.queryByRole('link', { name: 'Connections' });
+        const link = () => screen.queryByRole('link', { name: 'Connect your AI' });
         const { rerender } = render(<Workspace {...props} />);
         expect(link()).toBeNull();
         rerender(<Workspace {...props} connectionsUrl="/connections" />);
@@ -55,9 +58,12 @@ describe('Agent connections', () => {
         vi.stubGlobal('navigator', { clipboard: { writeText } });
         render(<Connections {...setup} />);
         expect(screen.getByRole('link', { name: business.name })).toHaveAttribute('href', '/workspace');
+        click('ChatGPT');
+        expect(screen.queryByRole('button', { name: 'Personal token' })).toBeNull();
         expect(screen.getByRole('link', { name: 'ChatGPT Plugins' })).toHaveAttribute('href', 'https://chatgpt.com/plugins');
+        click('Choose another app');
+        click('Claude');
         expect(screen.getByRole('link', { name: 'Claude Connectors' })).toHaveAttribute('href', 'https://claude.ai/customize/connectors');
-        expect(screen.getByText(/Streamable HTTP and OAuth/)).toBeVisible();
         expect(screen.getByText('Automatic registration (DCR)')).toBeVisible();
         expect(screen.getByText(/No connections to show/)).toBeVisible();
         click('Copy URL');
@@ -69,11 +75,88 @@ describe('Agent connections', () => {
 
     it('selects the public URL for manual copying when clipboard access is unavailable', async () => {
         render(<Connections {...setup} />);
+        click('Other apps');
+        expect(screen.getByText(/Use a remote MCP connection over Streamable HTTP/)).toBeVisible();
         click('Copy URL');
         expect(await screen.findByRole('status')).toHaveTextContent('Copy the selected URL manually');
         const input = screen.getByLabelText('MCP server URL');
         expect(input).toHaveFocus();
         expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(setup.endpoint);
+    });
+
+    it('shows a token once, scopes it to selected hires and never places it in the download or router', async () => {
+        const token = 'example-secret-never-in-download';
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        fetchJson.mockResolvedValueOnce({ uuid: 'private', token, expires_at: '2027-01-31T00:00:00Z' });
+        const { rerender } = render(<Connections {...setup} />);
+        click('Other apps');
+        click('Personal token');
+        expect(button('Create read-only token')).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Connection name'), { target: { value: '  My app  ' } });
+        fireEvent.change(screen.getByLabelText('Expires in'), { target: { value: '7' } });
+        expect(button('Create read-only token')).toBeDisabled();
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Tag Manager' }));
+        click('Create read-only token');
+        const field = await screen.findByLabelText('Personal access token');
+        expect(field).toHaveAttribute('type', 'password');
+        expect(fetchJson).toHaveBeenCalledWith('/tokens', {
+            method: 'POST', json: { name: 'My app', agents: ['hire-1'], days: 7 },
+        });
+        expect(router.post).not.toHaveBeenCalled();
+        expect(JSON.stringify(router.reload.mock.calls)).not.toContain(token);
+        expect(decodeURIComponent(screen.getByText('Download JSON').href)).not.toContain(token);
+        click('Copy token');
+        await screen.findByText(/Token copied/);
+        expect(writeText).toHaveBeenCalledWith(token);
+        click('I’ve saved my token');
+        act(() => router.reload.mock.calls.at(-1)[0].onFinish());
+        expect(screen.queryByLabelText('Personal access token')).toBeNull();
+        const entry = { uuid: 'private', client: 'My app', agents: ['Tag Manager'], type: 'token',
+            testUrl: '/mine', created_at: '2026-03-01T12:00:00Z' };
+        rerender(<Connections {...setup} connections={[{ ...entry, uuid: 'older', testUrl: '/different' }, entry]} />);
+        fetchJson.mockResolvedValueOnce({ revision: 2, agents: ['Tag Manager'] });
+        click('Test connection');
+        await screen.findByLabelText('Test prompt');
+        expect(fetchJson).toHaveBeenLastCalledWith('/mine', expect.any(Object));
+    });
+
+    it('discards token state when switching businesses and handles issuance errors', async () => {
+        fetchJson.mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce({
+            uuid: 'personal', token: 'single-use-display', expires_at: '2027-01-31T00:00:00Z',
+        });
+        const { rerender } = render(<Connections {...setup} />);
+        click('Claude');
+        click('Personal token');
+        fireEvent.change(screen.getByLabelText('Connection name'), { target: { value: 'Work' } });
+        click('Select all');
+        click('Create read-only token');
+        expect(await screen.findByRole('alert')).toHaveTextContent(/wait a minute/);
+        click('Create read-only token');
+        await screen.findByLabelText('Personal access token');
+        rerender(<Connections {...setup} business={second} />);
+        expect(screen.queryByLabelText('Personal access token')).toBeNull();
+        expect(screen.getByText('Which app do you use?')).toBeVisible();
+    });
+
+    it('matches the chosen OAuth client and ignores other owners and same-named tokens', async () => {
+        const entry = { client: 'ChatGPT', agents: ['SEO Auditor'], created_at: '2026-03-01T12:00:00Z', type: 'oauth' };
+        const connections = [
+            { ...entry, uuid: 'one', type: 'token', testUrl: '/token' },
+            { ...entry, uuid: 'two', testUrl: null },
+            { ...entry, uuid: 'three', client: 'Claude', testUrl: '/claude' },
+        ];
+        const { rerender } = render(<Connections {...setup} connections={connections} />);
+        click('ChatGPT');
+        click('I’ve connected my app');
+        expect(router.reload).toHaveBeenCalled();
+        act(() => router.reload.mock.calls[0][0].onFinish());
+        expect(await screen.findByText(/No matching connection yet/)).toBeVisible();
+        rerender(<Connections {...setup} connections={[...connections, { ...entry, uuid: 'four', testUrl: '/chatgpt' }]} />);
+        fetchJson.mockResolvedValueOnce({ revision: 0, agents: ['SEO Auditor'] });
+        click('Test connection');
+        await screen.findByLabelText('Test prompt');
+        expect(fetchJson).toHaveBeenCalledWith('/chatgpt', expect.any(Object));
     });
 
     it('requires confirmation and revokes only the selected connection', async () => {

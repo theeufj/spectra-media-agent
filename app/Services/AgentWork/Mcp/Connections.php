@@ -12,6 +12,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
@@ -31,10 +32,16 @@ final readonly class Connections
             ->filter(fn (Customer $business) => $this->canConnect($user, $business))
             ->map(fn (Customer $business) => [
                 ...$business->only(['uuid', 'name']),
-                'agents' => $this->hires($business)->map(fn (AgentHire $hire) => [
-                    ...$hire->only(['uuid', 'status']), 'name' => $this->catalogue->name($hire->role),
-                ])->values()->all(),
+                'agents' => $this->options($this->hires($business)),
             ])->filter(fn ($row) => $row['agents'])->values()->all();
+    }
+
+    /** @param Collection<string, AgentHire> $hires */
+    public function options(Collection $hires): array
+    {
+        return $hires->map(fn (AgentHire $hire) => [
+            ...$hire->only(['uuid', 'status']), 'name' => $this->catalogue->name($hire->role),
+        ])->values()->all();
     }
 
     private function canConnect(User $user, Customer $business): bool
@@ -63,39 +70,56 @@ final readonly class Connections
 
     public function grant(User $user, Customer $business, string $clientId, array $selection): AgentConnection
     {
-        $this->tools->requireOwner($user, $business);
-        $selected = $this->hires($business)->only($selection);
-        abort_if(! $selection || count($selection) !== $selected->count(), 404);
-
-        $connection = new AgentConnection;
-        $connection->forceFill([
-            'customer_id' => $business->id, 'user_id' => $user->id, 'client_id' => $clientId,
-            'assignments' => $selected->pluck('role', 'uuid')->all(), 'expires_at' => now()->addDays(90),
-        ])->save();
+        $connection = $this->newConnection($user, $business, $selection, 90);
+        $connection->forceFill(['client_id' => $clientId])->save();
 
         return $connection;
     }
 
+    /** @return array{connection: AgentConnection, token: string} */
+    public function issueToken(User $user, Customer $business, array $selection, string $name, int $days): array
+    {
+        $connection = $this->newConnection($user, $business, $selection, $days);
+        $token = 'sts_mcp_'.Str::random(64);
+        $connection->forceFill(['token_name' => $name, 'token_hash' => hash('sha256', $token)])->save();
+        Log::info('Personal agent connection approved', ['connection' => $connection->uuid, 'count' => count($selection)]);
+
+        return ['connection' => $connection, 'token' => $token];
+    }
+
+    private function newConnection(User $user, Customer $business, array $selection, int $days): AgentConnection
+    {
+        $this->tools->requireOwner($user, $business);
+        $selected = $this->hires($business)->only($selection);
+        abort_if(! $selection || count($selection) !== $selected->count(), 404);
+
+        return (new AgentConnection)->forceFill([
+            'customer_id' => $business->id, 'user_id' => $user->id,
+            'assignments' => $selected->pluck('role', 'uuid')->all(), 'expires_at' => now()->addDays($days),
+        ]);
+    }
+
     public function authenticate(ServerRequestInterface $request): ?AgentConnection
     {
-        // Validate a Passport bearer token only. Never fall back to a session
-        // cookie, a Sanctum personal token or the default admin guard.
-        try {
-            $verified = app(ResourceServer::class)->validateAuthenticatedRequest($request);
-        } catch (OAuthServerException) {
-            return null;
+        // Only dedicated MCP bearer credentials work here. No session or
+        // general API guard, even if the caller also sends a portal cookie.
+        $query = AgentConnection::active()->with(['customer', 'owner']);
+        if (preg_match('/^Bearer (sts_mcp_[a-z0-9]{64})$/iD', $request->getHeaderLine('Authorization'), $match)) {
+            $grant = $query->whereNull('client_id')->where('token_hash', hash('sha256', $match[1]))->first();
+        } else {
+            try {
+                $verified = app(ResourceServer::class)->validateAuthenticatedRequest($request);
+            } catch (OAuthServerException) {
+                return null;
+            }
+            if ($verified->getAttribute('oauth_scopes') !== [self::SCOPE]) {
+                return null;
+            }
+            $grant = $query->whereNotNull('client_id')->where('uuid', $verified->getAttribute('oauth_user_id'))
+                ->where('client_id', $verified->getAttribute('oauth_client_id'))->first();
         }
 
-        if ($verified->getAttribute('oauth_scopes') !== [self::SCOPE]) {
-            return null;
-        }
-        $grant = AgentConnection::with(['customer', 'owner'])
-            ->where('uuid', $verified->getAttribute('oauth_user_id'))
-            ->where('client_id', $verified->getAttribute('oauth_client_id'))
-            ->whereNull('revoked_at')->where('expires_at', '>', now())->first();
-        if (! $grant || ! $grant->customer || ! $grant->owner ||
-            ! Client::whereKey($grant->client_id)->where('revoked', false)->exists() ||
-            ! $this->canConnect($grant->owner, $grant->customer)) {
+        if (! $grant || ! $grant->customer || ! $grant->owner || ! $this->canConnect($grant->owner, $grant->customer)) {
             return null;
         }
 
@@ -105,6 +129,11 @@ final readonly class Connections
     public function revoke(AgentConnection $connection): void
     {
         DB::transaction(function () use ($connection) {
+            if ($connection->client_id === null) {
+                $connection->forceFill(['token_hash' => null, 'revoked_at' => now()])->save();
+
+                return;
+            }
             // Use the same lock order as token exchange, including refresh.
             Client::whereKey($connection->client_id)->lockForUpdate()->firstOrFail();
             $connection->forceFill(['revoked_at' => now()])->save();
