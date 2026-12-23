@@ -13,6 +13,7 @@ use App\Http\Controllers\AgentPortalController;
 use App\Http\Controllers\AgentSuggestionsController;
 use App\Http\Controllers\AgentToolsController;
 use App\Http\Controllers\CreativeStudioController;
+use App\Http\Controllers\KnowledgeCloudController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\LegalController;
 use App\Http\Middleware\RequireAgentMcp;
@@ -56,6 +57,16 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
             ->whereUuid('connection')->name('agents.connections.destroy');
     });
     Route::get('/auth/hubspot/callback', [AgentHubSpotController::class, 'callback'])->middleware('throttle:15,1,agent-hubspot')->name('agents.hubspot.callback');
+    Route::get('/auth/knowledge/{provider}/callback', [KnowledgeCloudController::class, 'callback'])
+        ->whereIn('provider', ['notion', 'onedrive'])->middleware('throttle:15,1,knowledge-auth')->name('agents.knowledge.cloud.callback');
+    Route::prefix('/businesses/{customer}/agents/knowledge/cloud')->name('agents.knowledge.cloud.')
+        ->middleware('throttle:40,1,knowledge-cloud')->group(function () {
+            Route::post('/{provider}/connect', [KnowledgeCloudController::class, 'connect'])->whereIn('provider', ['google', 'notion', 'onedrive'])->name('connect');
+            Route::post('/{connection}/browse', [KnowledgeCloudController::class, 'browse'])->whereUuid('connection')->name('browse');
+            Route::post('/{connection}/import', [AgentKnowledgeController::class, 'import'])->whereUuid('connection')->middleware('throttle:12,1,knowledge-import')->name('import');
+            Route::post('/{source}/refresh', [KnowledgeCloudController::class, 'refresh'])->whereUuid('source')->middleware('throttle:12,1,knowledge-refresh')->name('refresh');
+            Route::delete('/{connection}', [KnowledgeCloudController::class, 'disconnect'])->whereUuid('connection')->name('disconnect');
+        });
     Route::prefix('/businesses/{customer}/agents/knowledge')->name('agents.knowledge.')
         ->controller(AgentKnowledgeController::class)->whereUuid('source')->group(function () {
             Route::get('/', 'index')->name('index');

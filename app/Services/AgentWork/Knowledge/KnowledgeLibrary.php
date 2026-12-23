@@ -3,7 +3,9 @@
 namespace App\Services\AgentWork\Knowledge;
 
 use App\Jobs\IndexAgentDocument;
+use App\Jobs\SyncAgentDocument;
 use App\Models\AgentHire;
+use App\Models\AgentKnowledgeConnection;
 use App\Models\AgentKnowledgeSource;
 use App\Models\Customer;
 use App\Models\User;
@@ -42,11 +44,20 @@ final readonly class KnowledgeLibrary
         return $this->tools->invitedHires($business)->whereIn('role', array_keys(config('agent_work.roles')))->get();
     }
 
-    public function save(User $owner, Customer $business, array $data, ?AgentKnowledgeSource $existing): void
+    public function save(User $owner, Customer $business, array $data, ?AgentKnowledgeSource $existing, ?AgentKnowledgeConnection $connection = null, ?string $remoteId = null): void
     {
         $source = $existing ?? new AgentKnowledgeSource;
         $source->customer_id = $business->id;
         $source->setUniqueIds();
+        if ($connection) {
+            abort_unless($connection->customer_id === $business->id && $owner->id === $connection->user_id && filled($remoteId), 404);
+            $source->cloud_connection_id = $connection->id;
+            $source->cloud_item_hash = hash('sha256', (string) $remoteId);
+            $source->details = ['remote_id' => $remoteId];
+        }
+        if ($source->cloud_connection_id) {
+            abort_unless($data['kind'] === 'document' && empty($data['file']), 422);
+        }
         $newPath = $oldPath = null;
         if ($file = $data['file'] ?? null) {
             $oldPath = $existing?->path();
@@ -63,8 +74,20 @@ final readonly class KnowledgeLibrary
                 if ($source->exists) {
                     $this->checkVersion($source, (int) $data['version']);
                 }
+                if ($source->cloud_connection_id) {
+                    AgentKnowledgeConnection::forCustomer($customer)->where('user_id', $owner->id)->findOrFail($source->cloud_connection_id);
+                    if (! $source->exists && AgentKnowledgeSource::forCustomer($customer)->where('cloud_connection_id', $source->cloud_connection_id)
+                        ->where('cloud_item_hash', $source->cloud_item_hash)->exists()) {
+                        throw ValidationException::withMessages(['cloud' => 'This document is already linked. Edit its existing source to change access.']);
+                    }
+                    // Recheck the original file before allowing new recipients.
+                    $source->forceFill(['sync_after' => now(), 'sync_error' => null, 'synced_at' => null]);
+                }
                 // Keep JSON an array even when a subset preserves non-consecutive collection keys.
                 $hires = $this->hires($customer)->whereIn('role', $data['roles'])->values();
+                if ($source->cloud_connection_id && $hires->pluck('uuid')->sort()->values()->all() !== collect($data['assignments'] ?? [])->sort()->values()->all()) {
+                    throw ValidationException::withMessages(['roles' => 'Assignments changed. Refresh and choose the agents again.']);
+                }
                 if (array_diff($data['roles'], $hires->pluck('role')->all())) {
                     throw ValidationException::withMessages(['roles' => 'Choose agents currently assigned to this business.']);
                 }
@@ -73,14 +96,14 @@ final readonly class KnowledgeLibrary
                 }
 
                 $document = $data['kind'] === 'document';
-                $reuse = $document && $data['enabled'] && $source->enabled && $source->status === 'ready' && empty($data['file']);
+                $reuse = ! $source->cloud_connection_id && $document && $data['enabled'] && $source->enabled && $source->status === 'ready' && empty($data['file']);
                 $source->forceFill([
                     'user_id' => $owner->id, 'title' => $data['title'], 'category' => $data['category'],
                     'roles' => $data['roles'], 'hire_ids' => $hires->modelKeys(), 'enabled' => $data['enabled'],
                     'kind' => $data['kind'], 'version' => (int) $source->version + 1, 'error' => null,
-                    'status' => $document && $data['enabled'] && ! $reuse ? 'processing' : 'ready',
+                    'status' => ($source->cloud_connection_id || ($document && $data['enabled'] && ! $reuse)) ? 'processing' : 'ready',
                     'semantic' => $document && ! empty($data['semantic']),
-                    'details' => $this->details($data),
+                    'details' => $source->cloud_connection_id ? ['remote_id' => $source->details['remote_id']] : $this->details($data),
                 ])->save();
                 if ($reuse) {
                     $source->chunks()->update(['version' => $source->version]
@@ -95,7 +118,9 @@ final readonly class KnowledgeLibrary
         }
 
         $this->remove($oldPath);
-        if ($source->status === 'processing' || ($source->enabled && $source->semantic && $source->chunks()->whereNull('embedding')->exists())) {
+        if ($source->cloud_connection_id) {
+            SyncAgentDocument::dispatch($business->id, $source->id, $source->version)->afterCommit();
+        } elseif ($source->status === 'processing' || ($source->enabled && $source->semantic && $source->chunks()->whereNull('embedding')->exists())) {
             IndexAgentDocument::dispatch($business->id, $source->id, $source->version)->afterCommit();
         }
     }

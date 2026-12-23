@@ -3,6 +3,7 @@
 namespace App\Jobs\Scheduled;
 
 use App\Jobs\RunAgentWork;
+use App\Jobs\SyncAgentDocument;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Services\AgentWork\AgentCatalogue;
@@ -28,6 +29,7 @@ final class DispatchAgentWork implements ShouldQueue
         }
 
         app(NativeImports::class)->dispatchDue();
+        SyncAgentDocument::dispatchDue();
 
         // Recover lost dispatches and interrupted workers, without rerunning
         // a provider call whose outcome is unknown. Claims are exclusive.
