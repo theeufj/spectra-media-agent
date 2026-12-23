@@ -2,19 +2,26 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RunAgentWork;
 use App\Jobs\SyncAgentDocument;
 use App\Models\AgentHire;
 use App\Models\AgentKnowledgeConnection as Connection;
 use App\Models\AgentKnowledgeSource as Source;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Knowledge\BusinessKnowledge;
+use App\Services\AgentWork\Knowledge\Cloud\CloudConnections;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
+use App\Services\AgentWork\ManagedAdRead;
 use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class AgentKnowledgeSyncTest extends TestCase
@@ -124,6 +131,128 @@ final class AgentKnowledgeSyncTest extends TestCase
         $this->assertTrue($source->chunks()->doesntExist());
         $this->assertSame([], $this->results('pink'));
         Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
+    }
+
+    public function test_all_seven_queued_agents_use_both_current_drive_documents(): void
+    {
+        $site = 'https://1.1.1.1/shop';
+        $rival = 'https://8.8.8.8/shop';
+        $this->business->forceFill(['website' => $site])->saveQuietly();
+        $day = now('UTC')->subDay()->toDateString();
+        $tools = app(AgentTools::class);
+        foreach ([
+            'competitor' => [$rival, []],
+            'events' => ['events', ['events_csv' => "source,reference\nprovider,a\nwebsite,a"]],
+            'budget' => ['budget', ['daily_budget' => '25.00']],
+            'performance' => ['export', ['performance_csv' => "date,spend,clicks,conversions\n{$day},15.00,20,2"]],
+            'brief' => ['brief', ['brief' => 'Search strategy services and weekly performance reports for local businesses.']],
+        ] as $tool => [$resource, $data]) {
+            $tools->grant($this->owner, $this->business, $tool, $resource, $tool, $data);
+        }
+
+        config(['knowledge_cloud.onedrive.client_id' => 'test-client', 'knowledge_cloud.onedrive.client_secret' => 'test-secret']);
+        app(CloudConnections::class)->connect($this->owner, $this->business, 'onedrive', [
+            'client_id' => 'test-client', 'access_token' => 'test-token', 'expires_at' => time() + 3600,
+        ]);
+        $profile = 'Quartz search positioning and services. Check GA4 consent, phone bookings, qualified leads, audience and weekly spend.';
+        $policy = 'Topaz search policy for services and positioning. Confirm GA4 purchase events and refunds before reporting weekly conversions and spend.';
+        $graph = 'https://graph.microsoft.com/v1.0/me/drive/';
+        $file = ['id' => 'ms-item', 'name' => 'Policy.txt', 'file' => ['mimeType' => 'text/plain']];
+        Http::fake([
+            $site => Http::response('<html><body><h1>Search services</h1></body></html>'),
+            $rival => Http::response('<html><body><h1>Compare positioning</h1></body></html>'),
+            'https://www.googleapis.com/drive/v3/files*' => Http::sequence()->push(['files' => [self::ITEM]])->push(self::ITEM)->push($profile),
+            $graph.'root/children*' => Http::response(['value' => [$file]]),
+            $graph.'items/ms-item?*' => Http::response($file),
+            $graph.'items/ms-item/content' => Http::response($policy, 200, ['Content-Type' => 'text/plain']),
+        ]);
+        $writer = $this->createMock(GeminiService::class);
+        $writer->method('isVertexConfigured')->willReturn(true);
+        $writer->expects($this->once())->method('generateContent')->with($this->anything(), $this->callback(function ($prompt) use ($profile, $policy) {
+            $refs = json_decode($prompt, true, flags: JSON_THROW_ON_ERROR)['references'];
+            $this->assertEqualsCanonicalizing([$profile, $policy], array_column($refs, 'text'));
+
+            return true;
+        }))->willReturn(['text' => json_encode([
+            'headlines' => ['Search strategy services', 'SEO services for local teams', 'Review search positioning', 'Weekly performance reports', 'Request a strategy quote'],
+            'descriptions' => ['Review your search strategy and track conversions. Request a quote today.',
+                'Improve your search positioning with SEO and weekly performance reports.',
+                'Compare your search strategy with a team that supports local businesses.'],
+            'directions' => ['Show a team discussing search results in a local office.', 'Frame a close-up of a business owner reviewing a weekly chart.'],
+        ])]);
+        $this->instance(GeminiService::class, $writer);
+
+        $hires = $this->business->agentHires()->get();
+        $this->assertCount(7, $hires);
+        $expected = [];
+        foreach (['google' => 'profile', 'onedrive' => 'policy'] as $provider => $category) {
+            $connection = Connection::forCustomer($this->business)->where('provider', $provider)->sole();
+            $selection = $this->postJson($this->url('browse', $connection))->assertOk()->json('items.0.id');
+            $this->post($this->url('import', $connection), [
+                'title' => $provider, 'category' => $category, 'selection' => $selection, 'enabled' => true,
+                'roles' => $hires->pluck('role')->all(), 'assignments' => $hires->pluck('uuid')->all(),
+            ])->assertSessionHasNoErrors();
+            $source = Source::forCustomer($this->business)->where('cloud_connection_id', $connection->id)->sole();
+            $this->sync($source);
+            $this->assertSame('ready', $source->refresh()->status);
+            $expected[] = ['uuid' => $source->uuid, 'version' => $source->version, 'method' => 'text', 'position' => 1];
+        }
+
+        auth()->logout();
+        foreach ($hires as $hire) {
+            $item = $hire->workItems()->where('status', 'queued')->sole();
+            app()->call([new RunAgentWork($this->business->id, $hire->id, $item->id), 'handle']);
+            $this->assertSame('completed', $item->refresh()->status, $hire->role);
+            $report = $item->events()->where('event', 'completed')->sole()->evidence;
+            $this->assertEqualsCanonicalizing($expected, $report['knowledge_sources'], $hire->role);
+            if ($hire->role !== 'ad_creative_producer') {
+                $visible = ReportKnowledge::present($report, app(BusinessKnowledge::class)->titles($hire));
+                $sources = collect($visible['knowledge']['guidance'])->pluck('sources')->collapse();
+                $this->assertEqualsCanonicalizing(['google', 'onedrive'], $sources->pluck('title')->all(), $hire->role);
+            }
+        }
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_paid_media_cites_a_synced_document_without_inventing_budget_pacing_or_combining_accounts(bool $dual): void
+    {
+        config(['microsoftads.manager_account_id' => '9999']);
+        $this->business->forceFill(['website' => 'https://1.1.1.1/shop', 'google_ads_customer_id' => '1234567890',
+            'google_ads_link_status' => 'managed', 'google_ads_customer_is_manager' => false,
+            'microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '7777'])->saveQuietly();
+        $access = ['insights' => true, 'insightIds' => $this->business->agentHires()->orderBy('id')->pluck('uuid')->all()];
+        $tools = app(AgentTools::class);
+        $tools->grant($this->owner, $this->business, 'google_ads', '1234567890', 'Google Ads', $access);
+        if ($dual) {
+            $tools->grant($this->owner, $this->business, 'microsoft_ads', '8888:7777', 'Microsoft Advertising', $access);
+        }
+        $hire = $this->business->agentHires()->where('role', 'paid_media_manager')->sole();
+        $day = now($hire->timezone)->subDay()->toDateString();
+        $ads = $this->createMock(ManagedAdRead::class);
+        $ads->expects($this->exactly($dual ? 2 : 1))->method('export')
+            ->willReturn("date,spend,clicks,conversions\n{$day},75.20,25,2");
+        $this->instance(ManagedAdRead::class, $ads);
+
+        Http::fake(['*' => Http::sequence()->push(['files' => [self::ITEM]])->push(self::ITEM)
+            ->push('Compare weekly spend and conversions against confirmed sales.')]);
+        $this->post($this->url('import'), ['selection' => $this->select(), 'title' => 'Outcome definitions',
+            'category' => 'profile', 'enabled' => true, 'roles' => [$hire->role], 'assignments' => [$hire->uuid]])
+            ->assertSessionHasNoErrors();
+        $source = Source::forCustomer($this->business)->sole();
+        $this->sync($source);
+        $this->assertSame('ready', $source->refresh()->status);
+
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        app()->call([new RunAgentWork($this->business->id, $hire->id, $item->id), 'handle']);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $this->assertEquals([['uuid' => $source->uuid, 'version' => $source->version, 'method' => 'text', 'position' => 1]], $report['knowledge_sources']);
+        $visible = ReportKnowledge::present($report, app(BusinessKnowledge::class)->titles($hire));
+        $advice = $visible['knowledge']['guidance'][0];
+        $this->assertSame('Outcome definitions', $advice['sources'][0]['title']);
+        $this->assertStringContainsString('Budget pacing was unavailable.', $advice['detail']);
+        $this->assertStringContainsString($dual ? 'Review cost per conversion for each account separately.' : 'Reported cost per conversion was 37.60.', $advice['detail']);
+        $this->assertNotContains('Budget used', array_column($report['metrics'], 'label'));
     }
 
     public function test_private_drafts_and_edit_recheck_access_and_assignment_then_disconnect_erases_content(): void

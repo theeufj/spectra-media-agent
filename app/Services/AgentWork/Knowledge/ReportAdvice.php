@@ -142,14 +142,22 @@ final class ReportAdvice
 
     private function budget(#[\SensitiveParameter] array $source, array $metrics): array
     {
-        $detail = "Spend used {$metrics['Budget used']} of the budget for recorded days.";
+        $detail = isset($metrics['Budget used'])
+            ? "Spend used {$metrics['Budget used']} of the budget for recorded days."
+            : 'Budget pacing was unavailable.';
         if ($source['category'] === 'audience' || preg_match('/\b(exclu\w+|avoid|restricted|negative|locations?|audiences?|regions?)\b/i', $source['excerpt'])) {
             return [2, 'Audience and placement restrictions', $detail,
                 'Check geographic, audience and placement exclusions against the targeting rules before reallocating spend.'];
         }
 
-        return [1, 'Spend and outcomes', $detail.($metrics['Cost per conversion'] === 'Unavailable'
-            ? ' Cost per conversion was unavailable.' : ' Reported cost per conversion was '.$metrics['Cost per conversion'].'.'),
+        // Managed accounts can have separate currencies and overlapping conversions.
+        $cost = match ($metrics['Cost per conversion'] ?? null) {
+            null => 'Review cost per conversion for each account separately.',
+            'Unavailable' => 'Cost per conversion was unavailable.',
+            default => 'Reported cost per conversion was '.$metrics['Cost per conversion'].'.',
+        };
+
+        return [1, 'Spend and outcomes', $detail.' '.$cost,
             'Confirm the priority offer and outcome definition before judging acquisition cost. Check the target period and currency.'];
     }
 }
