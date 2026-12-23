@@ -107,7 +107,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief']);
+        $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief', 'code', 'code_verifier', 'refresh_token', 'client_secret']);
         $exceptions->render(function (\Illuminate\Validation\ValidationException $error, \Illuminate\Http\Request $request) {
             if ($request->routeIs('agents.studio.*', 'agents.knowledge.*') && ! $request->expectsJson()) {
                 // Private pages suppress referrers. Return to the editor without flashing private inputs.
@@ -116,7 +116,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 return redirect()->route($index, $request->route('customer'))->withErrors($error->errors());
             }
         });
-        $exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/agent-sources/*') || $request->expectsJson());
+        $exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/agent-sources/*', 'mcp', 'mcp/register', 'mcp/token') || $request->expectsJson());
 
         // Log all runtime exceptions to the database for the admin portal.
         //
@@ -154,6 +154,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 }
 
                 $redactedUrl = match (true) {
+                    $request->is('mcp', 'mcp/*', 'businesses/*/agents/connections*') => '/mcp/[redacted]',
                     $request->is('agent-invitations/*') => '/agent-invitations/[redacted]',
                     $request->is('businesses/*/agents/studio', 'businesses/*/agents/studio/*') => '/businesses/[redacted]/agents/studio',
                     $request->is('businesses/*/agents/knowledge', 'businesses/*/agents/knowledge/*') => '/businesses/[redacted]/agents/knowledge',
@@ -161,7 +162,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     default => null,
                 };
                 $referer = (string) $request->header('referer');
-                $sensitiveReferer = str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback');
+                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback');
 
                 \App\Models\ExceptionLog::create([
                     'type' => get_class($e),

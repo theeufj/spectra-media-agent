@@ -16,7 +16,7 @@ class SecurityHeaders
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
         // Invitation links and OAuth callbacks contain single-use credentials.
-        $sensitive = $request->routeIs('agents.invitation', 'agents.accept', 'google.callback', 'agents.workspace', 'agents.google.*', 'agents.tools.*', 'agents.studio.*', 'agents.knowledge.*');
+        $sensitive = $request->routeIs('agents.invitation', 'agents.accept', 'google.callback', 'agents.workspace', 'agents.google.*', 'agents.tools.*', 'agents.studio.*', 'agents.knowledge.*', 'agents.connections.*', 'agents.mcp.*');
         $response->headers->set('Referrer-Policy', $sensitive ? 'no-referrer' : 'strict-origin-when-cross-origin');
         if ($sensitive) {
             $response->headers->set('Cache-Control', 'no-store, private');
