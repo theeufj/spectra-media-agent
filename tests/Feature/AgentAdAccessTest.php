@@ -1,0 +1,405 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\RunAgentWork;
+use App\Models\AgentToolGrant;
+use App\Models\Customer;
+use App\Models\EnabledPlatform;
+use App\Models\User;
+use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\DirectAdAccess;
+use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\AgentWork\WorkUnavailable;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\TestCase;
+use ZipArchive;
+
+final class AgentAdAccessTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private const GOOGLE = 'https://www.googleapis.com/auth/adwords';
+
+    private const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
+
+    private const GOOGLE_API = 'https://googleads.googleapis.com/v26/customers';
+
+    private const MS = 'https://ads.microsoft.com/msads.manage';
+
+    private const MS_TOKEN = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+
+    private const MS_API = 'https://clientcenter.api.bingads.microsoft.com/CustomerManagement/v13/';
+
+    private const MS_REPORT = 'https://reporting.api.bingads.microsoft.com/Reporting/v13/GenerateReport/';
+
+    private User $owner;
+
+    private Customer $business;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 06:00 UTC'));
+        $this->withoutVite();
+        Mail::fake();
+        config([
+            'agent_work.enabled' => true,
+            'services.agent_ads.google_ads' => ['client_id' => 'google-client', 'client_secret' => 'google-secret'],
+            'services.agent_ads.microsoft_ads' => ['client_id' => 'ms-client', 'client_secret' => 'ms-secret'],
+            'services.google.ads_api_version' => 'V26',
+            'googleads.path' => null,
+            'googleads.mcc_customer_id' => null, 'googleads.mcc_refresh_token' => null,
+            'microsoftads.environment' => 'production', 'microsoftads.developer_token' => 'ms-developer',
+            'microsoftads.manager_account_id' => null, 'microsoftads.refresh_token' => null,
+        ]);
+        $this->owner = User::factory()->create();
+        $this->business = app(WorkspaceInvitations::class)->create($this->owner->email, ['paid_media_manager']);
+        $this->business->users()->attach($this->owner, ['role' => 'owner']);
+        $this->actingAs($this->owner);
+        $this->post(route('agents.setup', $this->business), ['website' => '1.1.1.1', 'timezone' => 'UTC'])->assertSessionHasNoErrors();
+        $this->business->refresh()->forceFill(['currency_code' => 'AUD'])->saveQuietly();
+    }
+
+    private function start(string $tool, array $access = []): array
+    {
+        $params = $access ?: ['recipientIds' => app(AgentTools::class)->recipientIds($this->business, $tool)];
+        $response = $this->post(route('agents.ads.start', [$this->business, $tool]), ['consent' => true] + $params)
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $url = $response->headers->get('Location');
+        parse_str(parse_url($url, PHP_URL_QUERY), $auth);
+        $google = $tool === 'google_ads';
+        $this->assertSame($google ? 'accounts.google.com' : 'login.microsoftonline.com', parse_url($url, PHP_URL_HOST));
+        $this->assertSame($google ? self::GOOGLE : self::MS.' offline_access', $auth['scope']);
+        $this->assertSame($google ? 'google-client' : 'ms-client', $auth['client_id']);
+        $this->assertSame(route('agents.ads.callback', $tool), $auth['redirect_uri']);
+        $this->assertSame('S256', $auth['code_challenge_method']);
+        $this->assertStringNotContainsString('secret', $url);
+
+        return $auth;
+    }
+
+    private function providerCallback(string $tool, string $state)
+    {
+        return $this->get(route('agents.ads.callback', [$tool, 'state' => $state, 'code' => 'provider-code']));
+    }
+
+    private function page(): array
+    {
+        $page = $this->get(route('agents.workspace', $this->business))->assertOk()
+            ->assertDontSee('private-refresh')->assertDontSee('private-access')->assertDontSee('ms-secret')
+            ->assertDontSee('google-secret')->viewData('page');
+
+        return $page['props'];
+    }
+
+    private function discover(string $tool, array $access = []): array
+    {
+        $auth = $this->start($tool, $access);
+        $this->providerCallback($tool, $auth['state'])->assertRedirect(route('agents.workspace', $this->business))
+            ->assertSessionHasNoErrors()->assertHeader('Referrer-Policy', 'no-referrer');
+        Http::assertSent(fn (Request $request) => $request->url() === ($tool === 'google_ads' ? self::GOOGLE_TOKEN : self::MS_TOKEN)
+            && $request['grant_type'] === 'authorization_code' && $request['code'] === 'provider-code'
+            && $request['client_id'] === $auth['client_id'] && $request['redirect_uri'] === $auth['redirect_uri']
+            && rtrim(strtr(base64_encode(hash('sha256', $request['code_verifier'], true)), '+/', '-_'), '=') === $auth['code_challenge']);
+        $choices = $this->page()['choices'];
+        $this->assertSame($tool, $choices['tool']);
+        $this->assertArrayNotHasKey('credentials', $choices);
+        $this->assertSame($access['insights'] ?? false, $choices['insights']);
+
+        return ['selection' => $choices['selection'], 'resource_id' => $choices['resources'][0]['id']];
+    }
+
+    private function google(): array
+    {
+        $account = ['id' => '1234567890', 'manager' => false, 'testAccount' => false, 'status' => 'ENABLED', 'descriptiveName' => 'Example'];
+        $token = ['scope' => self::GOOGLE, 'access_token' => 'private-access'];
+
+        return [
+            self::GOOGLE_TOKEN => Http::sequence()->push(['refresh_token' => 'private-refresh'] + $token)->push($token),
+            self::GOOGLE_API.':listAccessibleCustomers' => Http::response(['resourceNames' => ['customers/1234567890']]),
+            self::GOOGLE_API.'/1234567890/googleAds:search' => Http::sequence()
+                ->push(['results' => [['customer' => $account]]])
+                ->push(['results' => [[
+                    'customer' => $account + ['currencyCode' => 'AUD', 'timeZone' => 'UTC'],
+                    'segments' => ['date' => '2026-12-22'],
+                    'metrics' => ['costMicros' => '9850000', 'clicks' => '31', 'conversions' => 2],
+                ]]]),
+        ];
+    }
+
+    private function microsoft(): array
+    {
+        $file = tmpfile();
+        $zip = new ZipArchive;
+        $zip->open(stream_get_meta_data($file)['uri'], ZipArchive::OVERWRITE);
+        $zip->addFromString('day.csv', "TimePeriod,CustomerId,AccountId,CurrencyCode,Spend,Clicks,ConversionsQualified\n2026-12-22,1234,5678,AUD,8.75,12,1");
+        $zip->close();
+        $bytes = file_get_contents(stream_get_meta_data($file)['uri']);
+        fclose($file);
+        $token = ['scope' => self::MS, 'access_token' => 'private-access'];
+
+        return [
+            self::MS_TOKEN => Http::sequence()->push(['refresh_token' => 'private-refresh'] + $token)
+                ->push(['refresh_token' => 'rotated-refresh'] + $token),
+            self::MS_API.'User/Query' => Http::response(['User' => ['Id' => 7123]]),
+            self::MS_API.'Accounts/Search' => Http::response(['Accounts' => [[
+                'Id' => 5678, 'ParentCustomerId' => 1234, 'Name' => 'Bikes', 'AccountLifeCycleStatus' => 'Active',
+            ]]]),
+            self::MS_REPORT.'Submit' => Http::response(['ReportRequestId' => 'report']),
+            self::MS_REPORT.'Poll' => Http::response(['ReportRequestStatus' => [
+                'Status' => 'Success', 'ReportDownloadUrl' => 'https://8.8.8.8/report.zip',
+            ]]),
+            'https://8.8.8.8/report.zip' => Http::response($bytes, 200, ['Content-Type' => 'application/zip']),
+        ];
+    }
+
+    #[TestWith(['google_ads', '1234567890', '9.85'])]
+    #[TestWith(['microsoft_ads', '1234:5678', '8.75'])]
+    public function test_owner_sign_in_to_paid_media_report_never_needs_manager_access(string $tool, string $id, string $spend): void
+    {
+        Http::fake($tool === 'google_ads' ? $this->google() : $this->microsoft());
+        $source = collect($this->page()['tools'])->sole('key', $tool);
+        $this->assertTrue($source['directAvailable']);
+        $this->assertNull($source['account']);
+        $selection = $this->discover($tool);
+        $this->assertSame($id, $selection['resource_id']);
+        $this->assertFalse(AgentToolGrant::exists());
+        $select = route('agents.ads.select', [$this->business, $tool]);
+        $this->post($select, ['resource_id' => '9876543210'] + $selection)->assertSessionHasErrors('resource_id');
+        $this->post($select, ['write' => true] + $selection)->assertSessionHasErrors('write');
+        $this->post($select, $selection + ['name' => 'spoofed', 'insights' => true])
+            ->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
+        $this->post($select, $selection)->assertSessionHasErrors('ads_access');
+        $grant = AgentToolGrant::sole();
+        $this->assertSame($id, $grant->resource_id);
+        $this->assertSame($id, $grant->credentials['account']);
+        $this->assertTrue($grant->credentials['direct']);
+        $this->assertArrayNotHasKey('insights', $grant->credentials);
+        $this->assertArrayNotHasKey('access_token', $grant->credentials);
+        $this->assertStringNotContainsString('private-refresh', $grant->getRawOriginal('credentials'));
+        $this->assertStringNotContainsString('spoofed', $grant->resource_name);
+        $this->assertTrue(collect($this->page()['tools'])->sole('key', $tool)['direct']);
+        $hire = $this->business->agentHires()->sole();
+        $this->assertSame('active', $hire->status);
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        $this->assertSame('completed', $item->refresh()->status, json_encode($item->failure));
+        $report = json_encode($item->events()->where('event', 'completed')->sole()->evidence);
+        $this->assertStringContainsString($spend, $report);
+        $this->assertStringNotContainsString('private-', $report.json_encode($hire->settings));
+        $this->assertSame($tool === 'microsoft_ads' ? 'rotated-refresh' : 'private-refresh', $grant->refresh()->credentials['refresh_token']);
+        Http::assertSent(fn (Request $request) => in_array($request->url(), [self::GOOGLE_TOKEN, self::MS_TOKEN], true) && $request['grant_type'] === 'refresh_token' && $request['refresh_token'] === 'private-refresh');
+        Http::assertNotSent(fn (Request $request) => $request->hasHeader('login-customer-id') || str_contains($request->url(), 'mutate'));
+        $this->assertNull(AgentTools::managedAccount($this->business->refresh()));
+        $this->assertNull(AgentTools::managedMicrosoftAccount($this->business));
+        $this->assertFalse($this->business->hasAdvertising());
+        $this->delete(route('agents.tools.disconnect', [$this->business, $tool]))->assertSessionHasNoErrors();
+        $this->expectException(WorkUnavailable::class);
+        app(DirectAdAccess::class)->export($this->business, $hire, $grant, 'old');
+    }
+
+    public function test_both_direct_providers_contribute_separate_totals_to_the_same_report(): void
+    {
+        Http::fake($this->google() + $this->microsoft());
+        $hire = $this->business->agentHires()->sole();
+        $sharing = ['insights' => true, 'insightIds' => [$hire->uuid]];
+        foreach (['google_ads', 'microsoft_ads'] as $tool) {
+            $this->post(route('agents.ads.select', [$this->business, $tool]), $this->discover($tool, $sharing))
+                ->assertSessionHasNoErrors();
+        }
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        $this->assertSame('completed', $item->refresh()->status, json_encode($item->failure));
+        $report = json_encode($item->events()->where('event', 'completed')->sole()->evidence);
+        $this->assertStringContainsString('Google Ads spend', $report);
+        $this->assertStringContainsString('9.85', $report);
+        $this->assertStringContainsString('Microsoft Advertising spend', $report);
+        $this->assertStringContainsString('8.75', $report);
+        $this->assertStringNotContainsString('18.60', $report);
+        $this->assertStringNotContainsString('private-', $report);
+    }
+
+    public function test_unassigned_workspace_can_save_then_explicitly_share_a_direct_connection(): void
+    {
+        $this->business->agentHires()->delete();
+        Http::fake($this->google());
+        $selection = $this->discover('google_ads');
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $selection)->assertSessionHasNoErrors();
+        $this->assertSame([], AgentToolGrant::sole()->hire_ids);
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'reporting_analyst');
+        $hire = $this->business->agentHires()->sole();
+        $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+        Queue::assertNothingPushed();
+        $source = collect($this->page()['tools'])->sole('key', 'google_ads');
+        $this->post(route('agents.tools.authorize', [$this->business, 'google_ads']), [
+            'connection' => $source['connection'], 'recipientIds' => [$hire->uuid], 'consent' => true,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame([$hire->id], AgentToolGrant::sole()->hire_ids);
+        $this->assertSame('active', $hire->refresh()->status);
+        Http::assertSentCount(3);
+    }
+
+    #[TestWith(['google_ads', 'google'])]
+    #[TestWith(['microsoft_ads', 'microsoft'])]
+    public function test_direct_reporting_can_be_switched_independently_of_campaigns(string $tool, string $platform): void
+    {
+        $campaigns = EnabledPlatform::updateOrCreate(['slug' => $platform], ['name' => ucfirst($platform), 'is_enabled' => false]);
+        $this->assertFalse(DirectAdAccess::configured($tool));
+
+        config(["services.agent_ads.$tool.reporting_enabled" => true]);
+        Http::fake($tool === 'google_ads' ? $this->google() : $this->microsoft());
+        $selection = $this->discover($tool);
+        $this->post(route('agents.ads.select', [$this->business, $tool]), $selection)->assertSessionHasNoErrors();
+        Http::assertNotSent(fn (Request $request) => array_key_exists('reporting_enabled', $request->data()));
+        $this->assertFalse(EnabledPlatform::isEnabled($platform));
+
+        $campaigns->update(['is_enabled' => true]);
+        config(["services.agent_ads.$tool.reporting_enabled" => null]);
+        $this->assertTrue(DirectAdAccess::configured($tool));
+        config(["services.agent_ads.$tool.reporting_enabled" => false]);
+        $this->assertFalse(DirectAdAccess::configured($tool));
+        $this->assertTrue(EnabledPlatform::isEnabled($platform));
+        $this->expectException(WorkUnavailable::class);
+        app(DirectAdAccess::class)->export($this->business, $this->business->agentHires()->sole(), AgentToolGrant::sole(), 'current');
+    }
+
+    public function test_google_review_can_be_limited_to_a_single_owner_without_affecting_other_sources(): void
+    {
+        $key = 'services.agent_ads.google_ads.test_owner_id';
+        config([$key => (string) ($this->owner->id + 1)]);
+        $tools = collect($this->page()['tools'])->keyBy('key');
+        $this->assertFalse($tools['google_ads']['directAvailable']);
+        $this->assertTrue($tools['microsoft_ads']['directAvailable']);
+        $this->post(route('agents.ads.start', [$this->business, 'google_ads']), [
+            'consent' => true, 'recipientIds' => [$this->business->agentHires()->sole()->uuid],
+        ])->assertSessionHasErrors('ads_access');
+        Http::assertNothingSent();
+        config([$key => (string) $this->owner->id]);
+        Http::fake($this->google());
+        $selection = $this->discover('google_ads');
+        Http::assertNotSent(fn (Request $request) => array_key_exists('test_owner_id', $request->data()));
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $selection)->assertSessionHasNoErrors();
+        config([$key => 'another-owner']);
+        $this->assertSame([], app(AgentTools::class)->forHire($this->business->agentHires()->sole(), $this->business));
+    }
+
+    public function test_a_direct_connection_cannot_use_a_reporting_client_shared_with_a_different_product(): void
+    {
+        config(['services.agent_google.client_id' => 'google-client', 'knowledge_cloud.onedrive.client_id' => 'MS-CLIENT']);
+        $this->assertFalse(DirectAdAccess::configured('google_ads'));
+        $this->assertFalse(DirectAdAccess::configured('microsoft_ads'));
+        Http::assertNothingSent();
+    }
+
+    public function test_removal_during_a_microsoft_import_stops_polling_and_downloads(): void
+    {
+        $mocks = $this->microsoft();
+        $mocks[self::MS_REPORT.'Submit'] = function () {
+            app(AgentTools::class)->disconnect($this->owner, $this->business, 'microsoft_ads');
+
+            return Http::response(['ReportRequestId' => 'old-report']);
+        };
+        Http::fake($mocks);
+        $selection = $this->discover('microsoft_ads');
+        $this->post(route('agents.ads.select', [$this->business, 'microsoft_ads']), $selection)->assertSessionHasNoErrors();
+        $hire = $this->business->agentHires()->sole();
+        $this->expectException(WorkUnavailable::class);
+        try {
+            app(DirectAdAccess::class)->export($this->business, $hire, AgentToolGrant::sole(), 'current');
+        } finally {
+            Http::assertSent(fn (Request $r) => $r->url() === self::MS_REPORT.'Submit');
+            Http::assertNotSent(fn (Request $r) => $r->url() === self::MS_REPORT.'Poll' || str_contains($r->url(), 'report.zip'));
+        }
+    }
+
+    public function test_expanded_reporting_reuses_totals_only_for_approved_hires_and_never_after_replacement(): void
+    {
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'reporting_analyst');
+        $hires = $this->business->agentHires()->orderBy('id')->get();
+        $mocks = $this->google();
+        $mocks[self::GOOGLE_TOKEN]->push(['access_token' => 'other-access', 'refresh_token' => 'other-refresh', 'scope' => self::GOOGLE]);
+        $mocks[self::GOOGLE_API.':listAccessibleCustomers'] = Http::sequence()
+            ->push(['resourceNames' => ['customers/1234567890']])->push(['resourceNames' => ['customers/9876543210']]);
+        $mocks[self::GOOGLE_API.'/9876543210/googleAds:search'] = Http::response(['results' => [['customer' => [
+            'id' => '9876543210', 'manager' => false, 'testAccount' => false, 'status' => 'ENABLED',
+        ]]]]);
+        Http::fake($mocks);
+        $access = ['insights' => true, 'insightIds' => $hires->pluck('uuid')->all()];
+        $url = route('agents.ads.select', [$this->business, 'google_ads']);
+        $this->post($url, $this->discover('google_ads', $access))->assertSessionHasNoErrors();
+        $old = AgentToolGrant::sole();
+        $reader = app(DirectAdAccess::class);
+        $csv = $reader->export($this->business, $hires[0], $old, 'same-window');
+        $this->assertSame($csv, $reader->export($this->business, $hires[1], $old, 'same-window'));
+        Http::assertSentCount(5);
+        $this->post($url, $this->discover('google_ads', $access))->assertSessionHasNoErrors();
+        $this->assertSame('9876543210', AgentToolGrant::sole()->resource_id);
+        $this->expectException(WorkUnavailable::class);
+        try {
+            $reader->export($this->business, $hires[0], $old, 'same-window');
+        } finally {
+            Http::assertSentCount(8);
+        }
+    }
+
+    public function test_consent_cannot_be_replayed_swapped_or_extended_to_a_new_hire(): void
+    {
+        Http::fake($this->microsoft());
+        $auth = $this->start('microsoft_ads');
+        $this->providerCallback('google_ads', $auth['state'])->assertForbidden();
+        $this->providerCallback('microsoft_ads', 'invalid')->assertForbidden();
+        Http::assertNothingSent();
+        $this->providerCallback('microsoft_ads', $auth['state'])->assertSessionHasNoErrors();
+        $this->providerCallback('microsoft_ads', $auth['state'])->assertForbidden();
+        $choice = $this->page()['choices'];
+        $data = ['selection' => $choice['selection'], 'resource_id' => '1234:5678'];
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $data)->assertSessionHasErrors('ads_access');
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'reporting_analyst');
+        $this->post(route('agents.ads.select', [$this->business, 'microsoft_ads']), $data)->assertSessionHasErrors('ads_access');
+        $this->assertFalse(AgentToolGrant::exists());
+        Queue::assertNothingPushed();
+    }
+
+    public function test_owner_consent_is_required_and_an_unconfigured_app_never_falls_back_to_manager_credentials(): void
+    {
+        $start = route('agents.ads.start', [$this->business, 'google_ads']);
+        $data = ['recipientIds' => [$this->business->agentHires()->sole()->uuid]];
+        $this->post($start, $data)->assertSessionHasErrors('consent');
+        $this->post($start, $data + ['consent' => true, 'write' => true])->assertSessionHasErrors('write');
+        $this->post(route('agents.ads.start', [$this->business, 'ga4']), $data)->assertNotFound();
+        $member = User::factory()->create();
+        $this->business->users()->attach($member, ['role' => 'member']);
+        $this->actingAs($member)->post($start, $data + ['consent' => true])->assertNotFound();
+        $this->actingAs($this->owner)->withSession(['impersonate_user_id' => 1])->post($start, $data + ['consent' => true])->assertForbidden();
+        session()->forget('impersonate_user_id');
+        config(['services.agent_ads.google_ads.client_secret' => null, 'googleads.mcc_refresh_token' => 'not-for-reporting']);
+        $this->post($start, $data + ['consent' => true])->assertSessionHasErrors('ads_access');
+        $this->assertFalse(collect($this->page()['tools'])->sole('key', 'google_ads')['directAvailable']);
+        Http::assertNothingSent();
+    }
+
+    #[TestWith(['google_ads'])]
+    #[TestWith(['microsoft_ads'])]
+    public function test_extra_scopes_or_changed_client_reject_the_connection(string $tool): void
+    {
+        Http::fake([($tool === 'google_ads' ? self::GOOGLE_TOKEN : self::MS_TOKEN) => Http::response([
+            'access_token' => 'private-access', 'refresh_token' => 'private-refresh',
+            'scope' => ($tool === 'google_ads' ? self::GOOGLE : self::MS).' email',
+        ])]);
+        $this->providerCallback($tool, $this->start($tool)['state'])->assertSessionHasErrors('ads_access');
+        $state = $this->start($tool)['state'];
+        config(["services.agent_ads.$tool.client_id" => 'new-id']);
+        $this->providerCallback($tool, $state)->assertSessionHasErrors('ads_access');
+        Http::assertSentCount(1);
+        $this->assertFalse(AgentToolGrant::exists());
+    }
+}

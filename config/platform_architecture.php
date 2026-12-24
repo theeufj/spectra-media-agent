@@ -7,9 +7,9 @@ return [
     |--------------------------------------------------------------------------
     |
     | These rules codify the design patterns that MUST be followed when
-    | integrating any new ad platform. All platforms use a management/MCC
-    | account pattern — Spectra owns all ad accounts and manages spend
-    | centrally. Customers never authenticate directly with ad platforms.
+    | integrating any new ad platform for campaign management. Deployment,
+    | billing and changes to ad accounts always use management credentials.
+    | Agent reporting has its own read-only boundary below.
     |
     */
 
@@ -18,11 +18,18 @@ return [
     | Authentication Model
     |--------------------------------------------------------------------------
     |
-    | Every platform uses a single management-level credential owned by
-    | Spectra. No per-customer OAuth flows. No customer-stored tokens.
+    | Every campaign integration uses a management-level credential owned
+    | by Spectra. No customer-stored tokens or customer OAuth for campaigns.
     |
     */
     'auth_model' => 'management_account',
+
+    // Owner consent only for fixed reporting queries. Never pass agent credentials
+    // to campaign services or store them on Customer or an agent's settings.
+    'agent_reporting' => [
+        'direct_providers' => ['google_ads', 'microsoft_ads'],
+        'credential_storage' => 'agent_tool_grants',
+    ],
 
     'auth_rules' => [
         // Credentials are stored at the platform level, never on the Customer model
@@ -31,10 +38,10 @@ return [
         // Token source priority: database table (encrypted) → .env fallback
         'token_source_priority' => ['database_encrypted', 'env_fallback'],
 
-        // Per-customer OAuth is explicitly prohibited
+        // Customer OAuth must never authorise campaign management.
         'per_customer_oauth' => false,
 
-        // No customer-facing "Connect Account" UI flows
+        // No customer-facing authentication for campaign execution.
         'customer_facing_oauth_ui' => false,
 
         // No per-customer token refresh jobs

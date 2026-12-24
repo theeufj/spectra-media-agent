@@ -20,9 +20,9 @@ final class AgentTools
         'search_console' => ['Google Search Console', 'See clicks, impressions and search position for one site.', ['seo_auditor']],
         'gtm' => ['Google Tag Manager', 'Inspect the published tags and triggers in one container.', ['tag_manager', 'conversion_manager']],
         'clarity' => ['Microsoft Clarity', 'Read aggregate session counts from the past 72 hours.', ['conversion_manager']],
-        'google_ads' => ['Google Ads', 'Read spend, clicks and conversions from your managed account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
-        'microsoft_ads' => ['Microsoft Advertising', 'Import daily spend, clicks and conversions from the linked account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
-        'performance' => ['Ad performance export', 'Share a daily report if your ad account is outside SiteToSpend.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
+        'google_ads' => ['Google Ads', 'Read daily spend, clicks and conversions from one ad account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
+        'microsoft_ads' => ['Microsoft Advertising', 'Read daily spend, clicks and conversions from one ad account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
+        'performance' => ['Ad performance export', 'Share a daily report if you prefer to upload your figures.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
         'hubspot' => ['HubSpot', 'Count closed-won deals without exporting contact details.', ['conversion_manager', 'reporting_analyst']],
         'events' => ['Bookings or CRM export', 'Compare anonymous booking or sale references with website events.', ['conversion_manager']],
         'competitor' => ['Competitor website', 'Choose a public page to compare with your site.', ['competitor_analyst']],
@@ -163,6 +163,10 @@ final class AgentTools
                 'resource' => $grant?->resource_name,
                 'current' => $connected && ($live || $approved->isNotEmpty()) && ! array_diff($approved->modelKeys(), $grant->hire_ids),
                 ...($key === 'hubspot' ? ['oauth' => HubSpotAccess::configured()] : []),
+                ...(in_array($key, ['google_ads', 'microsoft_ads'], true) ? [
+                    'directAvailable' => DirectAdAccess::availableTo($key, $viewer?->id),
+                    'direct' => ($grant?->credentials['direct'] ?? false) === true,
+                ] : []),
                 'account' => match ($key) {
                     'google_ads' => self::managedAccount($customer),
                     'microsoft_ads' => self::managedMicrosoftAccount($customer),
@@ -203,6 +207,10 @@ final class AgentTools
 
     private static function matchesResource(AgentToolGrant $grant, Customer $business): bool
     {
+        if (isset($grant->credentials['direct'])) {
+            return DirectAdAccess::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id);
+        }
+
         return match ($grant->tool) {
             'google_ads' => $grant->resource_id === self::managedAccount($business),
             'microsoft_ads' => $grant->resource_id === self::managedMicrosoftAccount($business),
@@ -233,7 +241,7 @@ final class AgentTools
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
             $sharing = $this->sharing($request, $business, $tool) ?: $this->confirmRecipients($request, $business, $tool);
             abort_unless($business->website && ($sharing['recipientIds'] ?? null) !== [], 404);
-            // HubSpot can rotate a refresh token. Copy only the locked, current credentials.
+            // Providers can rotate refresh tokens. Copy only the locked, current credentials.
             $saved = AgentToolGrant::forCustomer($business)->where('tool', $tool)->where('user_id', $user->id)
                 ->lockForUpdate()->first();
             if (! $saved || $input['connection'] !== $this->connectionKey($saved) || ! $this->usable($saved, $business)) {
@@ -259,8 +267,12 @@ final class AgentTools
                 throw ValidationException::withMessages([($expanded ? 'insights' : 'recipientIds') => 'Your agent list changed. Review who will have access and try again.']);
             }
             unset($credentials['insightIds'], $credentials['recipientIds']);
-            abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
-            abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
+            if (isset($credentials['direct'])) {
+                abort_unless($business->website && DirectAdAccess::matches($tool, $resourceId, $credentials, $user->id), 404);
+            } else {
+                abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
+                abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
+            }
             $ids = $recipients->modelKeys();
             if ($ids && in_array($tool, ['google_ads', 'microsoft_ads'], true)) {
                 $other = AgentToolGrant::forCustomer($business)->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->first();
@@ -271,7 +283,8 @@ final class AgentTools
             }
             $previous = AgentToolGrant::forCustomer($business)->where('tool', $tool)->first();
             if ($expectedIds !== null && ($ids !== $expectedIds || $previous?->id !== $expectedGrantId)) {
-                throw ValidationException::withMessages([($tool === 'hubspot' ? 'hubspot_access' : 'google_access') => 'Your agents or permissions changed. Review the new list before granting access.']);
+                $field = isset($credentials['direct']) ? 'ads_access' : ($tool === 'hubspot' ? 'hubspot_access' : 'google_access');
+                throw ValidationException::withMessages([$field => 'Your agents or permissions changed. Review the new list before granting access.']);
             }
             // A replacement always has a new identity. Old queued reads cannot
             // silently switch to another property or use a superseded credential.
@@ -354,13 +367,13 @@ final class AgentTools
             $grants = $this->forHire($hire, $business);
             $settings = ['invited' => true, 'url' => $business->website,
                 'tool_ids' => array_map(fn ($grant) => $grant->id, $grants)];
-            $managedAds = isset($grants['google_ads']) || isset($grants['microsoft_ads']);
-            $ads = $managedAds || isset($grants['performance']);
+            $connectedAds = isset($grants['google_ads']) || isset($grants['microsoft_ads']);
+            $ads = $connectedAds || isset($grants['performance']);
             $ready = match ($hire->role) {
                 'seo_auditor', 'tag_manager' => true,
-                'conversion_manager' => $managedAds || isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']) || isset($grants['clarity']),
+                'conversion_manager' => $connectedAds || isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']) || isset($grants['clarity']),
                 'reporting_analyst' => $ads || isset($grants['clarity']) || isset($grants['ga4']) || isset($grants['hubspot']),
-                'paid_media_manager' => $managedAds || ($ads && isset($grants['budget'])),
+                'paid_media_manager' => $connectedAds || ($ads && isset($grants['budget'])),
                 'competitor_analyst' => isset($grants['competitor']),
                 'ad_creative_producer' => isset($grants['brief']),
                 default => false,
@@ -373,9 +386,9 @@ final class AgentTools
             }
             $weekly = match ($hire->role) {
                 'seo_auditor', 'tag_manager', 'competitor_analyst' => true,
-                'conversion_manager' => $managedAds || isset($grants['ga4']) || isset($grants['hubspot']) || isset($grants['clarity']),
-                'paid_media_manager' => $managedAds,
-                'reporting_analyst' => $managedAds || isset($grants['clarity']) || isset($grants['ga4']) || isset($grants['hubspot']),
+                'conversion_manager' => $connectedAds || isset($grants['ga4']) || isset($grants['hubspot']) || isset($grants['clarity']),
+                'paid_media_manager' => $connectedAds,
+                'reporting_analyst' => $connectedAds || isset($grants['clarity']) || isset($grants['ga4']) || isset($grants['hubspot']),
                 default => false,
             };
             app(AgentHires::class)->prepareInvitation($user, $business, $hire, $settings, $ready, $weekly);

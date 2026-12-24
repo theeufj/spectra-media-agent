@@ -15,7 +15,7 @@ class ManagedAdRead
 
     public function export(Customer $business, AgentToolGrant $grant, string $period): string
     {
-        if ($grant->customer_id !== $business->id || ! match ($grant->tool) {
+        if ($grant->customer_id !== $business->id || isset($grant->credentials['direct']) || ! match ($grant->tool) {
             'microsoft_ads' => EnabledPlatform::isEnabled('microsoft') && $grant->resource_id === AgentTools::managedMicrosoftAccount($business),
             'google_ads' => $grant->resource_id === AgentTools::managedAccount($business),
             default => false,

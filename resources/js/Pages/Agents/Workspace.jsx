@@ -366,7 +366,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
         if (operator && enabled && sourceToken) return 'sources';
         if (showTools && (!business.website || choices || !tools.some((tool) => tool.current)
             || !hires.some((hire) => hire.status === 'active') || hires.some((hire) => hire.status === 'pending')
-            || errors.google_access || errors.hubspot_access || errors.recipientIds || errors.connection || errors.insights)) return 'tools';
+            || errors.google_access || errors.hubspot_access || errors.ads_access || errors.recipientIds || errors.connection || errors.insights)) return 'tools';
         return 'work';
     });
     const [chosen, setChosen] = useState(() => hires.find((hire) =>

@@ -13,7 +13,7 @@ use Carbon\CarbonImmutable;
 /** Resolve the specific resources approved for a hire; never persist raw responses in work history. */
 final class ToolReport
 {
-    public function __construct(private AgentTools $tools, private GoogleToolReader $google, private ToolInsights $insights, private SharedToolRead $shared, private ManagedAdRead $ads) {}
+    public function __construct(private AgentTools $tools, private GoogleToolReader $google, private ToolInsights $insights, private SharedToolRead $shared, private ManagedAdRead $ads, private DirectAdAccess $directAds) {}
 
     public function run(RunnableAgent $role, AgentHire $hire, AgentWorkItem $item): array
     {
@@ -124,7 +124,9 @@ final class ToolReport
                         break;
                     case 'microsoft_ads':
                     case 'google_ads':
-                        $csv = $this->ads->export($business, $grant, $period);
+                        $csv = isset($grant->credentials['direct'])
+                            ? $this->directAds->export($business, $hire, $grant, $period)
+                            : $this->ads->export($business, $grant, $period);
                         // An account-specific budget cannot be applied to two accounts,
                         // even if one provider is temporarily unavailable.
                         if ($bothAccounts || ($expanded && ! $spendRole)) {
@@ -166,7 +168,7 @@ final class ToolReport
         }
         if ($bothAccounts && $spendRole && $hasSpend) {
             $report = ['title' => $hire->role === 'paid_media_manager' ? 'Paid media performance review' : 'Weekly performance report',
-                'summary' => 'Managed accounts are shown separately. Currencies and reporting days may differ, and both providers can claim the same conversion. A single budget cannot measure pacing across two accounts.',
+                'summary' => 'Ad accounts are shown separately. Currencies and reporting days may differ, and both providers can claim the same conversion. A single budget cannot measure pacing across two accounts.',
                 'metrics' => [], 'findings' => []];
         } elseif ($analyticsOnly) {
             if (! $hasSpend && ! $hasClarity && ! isset($traffic) && ! isset($won) && empty($journey['metrics'])) {
@@ -175,7 +177,7 @@ final class ToolReport
             $report = ['title' => $hire->role === 'conversion_manager' ? 'Conversion signals' : 'Weekly performance report',
                 'summary' => $hire->role === 'conversion_manager'
                     ? 'These totals are separate signals. Sessions alone do not establish conversions. Anonymous event references are optional for matching individual bookings.'
-                    : 'Each tool counts activity independently. Ad spend and cost per conversion require a managed account or performance export.',
+                    : 'Each tool counts activity independently. Ad spend and cost per conversion require a connected ad account or performance export.',
                 'metrics' => [], 'findings' => []];
         } else {
             $report = $role->run($context, $item);

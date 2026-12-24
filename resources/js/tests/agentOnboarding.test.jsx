@@ -12,11 +12,12 @@ const post = vi.hoisted(() => vi.fn());
 const poll = vi.hoisted(() => vi.fn());
 const replaceProp = vi.hoisted(() => vi.fn());
 const remove = vi.hoisted(() => vi.fn());
+const usePage = vi.hoisted(() => vi.fn(() => ({ props: {} })));
 vi.mock('@/Layouts/AgentLayout', () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock('@inertiajs/react', () => ({
     Head: () => null,
     Link: ({ href, children }) => <a href={href}>{children}</a>,
-    usePage: () => ({ props: {} }),
+    usePage,
     router: { post, replaceProp, delete: remove },
     usePoll: poll,
     useForm: (initial) => {
@@ -726,13 +727,128 @@ describe('owner imports', () => {
         expect(post).not.toHaveBeenCalled();
     });
 
-    it('only offers verified managed ad accounts, with no account ID or credential entry', () => {
+    it.each([
+        ['google_ads', 'Google Ads', 'Google', 'Google Ads Read-only user'],
+        ['microsoft_ads', 'Microsoft Advertising', 'Microsoft', 'Microsoft Advertising Viewer'],
+    ])('explains provider permissions and lets owners choose one %s account without a manager', (key, name, provider, role) => {
+        const tools = [source(key, name, { ...expanded, directAvailable: true, account: null })];
+        const { rerender } = render(<Workspace {...props} tools={tools} />);
+        expect(screen.getByText('Read-only reporting')).toBeVisible();
+        expect(screen.queryByText('Read-only access')).toBeNull();
+        const signIn = screen.getByRole('button', { name: 'Sign in with ' + provider });
+        expect(signIn).toHaveAccessibleDescription(/may grant edit permissions.*only lists accounts and reads reports/);
+        expect(signIn).toHaveAccessibleDescription(expect.stringContaining(role));
+        expect(scope(name)).not.toBeChecked();
+        expect(screen.getByText('Reporting Analyst')).toBeVisible();
+        fireEvent.click(signIn);
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.ads.start/one,' + key, { consent: true, recipientIds: ['reporting'] }, expect.anything());
+        rerender(<Workspace {...props} tools={tools} choices={{ selection: 'once', tool: key, insights: false,
+            resources: [{ id: 'store', name: 'City Cycles · store' }, { id: 'shop', name: 'River Cycles · shop' }],
+        }} />);
+        const select = screen.getByLabelText(name + ' account');
+        expect(select).toHaveValue('');
+        expect(screen.getByRole('option', { name: 'River Cycles · shop' })).toBeInTheDocument();
+        expect(select.closest('form')).toHaveTextContent('Share reports with Reporting Analyst');
+        expect(select.closest('form')).not.toHaveTextContent(/Google grants read access|SEO Auditor/);
+        expect(screen.getByRole('button', { name: 'Share reports' })).toBeDisabled();
+        expect(screen.queryByLabelText(/Expanded read-only insights/)).toBeNull();
+        fireEvent.change(select, { target: { value: 'shop' } });
+        click('Share reports');
+        expect(post).toHaveBeenLastCalledWith('/agents.ads.select/one,' + key, { selection: 'once', resource_id: 'shop' });
+    });
+
+    it('lets owners save a direct Microsoft connection privately before any agent is assigned', () => {
+        const tools = [source('microsoft_ads', 'Microsoft Advertising', { ...unshared, directAvailable: true })];
+        const config = { ...props, tools, hires: [] };
+        const { rerender } = render(<Workspace {...config} />);
+        expect(screen.getByText(/without sharing it with any agents/)).toBeVisible();
+        expect(screen.queryByRole('checkbox')).toBeNull();
+        click('Sign in with Microsoft');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.ads.start/one,microsoft_ads', { consent: true, recipientIds: [] }, expect.anything());
+        rerender(<Workspace {...config} choices={{ selection: 'once', tool: 'microsoft_ads', resources: [{ id: '123:456', name: 'City Cycles' }] }} />);
+        expect(screen.getByText(/No agents will have access/)).toBeVisible();
+        fireEvent.change(screen.getByLabelText('Microsoft Advertising account'), { target: { value: '123:456' } });
+        click('Save connection');
+        expect(post).toHaveBeenLastCalledWith('/agents.ads.select/one,microsoft_ads', { selection: 'once', resource_id: '123:456' });
+    });
+
+    it('only includes expanded recipients after opt-in and keeps direct account replacement explicit', () => {
+        const tools = [source('google_ads', 'Google Ads', { ...expanded, direct: true, directAvailable: true, connected: true,
+            current: true, resource: 'Old store', sharedWith: ['Reporting Analyst'], connection: 'grant',
+        })];
+        const { rerender } = render(<Workspace {...props} tools={tools} />);
+        click('Manage tool access');
+        expect(screen.getByText('Connected directly · Old store')).toBeVisible();
+        fireEvent.click(scope('Google Ads'));
+        expect(screen.getByText('Share read-only data with Reporting Analyst · SEO Auditor')).toBeVisible();
+        click('Reconnect with Google');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.ads.start/one,google_ads', {
+            consent: true, insights: true, insightIds: expanded.insightIds,
+        }, expect.anything());
+        rerender(<Workspace {...props} tools={tools} choices={{ selection: 'once', tool: 'google_ads', insights: true,
+            resources: [{ id: 'new', name: 'New store' }],
+        }} />);
+        expect(screen.getByText('Share reports with Reporting Analyst · SEO Auditor')).toBeVisible();
+        expect(screen.getByText(/Saving replaces your existing Google Ads connection/)).toBeVisible();
+    });
+
+    it('explains how to share both ad platforms and requires confirmation on each one', () => {
+        const googleAds = source('google_ads', 'Google Ads', { ...expanded, direct: true, directAvailable: true,
+            current: true, resource: 'Old store', sharedWith: ['Reporting Analyst'], connection: 'grant',
+        });
+        const microsoft = source('microsoft_ads', 'Microsoft Advertising', { ...expanded, directAvailable: true });
+        const { rerender } = render(<Workspace {...props} tools={[googleAds, microsoft]} />);
+        click('Manage tool access');
+        expect(screen.getByText(/To use both, turn on Expanded read-only insights for Google Ads/)).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Sign in with Microsoft' })).toBeNull();
+        fireEvent.click(scope('Google Ads'));
+        click('Share Google Ads with agents');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.authorize/one,google_ads', {
+            connection: 'grant', consent: true, insights: true, insightIds: expanded.insightIds,
+        }, expect.anything());
+        rerender(<Workspace {...props} tools={[{ ...googleAds, insights: true }, microsoft]} />);
+        expect(screen.getByText(/To share both ad accounts/)).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Sign in with Microsoft' })).toBeDisabled();
+        fireEvent.click(scope('Microsoft Advertising'));
+        click('Sign in with Microsoft');
+        expect(post).toHaveBeenLastCalledWith('/agents.ads.start/one,microsoft_ads', {
+            consent: true, insights: true, insightIds: expanded.insightIds,
+        }, expect.anything());
+    });
+
+    it('shows the ad sign-in error even if another source is already connected', () => {
+        usePage.mockReturnValue({ props: { errors: { ads_access: 'No advertising accounts found.' } } });
+        try {
+            render(<Workspace {...props} tools={[
+                source('ga4', 'Analytics', { resource: 'Store', current: true }),
+                source('google_ads', 'Google Ads', { directAvailable: true }),
+            ]} />);
+            expect(screen.getByRole('alert')).toHaveTextContent('No advertising accounts found.');
+            expect(screen.getByRole('button', { name: 'Sign in with Google' })).toBeEnabled();
+        } finally {
+            usePage.mockReset();
+        }
+    });
+
+    it('retains the linked managed account as an optional alternative to ad sign-in', () => {
+        render(<Workspace {...props} tools={[source('google_ads', 'Google Ads', { directAvailable: true, account: '999' })]} />);
+        expect(screen.getByRole('button', { name: 'Sign in with Google' })).toBeEnabled();
+        click('Use managed account 999');
+        expect(screen.getByText(/Google Ads account 999/)).toBeVisible();
+        expect(post).not.toHaveBeenCalled();
+        click('Allow read-only import');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,google_ads', { account: '999', consent: true, recipientIds: ['reporting'] });
+    });
+
+    it('explains unavailable ad sign-in and only offers verified managed accounts when direct access is disabled', () => {
         render(<Workspace {...props} tools={[
-            source('microsoft_ads', 'Microsoft Advertising', { account: '123:456' }),
-            source('google_ads', 'Google Ads'),
+            source('microsoft_ads', 'Microsoft Advertising', { directAvailable: false, account: '123:456' }),
+            source('google_ads', 'Google Ads', { directAvailable: false, ...expanded }),
         ]} />);
         expect(screen.queryByRole('button', { name: 'Connect Google Ads' })).toBeNull();
-        expect(screen.getByText(/Ask SiteToSpend to link/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Sign in with/ })).toBeNull();
+        expect(screen.queryByRole('checkbox')).toBeNull();
+        expect(screen.getByText(/Direct sign-in for Google Ads is unavailable/)).toBeInTheDocument();
         click('Connect Microsoft Advertising');
         expect(screen.getByText(/Microsoft Advertising account 123:456/)).toBeInTheDocument();
         expect(screen.queryByRole('textbox')).toBeNull();
