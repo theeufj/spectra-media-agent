@@ -166,7 +166,8 @@ final class OneDrive implements CloudProvider
         if ($response->status() === 302) {
             // The temporary URL is already authorised. Do not forward the Graph bearer token.
             $location = $response->header('Location');
-            if (! preg_match('~^https://(?:[a-z0-9-]+\.)*(?:[a-z0-9-]+\.sharepoint\.com|files\.1drv\.com|storage\.live\.com|onedrive\.live\.com|officeapps\.live\.com)/[^\s\\\\]+$~iD', $location)) {
+            $personal = preg_match('~^https://my\.microsoftpersonalcontent\.com/[^\s\\\\]+$~iD', $location);
+            if (! $personal && ! preg_match('~^https://(?:[a-z0-9-]+\.)*(?:[a-z0-9-]+\.sharepoint\.com|files\.1drv\.com|storage\.live\.com|onedrive\.live\.com|officeapps\.live\.com)/[^\s\\\\]+$~iD', $location)) {
                 throw new CloudFailure('OneDrive returned an unrecognised download address.');
             }
             $response = ProviderHttp::get($location);
