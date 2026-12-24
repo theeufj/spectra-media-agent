@@ -116,6 +116,50 @@ class AgentHubSpotAccessTest extends TestCase
         Http::assertSent(fn (Request $r) => $r->url() === self::DEALS && $r->hasHeader('Authorization', 'Bearer fixture-access'));
     }
 
+    public function test_only_the_owner_can_connect_hubspot_with_all_agents_paused_and_no_agent_receives_access(): void
+    {
+        $this->business->agentHires()->update(['status' => 'paused']);
+        $url = route('agents.hubspot.start', $this->business);
+        $this->post($url)->assertNotFound();
+        $member = User::factory()->create();
+        $this->business->users()->attach($member, ['role' => 'member']);
+        $this->actingAs($member)->post($url, ['recipientIds' => []])->assertNotFound();
+        $this->actingAs($this->owner);
+        Http::fake([self::TOKEN => Http::response($this->tokens()), self::DEALS => Http::response(['total' => 0])]);
+        $this->get($this->callbackUrl($this->start()))->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
+        $grant = AgentToolGrant::forCustomer($this->business)->sole();
+        $this->assertSame('hubspot', $grant->tool);
+        $this->assertSame([], $grant->hire_ids);
+        $this->assertArrayNotHasKey('insights', $grant->credentials);
+        $this->assertArrayNotHasKey('recipientIds', $grant->credentials);
+        foreach ($this->business->agentHires()->get() as $hire) {
+            $this->assertSame('paused', $hire->status);
+            $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+            $this->assertFalse($hire->workItems()->exists());
+        }
+        Http::assertSentCount(2);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_an_assignment_during_hubspot_sign_in_cannot_expand_a_saved_connection_with_no_recipients(): void
+    {
+        $this->business->agentHires()->delete();
+        Http::fake([self::TOKEN => Http::response($this->tokens()), self::DEALS => Http::response(['total' => 0])]);
+        $this->get($this->callbackUrl($this->start()))->assertSessionHasNoErrors();
+        $original = AgentToolGrant::forCustomer($this->business)->sole();
+        $this->assertSame([], $original->hire_ids);
+        $state = $this->start();
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'reporting_analyst');
+        $this->get($this->callbackUrl($state))->assertSessionHasErrors('hubspot_access');
+        $this->assertTrue($original->is(AgentToolGrant::forCustomer($this->business)->sole()));
+        $this->assertSame([], $original->refresh()->hire_ids);
+        $hire = $this->business->agentHires()->sole();
+        $this->assertSame('pending', $hire->status);
+        $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+        Http::assertSentCount(2);
+        Queue::assertNothingPushed();
+    }
+
     public function test_hubspot_requires_the_recipients_shown_before_leaving_the_workspace(): void
     {
         $url = route('agents.hubspot.start', $this->business);

@@ -65,7 +65,8 @@ final class AgentGoogleAccessController extends Controller
         $request->session()->forget(self::INTENT);
         $customer = Customer::findOrFail($intent['customer_id']);
         $tool = $intent['tool'];
-        $this->tools->requireTool($user, $customer, $tool, $intent['sharing']['insights'] ?? false);
+        $this->tools->requireTool($user, $customer, $tool, $intent['sharing']['insights'] ?? false,
+            ($intent['sharing']['recipientIds'] ?? null) === []);
         $back = redirect()->route('agents.workspace', $customer);
         if (! $this->current($customer, $intent)) {
             return $back->withErrors(['google_access' => 'Your agents or sharing settings changed. Please reconnect this tool.']);
@@ -104,7 +105,8 @@ final class AgentGoogleAccessController extends Controller
         // The workspace itself remains usable when a hire or membership
         // changed while Google was listing the owner's resources.
         try {
-            $this->tools->requireTool($request->user(), $customer, $pending['tool'], $pending['sharing']['insights'] ?? false);
+            $this->tools->requireTool($request->user(), $customer, $pending['tool'], $pending['sharing']['insights'] ?? false,
+                ($pending['sharing']['recipientIds'] ?? null) === []);
         } catch (HttpException|AuthorizationException) {
             return null;
         }
@@ -132,10 +134,11 @@ final class AgentGoogleAccessController extends Controller
         if (! Cache::forget('agent-google:'.$input['selection'])) {
             return back()->withErrors(['google_access' => 'Selection expired. Please reconnect this tool.']);
         }
-        $this->tools->grant($request->user(), $customer, $tool, $resource['id'], $resource['name'],
+        $grant = $this->tools->grant($request->user(), $customer, $tool, $resource['id'], $resource['name'],
             $pending['credentials'] + ($pending['sharing'] ?? []), $pending['assignments'], $pending['grant_id']);
 
-        return redirect()->route('agents.workspace', $customer)->with('success', 'Read-only access granted.');
+        return redirect()->route('agents.workspace', $customer)->with('success', $grant->hire_ids
+            ? 'Read-only access granted.' : 'Connected to this business. No agents have access yet.');
     }
 
     private function pending(Request $request, Customer $customer, string $selection): ?array

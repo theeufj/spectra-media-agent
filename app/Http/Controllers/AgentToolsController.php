@@ -134,9 +134,17 @@ final class AgentToolsController extends Controller
                 // Google grants must go through verified resource discovery.
                 abort(404);
         }
-        $this->tools->grant($user, $customer, $tool, $id, $name, $credentials + $sharing);
+        $grant = $this->tools->grant($user, $customer, $tool, $id, $name, $credentials + $sharing);
 
-        return redirect()->route('agents.workspace', $customer)->with('success', 'Access saved for the listed agents.');
+        return redirect()->route('agents.workspace', $customer)->with('success', $grant->hire_ids
+            ? 'Access saved for the listed agents.' : 'Connected to this business. No agents have access yet.');
+    }
+
+    public function authorizeConnection(Request $request, Customer $customer, string $tool): RedirectResponse
+    {
+        $this->tools->authorizeConnection($request, $customer, $tool);
+
+        return redirect()->route('agents.workspace', $customer)->with('success', 'Read-only access saved for the listed agents.');
     }
 
     public function refresh(Request $request, Customer $customer, string $tool, AgentWork $work): RedirectResponse

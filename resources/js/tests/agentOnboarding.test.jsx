@@ -486,6 +486,93 @@ describe('owner imports', () => {
     const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
     const expanded = { insightAgents: ['SEO Auditor'], insightIds: ['reporting', 'abc'] };
     const scope = (name) => screen.getByRole('checkbox', { name: 'Expanded read-only insights for ' + name });
+    const unshared = { agents: [], recipientIds: [], insightAgents: [], insightIds: [], hasRecipients: false, sharedWith: [], canRefresh: false };
+
+    it('offers business connections without agents and saves the chosen Google property privately', () => {
+        const tools = [source('ga4', 'Google Analytics', unshared), source('hubspot', 'HubSpot', { ...unshared, oauth: true })];
+        const config = { ...props, hires: [], tools };
+        const { rerender } = render(<Workspace {...config} />);
+        expect(screen.getByText(/Connect sources now, even without active agents/)).toBeVisible();
+        expect(screen.queryByText('View reports')).toBeNull();
+        expect(screen.queryByRole('checkbox')).toBeNull();
+        click('Connect HubSpot');
+        expect(post).toHaveBeenCalledWith('/agents.hubspot.start/one', { recipientIds: [] }, expect.anything());
+        click('Choose access for Google Analytics');
+        expect(post).toHaveBeenCalledWith('/agents.google.start/one,ga4', { recipientIds: [] }, expect.anything());
+        rerender(<Workspace {...config} choices={{ selection: 'chosen', tool: 'ga4', resources: [{ id: 'properties/1', name: 'Store' }] }} />);
+        expect(screen.getByText(/Save this resource to your business/)).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Save connection' })).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('GA4 property'), { target: { value: 'properties/1' } });
+        click('Save connection');
+        expect(post).toHaveBeenCalledWith('/agents.google.select/one,ga4', { selection: 'chosen', resource_id: 'properties/1' });
+    });
+
+    it('lets an owner with only paused agents connect Clarity and does not offer to run or share it', () => {
+        const paused = { ...hire, status: 'paused' };
+        const clarity = source('clarity', 'Microsoft Clarity', unshared);
+        const gtm = source('gtm', 'Tag Manager', {
+            ...unshared, connected: true, current: true, resource: 'Site', hasRecipients: true, sharedWith: ['Tag Manager (paused)'],
+        });
+        const { rerender } = render(<Workspace {...props} hires={[paused]} tools={[clarity, gtm]} />);
+        expect(screen.getByText('Shared with Tag Manager (paused)')).toBeVisible();
+        expect(screen.getByText(/Updating this connection will remove access for Tag Manager/)).toBeVisible();
+        click('Connect Microsoft Clarity');
+        fireEvent.change(screen.getByLabelText('Project API token'), { target: { value: 'test-only' } });
+        click('Save connection');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,clarity', { consent: true, recipientIds: [], tool_token: 'test-only' });
+        rerender(<Workspace {...props} hires={[paused]} tools={[{ ...clarity, connected: true, current: true, connection: 'grant', resource: 'Store' }, gtm]} />);
+        expect(screen.getByText('Saved to this business. No agent access.')).toBeVisible();
+        expect(screen.queryByText('Refresh now')).toBeNull();
+        expect(screen.queryByText('Share with agents')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Remove Microsoft Clarity' })).toBeEnabled();
+    });
+
+    it('uses a saved connection only after the owner confirms newly eligible recipients', () => {
+        const analytics = source('ga4', 'Analytics', {
+            ...expanded, resource: 'Store', connected: true, current: false, connection: 'first', sharedWith: [], canRefresh: false,
+        });
+        render(<Workspace {...props} tools={[analytics]} />);
+        expect(screen.getByText('Share read-only data with Reporting Analyst')).toBeVisible();
+        expect(post).not.toHaveBeenCalled();
+        click('Share Analytics with agents');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.authorize/one,ga4', {
+            connection: 'first', consent: true, recipientIds: ['reporting'],
+        }, expect.anything());
+        act(() => {
+            const options = post.mock.calls[0][2];
+            options.onError({ connection: 'Review this connection again.' });
+            options.onFinish();
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent('Review this connection again.');
+    });
+
+    it('requires explicit expanded consent to share saved data with an additional agent', () => {
+        const analytics = source('ga4', 'Analytics', {
+            ...expanded, resource: 'Store', connected: true, current: true, connection: 'first', sharedWith: ['Reporting Analyst'],
+        });
+        render(<Workspace {...props} tools={[analytics]} />);
+        click('Manage tool access');
+        expect(screen.queryByText('Share with agents')).toBeNull();
+        fireEvent.click(scope('Analytics'));
+        fireEvent.change(screen.getByLabelText(/Conversion funnel/), { target: { value: 'shop' } });
+        expect(screen.getByText('Share read-only data with Reporting Analyst · SEO Auditor')).toBeVisible();
+        click('Share Analytics with agents');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.authorize/one,ga4', {
+            connection: 'first', consent: true, insights: true, insightIds: expanded.insightIds, funnel: 'shop',
+        }, expect.anything());
+    });
+
+    it('does not require expanded access to save prelinked ad accounts without recipients', () => {
+        const googleAds = source('google_ads', 'Google Ads', { ...unshared, connected: true, current: true, resource: 'Store', account: '999' });
+        const microsoft = source('microsoft_ads', 'Microsoft Advertising', { ...unshared, account: '123:456' });
+        render(<Workspace {...props} hires={[]} tools={[googleAds, microsoft]} />);
+        expect(screen.queryByText('Refresh now')).toBeNull();
+        click('Connect Microsoft Advertising');
+        click('Save connection');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,microsoft_ads', {
+            account: '123:456', consent: true, recipientIds: [],
+        });
+    });
 
     it('offers an optional aggregate funnel even without a conversion manager', () => {
         render(<Workspace {...props} tools={[source('ga4', 'Analytics', { ...expanded, resource: 'Store', current: true })]} />);
@@ -542,10 +629,14 @@ describe('owner imports', () => {
         ['gtm', 'Choose access for GTM', '/agents.google.start/one,gtm', 'GTM'],
         ['search_console', 'Choose access for Search Console', '/agents.google.start/one,search_console', 'Search Console'],
         ['hubspot', 'Connect HubSpot', '/agents.hubspot.start/one', 'HubSpot'],
-    ])('requires explicit approval before %s can be added solely for extra agents', (key, action, url, name) => {
-        render(<Workspace {...props} tools={[source(key, name, { ...expanded, agents: [], insightIds: ['abc'], oauth: true })]} />);
-        expect(screen.getByRole('button', { name: action })).toBeDisabled();
+    ])('can save %s unshared or explicitly grant expanded access', (key, action, url, name) => {
+        render(<Workspace {...props} tools={[source(key, name, { ...expanded, agents: [], recipientIds: [], insightIds: ['abc'], oauth: true })]} />);
+        expect(screen.getByRole('button', { name: action })).toBeEnabled();
         expect(screen.getByText('Share with SEO Auditor')).toBeInTheDocument();
+        click(action);
+        expect(post).toHaveBeenCalledExactlyOnceWith(url, { recipientIds: [] }, expect.anything());
+        act(() => post.mock.calls[0][2].onFinish());
+        post.mockClear();
         fireEvent.click(scope(name));
         click(action);
         expect(post).toHaveBeenCalledExactlyOnceWith(url, { insights: true, insightIds: ['abc'] }, expect.anything());

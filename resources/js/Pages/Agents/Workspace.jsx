@@ -364,7 +364,9 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
         if (operator && enabled && sourceToken) return 'sources';
-        if (showTools && (!business.website || choices || !tools.some((tool) => tool.current) || hires.some((hire) => hire.status === 'pending') || errors.google_access || errors.hubspot_access)) return 'tools';
+        if (showTools && (!business.website || choices || !tools.some((tool) => tool.current)
+            || !hires.some((hire) => hire.status === 'active') || hires.some((hire) => hire.status === 'pending')
+            || errors.google_access || errors.hubspot_access || errors.recipientIds || errors.connection || errors.insights)) return 'tools';
         return 'work';
     });
     const [chosen, setChosen] = useState(() => hires.find((hire) =>
@@ -414,7 +416,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     {connectionsUrl && <Link className={BUTTON} href={connectionsUrl}>
                         <LinkIcon className="h-4 w-4" />Connect your AI
                     </Link>}
-                    {showTools && business.website && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
+                    {showTools && business.website && (hires.length > 0 || view !== 'tools') && <button className={BUTTON} onClick={() => setView(view === 'tools' ? 'work' : 'tools')}>
                         <CircleStackIcon className="h-4 w-4" />{view === 'tools' ? 'View reports' : 'Manage tool access'}
                     </button>}
                     {studioUrl && view === 'work' && <Link className={PRIMARY} href={studioUrl}>
@@ -430,7 +432,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
             {showTools && (view === 'tools' || !business.website) ? <div className="mx-auto max-w-3xl">
-                <AgentAccess key={business.uuid} tools={tools} choices={choices} hires={active} business={business} studioUrl={studioUrl} onDone={() => setView('work')} />
+                <AgentAccess key={business.uuid} tools={tools} choices={choices} hires={active} business={business} studioUrl={studioUrl} onDone={hires.length ? () => setView('work') : null} />
             </div> : <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
                 <nav aria-label="Assigned agents" className="min-w-0 space-y-1">
                     <h2 className="mb-3 px-3 text-sm font-semibold text-slate-600">Assigned agents · {active.length}</h2>

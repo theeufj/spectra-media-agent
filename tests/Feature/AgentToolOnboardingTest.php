@@ -318,6 +318,113 @@ class AgentToolOnboardingTest extends TestCase
         $this->assertSame(1, AgentWorkItem::where('status', 'completed')->count());
     }
 
+    private function connection(string $key): array
+    {
+        $page = $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page');
+
+        return collect($page['props']['tools'])->sole('key', $key);
+    }
+
+    public function test_an_owner_can_save_clarity_without_agents_and_share_it_later_without_reentering_a_token(): void
+    {
+        $this->workspace([]);
+        Http::fake([self::CLARITY => Http::response([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '42']]]])]);
+        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $page) => $page
+            ->has('hires', 0)->has('tools', 7)->where('tools.0.key', 'ga4')
+            ->where('tools.0.recipientIds', [])->where('tools.0.connected', false));
+        $this->share('clarity', ['tool_token' => 'owner-token']);
+        $saved = AgentToolGrant::forCustomer($this->business)->sole();
+        $this->assertSame([], $saved->hire_ids);
+        $this->assertSame(['token' => 'owner-token'], $saved->credentials);
+        $this->assertStringNotContainsString('owner-token', $saved->getRawOriginal('credentials'));
+        $source = $this->connection('clarity');
+        $this->assertTrue($source['connected']);
+        $this->assertTrue($source['current']);
+        $this->assertFalse($source['canRefresh']);
+        $this->assertSame([], $source['sharedWith']);
+        $this->assertArrayNotHasKey('credentials', $source);
+        $this->post(route('agents.tools.refresh', [$this->business, 'clarity']))->assertNotFound();
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'conversion_manager');
+        $hire = $this->business->agentHires()->sole();
+        $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+        $review = $this->connection('clarity');
+        $this->assertTrue($review['connected']);
+        $this->assertFalse($review['current']);
+        $this->assertSame([$hire->uuid], $review['recipientIds']);
+        $this->assertSame($source['connection'], $review['connection']);
+        Queue::assertNothingPushed();
+
+        $url = route('agents.tools.authorize', [$this->business, 'clarity']);
+        $approval = ['consent' => true, 'connection' => $source['connection'], 'recipientIds' => [$hire->uuid]];
+        $this->post($url, ['recipientIds' => []] + $approval)->assertSessionHasErrors('recipientIds');
+        $this->post($url, ['write' => true] + $approval)->assertSessionHasErrors('write');
+        $this->post($url, ['consent' => false] + $approval)->assertSessionHasErrors('consent');
+        $this->post($url, $approval)->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
+        Http::assertSentCount(1);
+        $this->assertSame('active', $hire->refresh()->status);
+        $this->assertSame([$hire->id], AgentToolGrant::forCustomer($this->business)->sole()->hire_ids);
+        $shared = $this->connection('clarity');
+        $this->assertTrue($shared['current']);
+        $this->assertTrue($shared['canRefresh']);
+        $this->assertSame(['Conversion Manager'], $shared['sharedWith']);
+        $this->post($url, $approval)->assertSessionHasErrors('connection');
+        Queue::assertPushed(RunAgentWork::class, 1);
+        $this->assertSame('Conversion signals', $this->runHire('conversion_manager')['title']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_paused_assignments_can_neither_receive_nor_automatically_inherit_an_unshared_connection(): void
+    {
+        $this->workspace(['reporting_analyst']);
+        $hire = $this->business->agentHires()->sole();
+        $hire->status = 'paused';
+        $hire->save();
+        Http::fake([self::DEALS => Http::response(['total' => 4])]);
+        $this->share('hubspot', ['tool_token' => 'one']);
+        $source = $this->connection('hubspot');
+        $this->assertSame([], $source['recipientIds']);
+        $this->assertTrue($source['current']);
+        $this->assertFalse($source['hasRecipients']);
+        $this->assertSame('paused', $hire->refresh()->status);
+        $this->assertSame([], AgentToolGrant::forCustomer($this->business)->sole()->hire_ids);
+        $admin = User::factory()->create();
+        $admin->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+        app(\App\Services\AgentWork\AgentHires::class)->resume($admin, $this->business, $hire->id);
+        $this->assertSame('pending', $hire->refresh()->status);
+        $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+        $this->assertFalse($this->connection('hubspot')['current']);
+
+        $url = route('agents.tools.authorize', [$this->business, 'hubspot']);
+        $approval = ['connection' => $source['connection'], 'consent' => true, 'recipientIds' => [$hire->uuid]];
+        $other = User::factory()->create();
+        $this->business->users()->attach($other, ['role' => 'owner']);
+        $this->actingAs($other);
+        $this->assertNull($this->connection('hubspot')['connection']);
+        $this->post($url, $approval)->assertSessionHasErrors('connection');
+        $this->actingAs($admin)->post($url, $approval)->assertNotFound();
+        $this->actingAs($this->owner)->delete(route('agents.tools.disconnect', [$this->business, 'hubspot']))->assertSessionHasNoErrors();
+        $this->post($url, $approval)->assertSessionHasErrors('connection');
+        $this->assertFalse(AgentToolGrant::forCustomer($this->business)->exists());
+        $this->assertSame('pending', $hire->refresh()->status);
+        Queue::assertNothingPushed();
+        Http::assertSentCount(1);
+    }
+
+    public function test_both_managed_ad_sources_can_be_saved_before_a_role_is_assigned(): void
+    {
+        $this->workspace([]);
+        config(['microsoftads.manager_account_id' => '12345', 'googleads.mcc_customer_id' => '2222222222']);
+        $this->business->forceFill(['microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '7777',
+            'google_ads_customer_id' => '1234567890', 'google_ads_link_status' => 'managed', 'google_ads_customer_is_manager' => false])->save();
+        $this->share('google_ads', ['account' => '1234567890']);
+        $this->share('microsoft_ads', ['account' => '8888:7777']);
+        $this->assertSame([[], []], AgentToolGrant::forCustomer($this->business)->get()->pluck('hire_ids')->all());
+        $this->post(route('agents.tools.share', [$this->business, 'brief']), ['recipientIds' => [], 'consent' => true, 'brief' => 'Fake brief'])->assertNotFound();
+        $this->assertSame(2, AgentToolGrant::forCustomer($this->business)->count());
+        Http::assertNothingSent();
+        Queue::assertNothingPushed();
+    }
+
     public function test_admin_can_assign_conversion_manager_without_a_csv_and_only_the_owner_can_share_clarity(): void
     {
         $this->workspace(['reporting_analyst']);
