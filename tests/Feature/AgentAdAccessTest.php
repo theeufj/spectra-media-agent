@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
+use App\Models\EnabledPlatform;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
@@ -245,6 +246,50 @@ final class AgentAdAccessTest extends TestCase
         $this->assertSame([$hire->id], AgentToolGrant::sole()->hire_ids);
         $this->assertSame('active', $hire->refresh()->status);
         Http::assertSentCount(3);
+    }
+
+    #[TestWith(['google_ads', 'google'])]
+    #[TestWith(['microsoft_ads', 'microsoft'])]
+    public function test_direct_reporting_can_be_switched_independently_of_campaigns(string $tool, string $platform): void
+    {
+        $campaigns = EnabledPlatform::updateOrCreate(['slug' => $platform], ['name' => ucfirst($platform), 'is_enabled' => false]);
+        $this->assertFalse(DirectAdAccess::configured($tool));
+
+        config(["services.agent_ads.$tool.reporting_enabled" => true]);
+        Http::fake($tool === 'google_ads' ? $this->google() : $this->microsoft());
+        $selection = $this->discover($tool);
+        $this->post(route('agents.ads.select', [$this->business, $tool]), $selection)->assertSessionHasNoErrors();
+        Http::assertNotSent(fn (Request $request) => array_key_exists('reporting_enabled', $request->data()));
+        $this->assertFalse(EnabledPlatform::isEnabled($platform));
+
+        $campaigns->update(['is_enabled' => true]);
+        config(["services.agent_ads.$tool.reporting_enabled" => null]);
+        $this->assertTrue(DirectAdAccess::configured($tool));
+        config(["services.agent_ads.$tool.reporting_enabled" => false]);
+        $this->assertFalse(DirectAdAccess::configured($tool));
+        $this->assertTrue(EnabledPlatform::isEnabled($platform));
+        $this->expectException(WorkUnavailable::class);
+        app(DirectAdAccess::class)->export($this->business, $this->business->agentHires()->sole(), AgentToolGrant::sole(), 'current');
+    }
+
+    public function test_google_review_can_be_limited_to_a_single_owner_without_affecting_other_sources(): void
+    {
+        $key = 'services.agent_ads.google_ads.test_owner_id';
+        config([$key => (string) ($this->owner->id + 1)]);
+        $tools = collect($this->page()['tools'])->keyBy('key');
+        $this->assertFalse($tools['google_ads']['directAvailable']);
+        $this->assertTrue($tools['microsoft_ads']['directAvailable']);
+        $this->post(route('agents.ads.start', [$this->business, 'google_ads']), [
+            'consent' => true, 'recipientIds' => [$this->business->agentHires()->sole()->uuid],
+        ])->assertSessionHasErrors('ads_access');
+        Http::assertNothingSent();
+        config([$key => (string) $this->owner->id]);
+        Http::fake($this->google());
+        $selection = $this->discover('google_ads');
+        Http::assertNotSent(fn (Request $request) => array_key_exists('test_owner_id', $request->data()));
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $selection)->assertSessionHasNoErrors();
+        config([$key => 'another-owner']);
+        $this->assertSame([], app(AgentTools::class)->forHire($this->business->agentHires()->sole(), $this->business));
     }
 
     public function test_a_direct_connection_cannot_use_a_reporting_client_shared_with_a_different_product(): void

@@ -128,7 +128,11 @@ Invite the business with **Ad Creative Producer** selected. Once a verified owne
 
 ### Direct ad reporting setup
 
-Ad sign-in is optional per provider. Register dedicated web OAuth clients for reporting, separate from SiteToSpend login, Google tools, OneDrive and campaign management. Configure the web service, scheduler and workers together, enable the matching platform, refresh cached configuration and restart workers. No business needs to join a SiteToSpend manager account.
+Ad sign-in is optional per provider. Register dedicated web OAuth clients for reporting, separate from SiteToSpend login, Google tools, OneDrive and campaign management. Configure the web service, scheduler and workers together, refresh cached configuration and restart workers. No business needs to join a SiteToSpend manager account.
+
+Direct reporting follows the platform's campaign switch by default. Set `AGENT_GOOGLE_ADS_REPORTING_ENABLED` or `AGENT_MICROSOFT_ADS_REPORTING_ENABLED` to `true` to enable direct reporting even when campaigns are disabled. Set it to `false` to stop new connections and reads from existing direct grants, or leave it unset or `null` to follow the platform switch. These settings leave campaigns and managed accounts unchanged.
+
+During Google verification, set `AGENT_GOOGLE_ADS_TEST_OWNER_ID` to the verified test owner's numeric SiteToSpend user ID on all three services. This limits the new Google Ads sign-in and reporting to that owner. Clear the setting after approval to make the connection available to other invited owners.
 
 | Provider | Web callback | Settings |
 | --- | --- | --- |

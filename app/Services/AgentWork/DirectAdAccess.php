@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\EnabledPlatform;
 use App\Services\GoogleAds\DirectAdReporting as GoogleReports;
 use App\Services\MicrosoftAds\DirectAdReporting as MicrosoftReports;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
@@ -39,23 +40,36 @@ final class DirectAdAccess
             }
         }
 
+        if (! filter_var($client['reporting_enabled'] ?? EnabledPlatform::isEnabled($tool), FILTER_VALIDATE_BOOL)) {
+            return false;
+        }
+
         return match ($tool) {
             'google_ads' => ! in_array($client['client_id'], [
                 config('services.agent_google_login.client_id'), config('services.agent_google.client_id'), config('services.google.client_id'),
-            ], true) && EnabledPlatform::isEnabled('google'),
+            ], true),
             'microsoft_ads' => ! in_array(strtolower($client['client_id']), [
                 strtolower((string) config('microsoftads.client_id')), strtolower((string) config('knowledge_cloud.onedrive.client_id')),
             ], true)
                 && config('microsoftads.environment') === 'production'
-                && EnabledPlatform::isEnabled('microsoft') && filled(config('microsoftads.developer_token')),
+                && filled(config('microsoftads.developer_token')),
             default => false,
         };
     }
 
-    public static function matches(string $tool, string $resource, #[\SensitiveParameter] array $credentials): bool
+    /** Keep a scope under review off other owners' consent screens and scheduled reads. */
+    public static function availableTo(string $tool, ?int $ownerId): bool
+    {
+        $testOwner = config("services.agent_ads.$tool.test_owner_id");
+
+        return ($testOwner === null || $testOwner === '' || ($ownerId && (string) $testOwner === (string) $ownerId))
+            && self::configured($tool);
+    }
+
+    public static function matches(string $tool, string $resource, #[\SensitiveParameter] array $credentials, int $ownerId): bool
     {
         return ($credentials['direct'] ?? null) === true && ($credentials['account'] ?? null) === $resource
-            && self::configured($tool) && ($credentials['client_id'] ?? null) === config("services.agent_ads.$tool.client_id")
+            && self::availableTo($tool, $ownerId) && ($credentials['client_id'] ?? null) === config("services.agent_ads.$tool.client_id")
             && ($credentials['scope'] ?? null) === self::scope($tool)
             && is_string($credentials['refresh_token'] ?? null) && filled($credentials['refresh_token'])
             && preg_match($tool === 'google_ads' ? '/^\d{10}$/D' : '/^[1-9]\d{0,18}:[1-9]\d{0,18}$/D', $resource);
@@ -79,9 +93,9 @@ final class DirectAdAccess
         };
     }
 
-    public function consentUrl(string $tool, string $state, #[\SensitiveParameter] string $verifier): string
+    public function consentUrl(string $tool, string $state, #[\SensitiveParameter] string $verifier, int $ownerId): string
     {
-        if (! self::configured($tool)) {
+        if (! self::availableTo($tool, $ownerId)) {
             throw new WorkUnavailable('ads_access', 'Direct sign-in is unavailable for this source. Please contact SiteToSpend.');
         }
         $google = $tool === 'google_ads';
@@ -134,7 +148,7 @@ final class DirectAdAccess
         }
         try {
             $response = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(3)->timeout(7)
-                ->post($url, $parameters + config("services.agent_ads.$tool"));
+                ->post($url, $parameters + Arr::only(config("services.agent_ads.$tool"), ['client_id', 'client_secret']));
         } catch (\Illuminate\Http\Client\ConnectionException) {
             throw $this->unavailable();
         }
@@ -178,7 +192,7 @@ final class DirectAdAccess
         $agent = $workspace?->agentHires()->whereKey($hire->id)->where('status', 'active')->first();
         if (! $workspace || ! $agent || ! $grant->exists || $grant->isDirty()
             || ! config('agent_work.enabled') || $grant->customer_id !== $workspace->id
-            || ! self::matches($grant->tool, $grant->resource_id, $grant->credentials)
+            || ! self::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id)
             || ($agent->settings['tool_ids'][$grant->tool] ?? null) !== $grant->id
             || ! ($this->tools->forHire($agent, $workspace)[$grant->tool] ?? null)?->is($grant)) {
             throw $this->unavailable();

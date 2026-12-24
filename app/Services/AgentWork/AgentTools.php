@@ -164,7 +164,7 @@ final class AgentTools
                 'current' => $connected && ($live || $approved->isNotEmpty()) && ! array_diff($approved->modelKeys(), $grant->hire_ids),
                 ...($key === 'hubspot' ? ['oauth' => HubSpotAccess::configured()] : []),
                 ...(in_array($key, ['google_ads', 'microsoft_ads'], true) ? [
-                    'directAvailable' => DirectAdAccess::configured($key),
+                    'directAvailable' => DirectAdAccess::availableTo($key, $viewer?->id),
                     'direct' => ($grant?->credentials['direct'] ?? false) === true,
                 ] : []),
                 'account' => match ($key) {
@@ -208,7 +208,7 @@ final class AgentTools
     private static function matchesResource(AgentToolGrant $grant, Customer $business): bool
     {
         if (isset($grant->credentials['direct'])) {
-            return DirectAdAccess::matches($grant->tool, $grant->resource_id, $grant->credentials);
+            return DirectAdAccess::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id);
         }
 
         return match ($grant->tool) {
@@ -268,7 +268,7 @@ final class AgentTools
             }
             unset($credentials['insightIds'], $credentials['recipientIds']);
             if (isset($credentials['direct'])) {
-                abort_unless($business->website && DirectAdAccess::matches($tool, $resourceId, $credentials), 404);
+                abort_unless($business->website && DirectAdAccess::matches($tool, $resourceId, $credentials, $user->id), 404);
             } else {
                 abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
                 abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);

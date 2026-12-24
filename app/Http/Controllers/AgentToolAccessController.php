@@ -40,7 +40,9 @@ final class AgentToolAccessController extends Controller
         $state = ($ad ? 'agent-ads-' : 'agent-tool-').Str::random(64);
         $verifier = Str::random(64);
         try {
-            $url = ($ad ? $this->ads : $this->google)->consentUrl($tool, $state, $verifier);
+            $url = $ad
+                ? $this->ads->consentUrl($tool, $state, $verifier, $request->user()->id)
+                : $this->google->consentUrl($tool, $state, $verifier);
         } catch (WorkUnavailable $e) {
             return back()->withErrors([($ad ? 'ads_access' : 'google_access') => $e->getMessage()]);
         }
@@ -181,7 +183,7 @@ final class AgentToolAccessController extends Controller
     {
         $tool = $intent['tool'];
         $currentClient = $intent['ad']
-            ? $customer->website && DirectAdAccess::configured($tool) && config("services.agent_ads.$tool.client_id") === $intent['client_id']
+            ? $customer->website && DirectAdAccess::availableTo($tool, $intent['user_id']) && config("services.agent_ads.$tool.client_id") === $intent['client_id']
             : AgentGoogleClient::matches($intent['client_id']);
 
         return $currentClient
