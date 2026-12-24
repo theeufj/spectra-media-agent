@@ -60,6 +60,11 @@ class AgentHire extends Model
         return ($this->settings['input_mode'] ?? null) === 'connected';
     }
 
+    public function usesOwnerSetup(): bool
+    {
+        return $this->operator_managed && ($this->settings === [] || ($this->settings['invited'] ?? false));
+    }
+
     public function hasWorkAccess(): bool
     {
         return $this->operator_managed || $this->hasCurrentPayment();

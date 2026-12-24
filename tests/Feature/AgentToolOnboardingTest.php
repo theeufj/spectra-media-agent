@@ -8,6 +8,7 @@ use App\Models\AgentKnowledgeSource;
 use App\Models\AgentToolGrant;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
@@ -64,6 +65,9 @@ class AgentToolOnboardingTest extends TestCase
 
     private function share(string $tool, array $input): void
     {
+        if (empty($input['insights'])) {
+            $input['recipientIds'] = app(AgentTools::class)->recipientIds($this->business, $tool);
+        }
         $this->post(route('agents.tools.share', [$this->business, $tool]), $input + ['consent' => true])
             ->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
     }
@@ -314,6 +318,98 @@ class AgentToolOnboardingTest extends TestCase
         $this->assertSame(1, AgentWorkItem::where('status', 'completed')->count());
     }
 
+    public function test_admin_can_assign_conversion_manager_without_a_csv_and_only_the_owner_can_share_clarity(): void
+    {
+        $this->workspace(['reporting_analyst']);
+        $analyst = $this->business->agentHires()->sole();
+        $tools = app(AgentTools::class);
+        $analytics = $tools->grant($this->owner, $this->business, 'ga4', 'properties/123', 'Web', [
+            'scope' => 'https://www.googleapis.com/auth/analytics.readonly', 'refresh_token' => 'private',
+            'insights' => true, 'insightIds' => [$analyst->uuid],
+        ]);
+        $original = $analyst->workItems()->sole();
+        Http::fake([self::CLARITY => Http::response([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '42']]]])]);
+
+        $admin = User::factory()->create();
+        $admin->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+        $this->actingAs($admin)->post(route('admin.agents.assign', $this->business), ['role' => 'conversion_manager'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        // Even expanded Analytics access covers only the agents the owner saw when granting it.
+        $conversion = $this->business->agentHires()->where('role', 'conversion_manager')->sole();
+        $this->assertSame('pending', $conversion->status);
+        $this->assertFalse($conversion->workItems()->exists());
+        $this->assertSame([], $tools->forHire($conversion, $this->business));
+        $this->assertSame([$analyst->id], $analytics->refresh()->hire_ids);
+        Queue::assertPushed(RunAgentWork::class, 1);
+        $this->post(route('agents.google.start', [$this->business, 'ga4']))->assertNotFound();
+        $this->post(route('agents.tools.share', [$this->business, 'clarity']), [
+            'consent' => true, 'tool_token' => 'admin-token', 'recipientIds' => [$conversion->uuid],
+        ])->assertNotFound();
+        Http::assertNothingSent();
+
+        $this->actingAs($this->owner);
+        $this->share('clarity', ['tool_token' => 'owner-token']);
+        $this->assertSame('active', $conversion->refresh()->status);
+        $this->assertSame(['clarity'], array_keys($tools->forHire($conversion, $this->business)));
+        $report = $this->runHire('conversion_manager');
+        $this->assertSame('Conversion signals', $report['title']);
+        $this->assertSame(['Clarity sessions (72h)' => '42'], array_column($report['metrics'], 'value', 'label'));
+        $this->assertTrue($original->is($analyst->workItems()->sole()));
+        $this->assertSame('queued', $original->refresh()->status);
+        Http::assertSentCount(2);
+    }
+
+    public function test_standard_consent_cannot_include_an_assignment_added_after_the_owner_opened_the_form(): void
+    {
+        $this->workspace(['reporting_analyst']);
+        Http::fake([self::DEALS => Http::response(['total' => 0])]);
+        $page = $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page');
+        $shown = collect($page['props']['tools'])->sole('key', 'hubspot')['recipientIds'];
+        $this->assertSame([$this->business->agentHires()->sole()->uuid], $shown);
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'conversion_manager');
+        $hires = $this->business->agentHires()->orderBy('id')->get();
+        $current = $hires->pluck('uuid')->all();
+        $url = route('agents.tools.share', [$this->business, 'hubspot']);
+        $input = ['consent' => true, 'tool_token' => 'private-token'];
+        foreach ([[], ['recipientIds' => $shown], ['recipientIds' => array_reverse($current)]] as $recipients) {
+            $this->post($url, $input + $recipients)->assertSessionHasErrors('recipientIds')->assertSessionMissing('_old_input.tool_token');
+        }
+        $this->assertFalse(AgentToolGrant::forCustomer($this->business)->exists());
+        Http::assertNothingSent();
+        Queue::assertNothingPushed();
+
+        $this->post($url, $input + ['recipientIds' => $current])->assertSessionHasNoErrors();
+        $grant = AgentToolGrant::forCustomer($this->business)->sole();
+        $this->assertSame($hires->modelKeys(), $grant->hire_ids);
+        $this->assertArrayNotHasKey('recipientIds', $grant->credentials);
+        Http::assertSentCount(1);
+        Queue::assertPushed(RunAgentWork::class, 2);
+    }
+
+    public function test_standard_consent_is_rechecked_when_an_agent_is_added_during_token_validation(): void
+    {
+        $this->workspace(['reporting_analyst']);
+        $analyst = $this->business->agentHires()->sole();
+        $original = app(AgentTools::class)->grant($this->owner, $this->business, 'hubspot', 'hubspot', 'HubSpot deals', ['token' => 'original-token']);
+        Http::fake([self::DEALS => function () {
+            app(WorkspaceInvitations::class)->addAgent($this->business, 'conversion_manager');
+
+            return Http::response(['total' => 0]);
+        }]);
+
+        $this->post(route('agents.tools.share', [$this->business, 'hubspot']), [
+            'consent' => true, 'tool_token' => 'replacement-token', 'recipientIds' => [$analyst->uuid],
+        ])->assertSessionHasErrors('recipientIds')->assertSessionMissing('_old_input.tool_token');
+
+        Http::assertSentCount(1);
+        $this->assertTrue($original->is(AgentToolGrant::forCustomer($this->business)->sole()));
+        $this->assertSame([$analyst->id], $original->refresh()->hire_ids);
+        $this->assertSame('pending', $this->business->agentHires()->where('role', 'conversion_manager')->sole()->status);
+        $this->assertSame('queued', $analyst->workItems()->sole()->status);
+        Queue::assertPushed(RunAgentWork::class, 1);
+    }
+
     public function test_clarity_and_hubspot_are_validated_encrypted_and_limited_to_the_intended_agents(): void
     {
         $this->workspace(['conversion_manager', 'reporting_analyst']);
@@ -346,18 +442,19 @@ class AgentToolOnboardingTest extends TestCase
             ->where('tools.7.insightAgents', ['Reporting Analyst'])->where('tools.7.insights', false)
             ->where('tools.1.key', 'google_ads')->where('tools.1.account', null)
             ->where('tools.2.key', 'microsoft_ads')->where('tools.2.account', null));
-        $this->post(route('agents.tools.share', [$this->business, 'google_ads']), ['account' => '1234567890', 'consent' => true])->assertNotFound();
-        $this->post(route('agents.tools.share', [$this->business, 'ga4']), ['consent' => true, 'resource_id' => 'properties/123'])->assertNotFound();
+        $approval = ['consent' => true, 'recipientIds' => [$this->business->agentHires()->sole()->uuid]];
+        $this->post(route('agents.tools.share', [$this->business, 'google_ads']), $approval + ['account' => '1234567890'])->assertNotFound();
+        $this->post(route('agents.tools.share', [$this->business, 'ga4']), $approval + ['resource_id' => 'properties/123'])->assertNotFound();
         $this->post(route('agents.google.start', [$this->business, 'gtm']))->assertNotFound();
         $url = route('agents.tools.share', [$this->business, 'hubspot']);
-        $this->post($url, ['write' => true, 'consent' => true])->assertSessionHasErrors('write');
-        $this->post($url, ['tool_token' => 'secret'])->assertSessionHasErrors('consent')->assertSessionMissing('_old_input.tool_token');
+        $this->post($url, $approval + ['write' => true])->assertSessionHasErrors('write');
+        $this->post($url, ['tool_token' => 'secret', 'recipientIds' => $approval['recipientIds']])->assertSessionHasErrors('consent')->assertSessionMissing('_old_input.tool_token');
         $member = User::factory()->create();
         $this->business->users()->attach($member, ['role' => 'member']);
-        $this->actingAs($member)->post($url, ['consent' => true])->assertNotFound();
+        $this->actingAs($member)->post($url, $approval)->assertNotFound();
         $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $p) => $p->missing('tools')->where('canApprove', false));
-        $this->actingAs(User::factory()->create())->post($url, ['consent' => true])->assertNotFound();
-        $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $this->owner->id])->post($url)->assertForbidden();
+        $this->actingAs(User::factory()->create())->post($url, $approval)->assertNotFound();
+        $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $this->owner->id])->post($url, $approval)->assertForbidden();
         Http::assertNothingSent();
     }
 
@@ -365,8 +462,9 @@ class AgentToolOnboardingTest extends TestCase
     {
         $this->workspace(['conversion_manager']);
         Http::fake([self::CLARITY => Http::response(['error' => 'dont-echo-this'], 403)]);
-        $this->post(route('agents.tools.share', [$this->business, 'clarity']), ['consent' => true, 'tool_token' => 'declined'])
-            ->assertSessionHasErrors('tool_token')->assertSessionMissing('_old_input.tool_token');
+        $this->post(route('agents.tools.share', [$this->business, 'clarity']), [
+            'consent' => true, 'tool_token' => 'declined', 'recipientIds' => [$this->business->agentHires()->sole()->uuid],
+        ])->assertSessionHasErrors('tool_token')->assertSessionMissing('_old_input.tool_token');
         $this->post(route('agents.setup', $this->business), ['website' => 'https://8.8.8.8', 'timezone' => 'UTC'])
             ->assertSessionHasErrors('website');
         $this->assertSame(self::SITE, $this->business->refresh()->website);
@@ -422,16 +520,17 @@ class AgentToolOnboardingTest extends TestCase
         config(['microsoftads.manager_account_id' => '12345']);
         $this->workspace(['paid_media_manager', 'reporting_analyst']);
         $url = route('agents.tools.share', [$this->business, 'microsoft_ads']);
-        $input = ['consent' => true, 'account' => '8888:7777'];
+        $approval = ['consent' => true, 'recipientIds' => app(AgentTools::class)->recipientIds($this->business, 'microsoft_ads')];
+        $input = $approval + ['account' => '8888:7777'];
         $this->post($url, $input)->assertNotFound();
         $this->business->forceFill(['microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '12345'])->save();
         $this->assertNull(AgentTools::managedMicrosoftAccount($this->business));
         $this->business->forceFill(['microsoft_ads_account_id' => '7777', 'google_ads_customer_id' => '1234567890', 'google_ads_link_status' => 'managed', 'google_ads_customer_is_manager' => false])->save();
-        $this->post($url, ['consent' => true, 'account' => '9999:9999'])->assertNotFound();
+        $this->post($url, $approval + ['account' => '9999:9999'])->assertNotFound();
         $this->share('microsoft_ads', $input);
         $this->assertSame('8888:7777', AgentToolGrant::sole()->resource_id);
         $this->assertSame(2, $this->business->agentHires()->where('status', 'active')->where('recurrence', 'weekly')->count());
-        $this->post(route('agents.tools.share', [$this->business, 'google_ads']), ['consent' => true, 'account' => '1234567890'])->assertSessionHasErrors('account');
+        $this->post(route('agents.tools.share', [$this->business, 'google_ads']), $approval + ['account' => '1234567890'])->assertSessionHasErrors('account');
         $this->assertSame('microsoft_ads', AgentToolGrant::sole()->tool);
         $this->business->forceFill(['microsoft_ads_account_id' => '8889'])->save();
         $this->assertFalse(collect(app(AgentTools::class)->checklist($this->business))->firstWhere('key', 'microsoft_ads')['current']);

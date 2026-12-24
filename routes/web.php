@@ -98,6 +98,7 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/google/{tool}/start', [AgentGoogleAccessController::class, 'start'])->name('google.start');
         Route::post('/google/{tool}/select', [AgentGoogleAccessController::class, 'select'])->name('google.select');
         Route::post('/setup', [AgentToolsController::class, 'setup'])->name('setup');
+        Route::post('/{hire}/website', [AgentToolsController::class, 'website'])->name('website');
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
         Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
     });

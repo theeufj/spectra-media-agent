@@ -74,7 +74,11 @@ final class AgentOnboardingController extends Controller
 
         return Inertia::render('Agents/Workspace', [
             ...$access,
-            ...($operator ? ['sources' => $sources, 'sourceToken' => $secret, 'requestedWork' => $requested] : []),
+            ...($operator ? [
+                'sources' => $sources, 'sourceToken' => $secret, 'requestedWork' => $requested,
+                'ownerWorkspaceUrl' => $enabled && $customer->agent_invite_only && $user->isOwnerOf($customer)
+                    ? route('agents.workspace', $customer) : null,
+            ] : []),
             'business' => $customer->only(['uuid', 'name', 'website', 'timezone']),
             'canInvite' => $operator && ! $customer->hasAdvertising(),
             'operator' => $operator,
@@ -164,6 +168,7 @@ final class AgentOnboardingController extends Controller
                 'page_limit', 'paths', 'event_name', 'destination', 'search_console', 'rendered', 'managed_gtm', 'container_id',
             ])) : null,
             'uuid' => $hire->uuid, 'role' => $hire->role, 'name' => $this->catalogue->name($hire->role),
+            'ownerSetup' => $hire->usesOwnerSetup(),
             'status' => $hire->status, 'url' => $hire->settings['url'] ?? null, 'timezone' => $hire->timezone,
             'connected' => $hire->connected(), 'recurrence' => $hire->operator_managed ? $hire->recurrence : null,
             'weekly' => $hire->operator_managed && $hire->recurrence !== 'manual', 'nextRun' => $hire->next_run_at,

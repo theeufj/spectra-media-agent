@@ -78,6 +78,32 @@ final class AgentTools
         return $this->assignments($customer, $tool, $expanded)->orderBy('agent_hires.id')->pluck('agent_hires.id')->all();
     }
 
+    public function recipientIds(Customer $customer, string $tool): array
+    {
+        return $this->assignments($customer, $tool)->orderBy('id')->pluck('uuid')->all();
+    }
+
+    /** Direct imports and HubSpot confirm the recipients on the source screen.
+     * Google has a separate confirmation when the owner selects the resource.
+     */
+    public function confirmRecipients(Request $request, Customer $customer, string $tool): array
+    {
+        $input = $request->validate([
+            'recipientIds' => 'required|array|list|max:7',
+            'recipientIds.*' => 'uuid|distinct',
+        ], ['recipientIds.required' => 'Reload the workspace and review which agents will have access.']);
+        $this->checkRecipients($customer, $tool, $input['recipientIds']);
+
+        return $input;
+    }
+
+    private function checkRecipients(Customer $customer, string $tool, array $ids): void
+    {
+        if ($ids !== $this->recipientIds($customer, $tool)) {
+            throw ValidationException::withMessages(['recipientIds' => 'Your agent list changed. Review who will have access and try again.']);
+        }
+    }
+
     public function invitedHires(Customer $customer)
     {
         return $customer->agentHires()->where('operator_managed', true)->whereIn('status', ['pending', 'active'])
@@ -114,6 +140,7 @@ final class AgentTools
                     'funnel' => $expanded && $key === 'ga4' ? ($grant->credentials['funnel'] ?? null) : null,
                 ] : []),
                 'key' => $key, 'name' => $name, 'reason' => $reason,
+                'recipientIds' => $matching->pluck('uuid')->values(),
                 'agents' => $matching->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
                 'resource' => $grant?->resource_name,
                 'current' => $grant && $approved->isNotEmpty() && $this->validOwner($grant, $customer)
@@ -177,6 +204,10 @@ final class AgentTools
             if ($expanded) {
                 $this->checkConsent($business, $credentials['insightIds'] ?? []);
                 unset($credentials['insightIds']);
+            } elseif (isset($credentials['recipientIds'])) {
+                // An assignment may have changed during the provider check.
+                $this->checkRecipients($business, $tool, $credentials['recipientIds']);
+                unset($credentials['recipientIds']);
             }
             abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
             abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
@@ -247,6 +278,7 @@ final class AgentTools
     public function current(AgentHire $hire, Customer $business): bool
     {
         return $business->agent_invite_only && ! $business->hasAdvertising() && ! $business->is_sandbox
+            && isset($hire->settings['url'], $hire->settings['tool_ids'])
             && $hire->settings['url'] === $business->website
             && $hire->settings['tool_ids'] == array_map(fn ($grant) => $grant->id, $this->forHire($hire, $business));
     }
@@ -260,7 +292,7 @@ final class AgentTools
         $hires = $business->agentHires()->where('operator_managed', true)->whereIn('status', ['pending', 'active', 'paused'])
             ->orderBy('id')->lockForUpdate()->get();
         foreach ($hires as $hire) {
-            if ($hire->settings && empty($hire->settings['invited'])) {
+            if (! $hire->usesOwnerSetup()) {
                 continue;
             }
             $grants = $this->forHire($hire, $business);

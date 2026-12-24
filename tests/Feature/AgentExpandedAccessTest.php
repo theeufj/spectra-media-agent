@@ -61,6 +61,9 @@ final class AgentExpandedAccessTest extends TestCase
 
     private function share(string $tool, array $input): void
     {
+        if (empty($input['insights'])) {
+            $input['recipientIds'] = app(AgentTools::class)->recipientIds($this->business, $tool);
+        }
         $this->post(route('agents.tools.share', [$this->business, $tool]), $input + ['consent' => true])
             ->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
     }

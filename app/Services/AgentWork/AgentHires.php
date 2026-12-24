@@ -45,6 +45,9 @@ final class AgentHires
             if ($uuid !== $hire?->uuid || $version !== $hire?->scope_version) {
                 throw ValidationException::withMessages(['hire' => 'The assignment changed. Reload this business before saving.']);
             }
+            if ($hire?->usesOwnerSetup() || (! $hire && $business->agent_invite_only)) {
+                throw ValidationException::withMessages(['hire' => 'The business owner manages sources for this agent.']);
+            }
             if (isset($settings['monitor']) && ! MonitorSettings::matches($business, $settings['url'])) {
                 throw ValidationException::withMessages(['url' => 'Use the exact website host registered to this business.']);
             }

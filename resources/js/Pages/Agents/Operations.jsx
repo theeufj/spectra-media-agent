@@ -89,7 +89,7 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
                 onCancel={businesses.length ? () => setCreating(null) : null} />}
             {creating === 'manual' && <form className="mt-7 space-y-5 rounded-2xl border border-stone-200 bg-white p-6" onSubmit={(e) => { e.preventDefault(); post(route('admin.agents.store')); }}>
                 <h2 className="text-xl font-semibold">Create a private workspace</h2>
-                <p className="text-sm text-slate-600">Assign agents and check their work before inviting the business. No email will be sent yet.</p>
+                <p className="text-sm text-slate-600">Assign agents now and invite the owner later to connect sources. No email will be sent yet.</p>
                 <div className="grid gap-4 md:grid-cols-3">
                     <Field label="Business name" {...input('name')} />
                     <Field type="url" label="Website" placeholder="https://example.com" {...input('website')} />
@@ -121,6 +121,7 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
                             </div>
                             <span className="text-sm text-slate-600">{business.users_count} {business.users_count === 1 ? 'member' : 'members'}</span>
                             <span className="rounded-full bg-stone-100 px-3 py-1.5 text-sm font-medium">{business.active_count} active</span>
+                            {business.pending_count > 0 && <span className="text-sm font-medium text-amber-800">{business.pending_count} awaiting setup</span>}
                             <ArrowRightIcon className="h-5 w-5 text-brand-dark" />
                         </Link>
                     ))}

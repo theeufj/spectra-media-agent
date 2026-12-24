@@ -47,7 +47,7 @@ class AgentOperationsTest extends TestCase
         $this->actingAs($this->admin);
     }
 
-    public function test_an_operator_can_provision_all_seven_agents_without_a_login_integration_payment_or_ad_setup_for_the_business(): void
+    public function test_a_new_private_workspace_waits_for_the_owner_even_if_an_old_form_is_submitted(): void
     {
         $response = $this->post(route('admin.agents.store'), self::PROFILE + [
             'advertising_enabled' => true, 'google_ads_customer_id' => '1234567890', 'is_sandbox' => true,
@@ -59,6 +59,25 @@ class AgentOperationsTest extends TestCase
         $this->assertNull($business->google_ads_customer_id);
         $this->assertFalse($business->users()->exists());
         $this->assertFalse(Invitation::where('customer_id', $business->id)->exists());
+        $this->postJson(route('admin.agents.assign', $business), self::EVENTS)->assertJsonValidationErrors('hire');
+        $this->assertFalse($business->agentHires()->exists());
+        $hire = $this->assign($business, ['role' => 'conversion_manager']);
+        $this->assertSame('pending', $hire->status);
+        $this->assertFalse($hire->rules()->exists());
+        $this->get(route('admin.agents.index'))->assertInertia(fn (Assert $page) => $page
+            ->where('businesses', fn ($rows) => collect($rows)->contains(
+                fn ($row) => $row['uuid'] === $business->uuid && $row['pending_count'] === 1 && $row['active_count'] === 0
+            )));
+        $this->assertFalse($business->campaigns()->exists());
+        $this->assertFalse($business->adSpendCredit()->exists());
+        Queue::assertNothingPushed();
+        Mail::assertNothingOutgoing();
+        Http::assertNothingSent();
+    }
+
+    public function test_legacy_manual_workspaces_still_support_all_seven_roles_without_payment_or_ad_setup(): void
+    {
+        $business = Customer::factory()->createQuietly(self::PROFILE + ['advertising_enabled' => false, 'agent_invite_only' => false]);
 
         foreach ([
             self::SEO,

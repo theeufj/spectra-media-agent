@@ -30,7 +30,7 @@ const fields = {
     hubspot: ['tool_token', 'Private app token', 'password', ''],
 };
 const instructions = {
-    clarity: 'In Microsoft Clarity, open Settings → Data Export. Generate a token for this project to import aggregate metrics.',
+    clarity: <><a className="font-medium underline" href="https://clarity.microsoft.com/" target="_blank" rel="noopener noreferrer">Open Microsoft Clarity</a> as a project admin. Choose your project, then Settings → Data Export → Generate new API token. Paste the token below.</>,
     hubspot: 'Use a dedicated HubSpot token with only the crm.objects.deals.read permission.',
     events: 'Use anonymous codes only. Leave out names, emails and other personal details.',
     performance: 'Paste one row per date, including the header. Agents use your connected ad account first.',
@@ -185,7 +185,7 @@ function Source({ business, tool, choices, connectedAds }) {
     const [funnel, setFunnel] = useState((selecting ? choices.funnel : approved && tool.funnel) || '');
     const permissions = canExpand && expanded ? {
         insights: true, insightIds: tool.insightIds, ...(key === 'ga4' && funnel ? { funnel } : {}),
-    } : {};
+    } : isGoogle ? {} : { recipientIds: tool.recipientIds };
     const adImport = ads.includes(key);
     const otherAd = adImport && connectedAds.find((ad) => ad.key !== key);
     const dual = !!(canExpand && otherAd?.insights);
@@ -300,12 +300,27 @@ function Source({ business, tool, choices, connectedAds }) {
 }
 
 const needs = {
-    conversion_manager: 'Connect Analytics, HubSpot or Clarity, or share expanded insights from a managed ad account.',
+    conversion_manager: 'Connect Google Analytics, Microsoft Clarity or HubSpot. One is enough to start.',
     reporting_analyst: 'Connect Analytics, HubSpot or an ad account, or share expanded insights from Clarity.',
     paid_media_manager: 'Connect a managed ad account or add a daily report and budget.',
     competitor_analyst: 'Choose a suggested competitor or enter a page to compare.',
     ad_creative_producer: 'Import and approve a brief from your website.',
 };
+
+function WebsiteSource({ business, hire }) {
+    const { post, processing, errors } = useForm({ website: business.website, consent: true });
+    return <li className="flex flex-wrap items-center justify-between gap-3 py-5">
+        <div className="min-w-0 flex-1 basis-60">
+            <h3 className="font-semibold">{hire.name}</h3>
+            <p className="mt-1 break-words text-sm text-slate-600">Run weekly public checks on {business.website}.</p>
+            {errors.website && <p role="alert" className="mt-2 text-sm text-red-800">{errors.website}</p>}
+        </div>
+        <button className={button} disabled={processing} aria-label={'Use website for ' + hire.name}
+            onClick={() => post(route('agents.website', [business.uuid, hire.uuid]))}>
+            {processing ? 'Connecting…' : 'Use website'}
+        </button>
+    </li>;
+}
 
 export default function AgentAccess({ business, tools, choices, hires, studioUrl, onDone }) {
     const { errors = {} } = usePage().props;
@@ -314,20 +329,23 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
     if (!business.website) return <><ConfirmWebsite business={business} hires={hires} />{studio}</>;
 
     const pending = hires.filter((hire) => hire.status === 'pending' && needs[hire.role]);
+    const websiteChecks = hires.filter((hire) => hire.ownerSetup && hire.status === 'pending' && ['seo_auditor', 'tag_manager'].includes(hire.role));
+    const needsConversion = pending.some((hire) => hire.role === 'conversion_manager');
     const imports = tools.filter(({ key }) => !manual.includes(key) && !web[key]);
     const connectedAds = imports.filter((tool) => ads.includes(tool.key) && (tool.resource || tool.current));
     const adAccess = connectedAds.map((ad) => [ad.key, ad.current, ad.insights]);
     const priority = (tool) => {
         if (tool.key === choices?.tool) return 0;
-        if (tool.resource) return 1;
-        return ads.includes(tool.key) && !tool.account ? 3 : 2;
+        if (needsConversion && ['ga4', 'clarity', 'hubspot'].includes(tool.key)) return 1;
+        if (tool.resource) return 2;
+        return ads.includes(tool.key) && !tool.account ? 4 : 3;
     };
     imports.sort((first, second) => priority(first) - priority(second));
     const suggestions = tools.filter(({ key }) => web[key]);
     const extras = tools.filter(({ key }) => manual.includes(key));
     // Discard unsubmitted choices if the recipients or available permissions change.
     const accessKey = (tool) => [
-        business.uuid, tool.key, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.account,
+        business.uuid, tool.key, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.recipientIds, tool.account,
         choices?.tool === tool.key && choices.selection, [...ads, 'performance', 'budget'].includes(tool.key) && adAccess,
     ].join(':');
     const list = (sources) => <ul className="divide-y divide-stone-200">{sources.map((tool) =>
@@ -342,8 +360,11 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
                 </span>
             </div>
             <p className="mt-2 text-sm leading-6 text-slate-600">Choose the sources your agents can read. Expanded insights let agents use data from multiple sources in reports and include any additional agents listed beside the option. AI apps already connected to those agents can read their new reports. You can remove access anytime. Live changes need separate approval.</p>
-            {pending.length > 0 && <details className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
-                <summary className="cursor-pointer font-semibold">{pending.length === 1 ? '1 agent needs input' : pending.length + ' agents need input'}</summary>
+            {pending.length === 1 && <p className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
+                <strong>{pending[0].name}</strong> · {needs[pending[0].role]}
+            </p>}
+            {pending.length > 1 && <details className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
+                <summary className="cursor-pointer font-semibold">{pending.length} agents need input</summary>
                 <ul className="mt-3 space-y-2">{pending.map((hire) =>
                     <li key={hire.uuid}><strong>{hire.name}</strong> · {needs[hire.role]}</li>)}</ul>
             </details>}
@@ -352,11 +373,14 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
                 Workspace members and authorised SiteToSpend administrators can view reports. Removing access stops future checks with that tool and keeps past reports.{' '}
                 <a className="font-medium underline" href={route('privacy') + '#google-data'} target="_blank" rel="noopener noreferrer">How we use Google data</a>
             </p>}
-            {[errors.google_access, errors.hubspot_access].filter(Boolean).map((error) =>
+            {[errors.google_access, errors.hubspot_access, errors.recipientIds].filter(Boolean).map((error) =>
                 <p key={error} role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{error}</p>)}
             {imports.some((tool) => tool.current) && <p className="mt-3 text-sm text-slate-600">
                 <strong>Refresh now</strong> requests a new run for each active agent using that source. Agents can reuse expanded summaries for up to 30 minutes for Clarity and five minutes for other tools.
             </p>}
+            {!!websiteChecks.length && !choices && <ul className="divide-y divide-stone-200">
+                {websiteChecks.map((hire) => <WebsiteSource key={hire.uuid} hire={hire} business={business} />)}
+            </ul>}
             {imports.length > 0 && list(imports)}
         </section>
         {(suggestions.length > 0 || studio) && <section className={panel}>

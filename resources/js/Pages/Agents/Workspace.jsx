@@ -42,12 +42,46 @@ function AgentIcon({ role }) {
     return <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-brand-darker"><Icon className="h-5 w-5" aria-hidden="true" /></span>;
 }
 
+function AssignAgent({ business, roles, onAssigned }) {
+    const [saving, setSaving] = useState(null);
+    const [error, setError] = useState('');
+    function assign(role) {
+        if (saving) return;
+        setSaving(role);
+        setError('');
+        router.post(route('admin.agents.assign', business.uuid), { role }, {
+            onSuccess: () => onAssigned(role),
+            onError: (errors) => setError(Object.values(errors)[0] || 'Could not assign this agent. Try again.'),
+            onFinish: () => setSaving(null),
+        });
+    }
+    return <section>
+        <h2 className="text-2xl font-semibold tracking-tight">Assign an agent</h2>
+        <p className="mt-2 text-sm leading-6 text-slate-600">Choose an agent. The business owner connects its sources in their workspace.</p>
+        {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            {roles.map((role) => <button key={role.key} type="button" onClick={() => assign(role.key)}
+                aria-label={'Assign ' + role.name} disabled={!!saving}
+                className="flex flex-col items-start rounded-xl border border-stone-200 bg-white p-5 text-left hover:border-brand-dark hover:shadow-sm disabled:opacity-60">
+                <span className="flex w-full items-center justify-between gap-3">
+                    <AgentIcon role={role.key} />
+                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-brand-darker">
+                        {saving === role.key ? 'Assigning…' : <><PlusIcon aria-hidden="true" className="h-4 w-4" />Assign</>}
+                    </span>
+                </span>
+                <span className="mt-3 font-semibold">{role.name}</span>
+                <span className="mt-1 text-sm leading-6 text-slate-600">{role.description}</span>
+            </button>)}
+        </div>
+    </section>;
+}
+
 function Access({ business, contacts, invitations, enabled }) {
     const { data, setData, post, processing, errors, reset } = useForm({ email: '' });
     return (
         <section className={PANEL}>
             <h2 className="text-xl font-semibold tracking-tight">Business access</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">Invite an owner to view all reports for {business.name} and respond to approval requests. Only your team can assign or run agents.</p>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Invite an owner to connect sources, view reports and respond to approval requests for {business.name}.</p>
             {enabled && <form className="my-6 grid items-start gap-3 sm:grid-cols-[1fr_auto]" onSubmit={(e) => {
                 e.preventDefault();
                 post(route('admin.agents.invite', business.uuid), { preserveScroll: true, onSuccess: () => reset() });
@@ -193,7 +227,7 @@ function Request({ item, timezone, canApprove, busy, post, inspecting }) {
     </div>;
 }
 
-function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources }) {
+function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources, ownerWorkspaceUrl, onConnect }) {
     const [selected, select] = useState(requestedWork);
     const reportRef = useRef(null);
     const activityRef = useRef(null);
@@ -207,6 +241,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     const [error, setError] = useState('');
     const [periodEnd, setPeriodEnd] = useState('');
     const current = hire.items[0];
+    const awaitingOwner = hire.ownerSetup && hire.status === 'pending';
     const pending = hire.items.filter(waiting);
     const report = hire.items.find((item) => item.uuid === selected && item.report) || hire.items.find((item) => item.report);
     const inputs = operator && hire.connected ? sources.filter((source) => hire.settings.source_ids?.includes(source.uuid)) : [];
@@ -237,9 +272,13 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
             <section className={PANEL}>
                 <div className="flex flex-wrap items-center gap-3">
                     <h2 className="mr-auto text-2xl font-semibold tracking-tight">{hire.name}</h2>
-                    <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + (hire.status === 'active' ? 'bg-emerald-50 text-emerald-800' : 'bg-stone-100 text-stone-700')}>{LABELS[hire.status]}</span>
+                    <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + (hire.status === 'active' ? 'bg-emerald-50 text-emerald-800' : 'bg-stone-100 text-stone-700')}>{awaitingOwner ? 'Awaiting setup' : LABELS[hire.status]}</span>
                 </div>
-                <p className="mt-2 break-all text-sm text-slate-600">{hire.url}</p>
+                {awaitingOwner ? <div className="mt-3 space-y-3 text-sm text-slate-600">
+                    <p>{onConnect ? 'Connect a source to start this agent.' : 'Waiting for the business owner to connect sources.'}</p>
+                    {onConnect && <button className={PRIMARY} onClick={onConnect}>Connect sources</button>}
+                    {ownerWorkspaceUrl && <Link href={ownerWorkspaceUrl} className={BUTTON}>Open owner workspace</Link>}
+                </div> : <p className="mt-2 break-all text-sm text-slate-600">{hire.url}</p>}
                 {hire.monitored && hire.monitorScope && <p className="mt-2 break-words text-sm text-slate-600">
                     Up to {hire.monitorScope.page_limit} pages · {hire.monitorScope.paths?.split('\n').join(', ') || 'Starting page only'}
                     {hire.monitorScope.event_name && ' · ' + hire.monitorScope.event_name + ' → ' + hire.monitorScope.destination}
@@ -267,7 +306,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                             })}>
                             {mode === 'approval' ? 'Request approval · ' + TITLES[action] : hire.monitored && action === 'recheck' ? 'Recheck pages' : RUN[action]}
                         </button>)}
-                    {enabled && business.website && <button className={BUTTON} disabled={busy} onClick={onEdit}>Edit assignment</button>}
+                    {enabled && business.website && !hire.ownerSetup && <button className={BUTTON} disabled={busy} onClick={onEdit}>Edit assignment</button>}
                     {hire.managed && hire.status !== 'pending' && (enabled || hire.status === 'active') && <button className={BUTTON} disabled={busy}
                         onClick={() => transition(hire.status === 'active' ? 'pause' : 'resume')}>{hire.status === 'active' ? 'Pause' : 'Resume'}</button>}
                     {hire.managed && !confirm && <button className="min-h-10 px-3 text-sm font-semibold text-red-700" disabled={busy} onClick={() => setConfirm(true)}>End assignment</button>}
@@ -292,7 +331,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
             </ChangeReview>}
             {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove}
                 reportRef={reportRef} onBack={() => reveal(activityRef.current)} />}
-            {!current && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
+            {!current && !awaitingOwner && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
                 {operator ? 'No runs yet. Use an enabled action above or wait for the next scheduled check.' : 'No reports yet. Your team will share results here after the first run.'}
             </p>}
             {!!hire.items.length && <section className={PANEL}>
@@ -320,7 +359,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl, connectionsUrl }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl, connectionsUrl, ownerWorkspaceUrl }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -335,6 +374,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
     const selected = hires.find((hire) => hire.uuid === chosen) || active.find((hire) => hire.role === chosen) || active[0] || archived[0];
     const available = roles.filter((role) => !active.some((hire) => hire.role === role.key));
     const editRole = roles.find((role) => role.key === chosen);
+    const manualHire = active.find((hire) => hire.role === chosen && !hire.ownerSetup);
     const updating = hires.some((hire) => hire.items.some(running)) ? 4500
         : hires.some((hire) => hire.items.some((item) => item.status === 'waiting_for_data')) ? 60000 : null;
     const pick = (id) => { setChosen(id); setView('work'); };
@@ -382,9 +422,9 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     </Link>}
                 </div>}
                 {operator && <div className="flex flex-wrap gap-2">
-                    {enabled && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
+                    {enabled && (sources.length > 0 || active.some((hire) => !hire.ownerSetup)) && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
                     {canInvite && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
-                    {enabled && !!business.website && !!available.length && !!selected && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
+                    {enabled && !!available.length && !showRoles && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
                 </div>}
             </header>
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
@@ -400,25 +440,15 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                 </nav>
                 <div className="min-w-0">
                     {view !== 'work' && <button onClick={() => setView('work')} className="mb-4 text-sm font-semibold text-brand-darker hover:underline">← Back to workspace</button>}
-                    {showRoles && <section>
-                        <h2 className="text-2xl font-semibold tracking-tight">Assign an agent</h2>
-                        <p className="mt-2 text-sm leading-6 text-slate-600">Choose a role, add the source material and set permissions. You can run a check before inviting the business.</p>
-                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                            {available.map((role) => <button key={role.key} type="button" onClick={() => edit(role.key)}
-                                className="rounded-xl border border-stone-200 bg-white p-5 text-left hover:border-brand-dark hover:shadow-sm">
-                                <AgentIcon role={role.key} />
-                                <h3 className="mt-3 font-semibold">{role.name}</h3>
-                                <p className="mt-1 text-sm leading-6 text-slate-600">{role.description}</p>
-                            </button>)}
-                        </div>
-                    </section>}
-                    {view === 'edit' && editRole && <AssignmentForm key={business.uuid + chosen} business={business} role={editRole}
-                        sources={sources} hire={active.find((hire) => hire.role === chosen)} onClose={() => pick(chosen)} />}
+                    {showRoles && <AssignAgent business={business} roles={available} onAssigned={pick} />}
+                    {view === 'edit' && editRole && manualHire && <AssignmentForm key={business.uuid + chosen} business={business} role={editRole}
+                        sources={sources} hire={manualHire} onClose={() => pick(chosen)} />}
                     {view === 'sources' && operator && enabled && <DataSources key={business.uuid} business={business} sources={sources} sourceToken={sourceToken} />}
                     {view === 'access' && operator && canInvite && <Access business={business} invitations={invitations} contacts={contacts} enabled={enabled} />}
                     {!showRoles && view === 'work' && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
                         enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={requestedWork}
-                        sources={sources} onEdit={() => edit(selected.role)} /> :
+                        sources={sources} onEdit={() => edit(selected.role)} ownerWorkspaceUrl={ownerWorkspaceUrl}
+                        onConnect={showTools ? () => setView('tools') : null} /> :
                         <p className={PANEL}>Your team will add your agents here. You can sign out and return any time.</p>)}
                 </div>
             </div>}

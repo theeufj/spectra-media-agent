@@ -26,19 +26,50 @@ final class WorkspaceInvitations
             $business->save();
 
             foreach ($roles as $role) {
-                // Pending only. No targets, permissions, schedules or billing records.
-                $hire = new AgentHire;
-                $hire->role = $role;
-                $hire->operator_managed = true;
-                $hire->timezone = $business->timezone;
-                $hire->recurrence = 'manual';
-                $hire->settings = [];
-                $business->agentHires()->save($hire);
+                $this->pending($business, $role);
             }
             $this->issue($business, $email);
 
             return $business;
         });
+    }
+
+    /** Add a role without issuing another invitation or extending any existing grants. */
+    public function addAgent(Customer $customer, string $role): void
+    {
+        $this->catalogue->role($role);
+        DB::transaction(function () use ($customer, $role) {
+            // Serialise with owner setup, tool consent and other assignments.
+            $business = Customer::agentBusinesses()->lockForUpdate()->findOrFail($customer->id);
+            $this->catalogue->requireEnabled($business->id);
+            if ($business->agentHires()->where('role', $role)->where('status', '!=', 'cancelled')->exists()) {
+                throw ValidationException::withMessages(['role' => 'This agent is already assigned. Reload the workspace.']);
+            }
+
+            if (! $business->agent_invite_only) {
+                // An unused private workspace can start the current invitation flow.
+                // Never change sign-in for an existing member or outstanding invitation.
+                if ($business->users()->exists() || $business->agentHires()->exists() || Invitation::where('customer_id', $business->id)->exists()) {
+                    throw ValidationException::withMessages(['role' => 'This older workspace does not support owner connections.']);
+                }
+                $business->agent_invite_only = true;
+                $business->save();
+            }
+            $this->pending($business, $role);
+        });
+    }
+
+    private function pending(Customer $business, string $role): void
+    {
+        $hire = new AgentHire;
+        $hire->role = $role;
+        $hire->operator_managed = true;
+        $hire->timezone = $business->timezone ?: 'UTC';
+        $hire->recurrence = 'manual';
+        $hire->settings = $business->website
+            ? ['invited' => true, 'url' => $business->website, 'tool_ids' => []]
+            : [];
+        $business->agentHires()->save($hire);
     }
 
     public function send(Customer $customer, string $email): void

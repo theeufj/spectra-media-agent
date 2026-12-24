@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RunAgentWork;
 use App\Mail\AgentWorkspaceInvitation;
 use App\Models\Customer;
 use App\Models\Invitation;
@@ -112,6 +113,84 @@ class AgentBusinessInvitationTest extends TestCase
         $this->assertNotSame(WorkspaceInvitations::digest(basename($messages->first()->acceptUrl)), $invite->token);
         $this->assertSame(WorkspaceInvitations::digest(basename($messages->last()->acceptUrl)), $invite->token);
         Queue::assertNothingPushed();
+    }
+
+    public function test_adding_any_role_needs_only_the_role_and_leaves_all_access_and_work_pending(): void
+    {
+        $business = Customer::factory()->createQuietly(['agent_invite_only' => true, 'advertising_enabled' => false, 'website' => 'https://1.1.1.1']);
+        $owner = User::factory()->create();
+        $business->users()->attach($owner, ['role' => 'owner']);
+        $assign = route('admin.agents.assign', $business);
+        foreach (app(AgentCatalogue::class)->options() as $role) {
+            $this->post($assign, ['role' => $role['key']])->assertSessionHasNoErrors()
+                ->assertRedirect(route('admin.agents.show', $business));
+            $hire = $business->agentHires()->where('role', $role['key'])->sole();
+            $this->assertTrue($hire->usesOwnerSetup());
+            $this->assertSame('pending', $hire->status);
+            $this->assertSame('manual', $hire->recurrence);
+            $this->assertNull($hire->next_run_at);
+            $this->assertSame([], $hire->settings['tool_ids']);
+            $this->assertFalse($hire->rules()->exists());
+            $this->assertFalse($hire->workItems()->exists());
+        }
+        $this->postJson($assign, ['role' => 'unknown'])->assertJsonValidationErrors('role');
+        $this->postJson($assign, ['role' => 'conversion_manager'])->assertJsonValidationErrors('role');
+        $this->get(route('admin.agents.show', $business))->assertInertia(fn (Assert $page) => $page
+            ->has('hires', 7)->where('hires.0.ownerSetup', true)->where('ownerWorkspaceUrl', null)->missing('tools'));
+        $this->actingAs($owner)->post($assign, ['role' => 'conversion_manager'])->assertForbidden();
+        $this->get(route('agents.workspace', $business))->assertInertia(fn (Assert $page) => $page
+            ->has('tools')->where('studioUrl', route('agents.studio.index', $business))->missing('hires.0.settings'));
+        Mail::assertNothingOutgoing();
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_an_assignment_before_website_confirmation_uses_the_existing_invitation(): void
+    {
+        $business = app(WorkspaceInvitations::class)->create(self::EMAIL, ['reporting_analyst']);
+        $invite = Invitation::where('customer_id', $business->id)->sole();
+        $this->post(route('admin.agents.assign', $business), ['role' => 'seo_auditor'])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame($invite->token, $invite->refresh()->token);
+        Mail::assertSentCount(1);
+        Queue::assertNothingPushed();
+        $owner = User::factory()->create(['email' => self::EMAIL]);
+        $business->users()->attach($owner, ['role' => 'owner']);
+        $this->actingAs($owner)->post(route('agents.setup', $business), ['website' => 'https://1.1.1.1', 'timezone' => 'UTC'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame('active', $business->agentHires()->where('role', 'seo_auditor')->sole()->status);
+        $this->assertSame('pending', $business->agentHires()->where('role', 'reporting_analyst')->sole()->status);
+        Queue::assertPushed(RunAgentWork::class, 1);
+    }
+
+    public function test_only_the_owner_can_start_a_new_public_check_using_the_existing_website(): void
+    {
+        $business = Customer::factory()->createQuietly(['agent_invite_only' => true, 'advertising_enabled' => false, 'website' => 'https://1.1.1.1']);
+        $owner = User::factory()->create();
+        $business->users()->attach($owner, ['role' => 'owner']);
+        foreach (['seo_auditor', 'tag_manager', 'conversion_manager'] as $role) {
+            $this->post(route('admin.agents.assign', $business), compact('role'))->assertSessionHasNoErrors();
+        }
+        $hires = $business->agentHires()->get()->keyBy('role');
+        $tag = $hires['tag_manager'];
+        $url = route('agents.website', [$business, $tag]);
+        $data = ['consent' => true, 'website' => $business->website];
+        $this->post($url, $data)->assertNotFound();
+        $this->postJson(route('admin.agents.assign', $business), [
+            'hire' => $tag->uuid, 'version' => $tag->scope_version, 'role' => $tag->role,
+            'url' => $business->website, 'actions' => ['inspect' => 'automatic'],
+        ])->assertJsonValidationErrors('hire');
+        $this->actingAs($owner)->postJson($url, [])->assertJsonValidationErrors('consent');
+        $this->postJson($url, ['website' => 'https://8.8.8.8'] + $data)->assertJsonValidationErrors('website');
+        $this->post(route('agents.website', [$business, $hires['conversion_manager']]), $data)->assertNotFound();
+        Queue::assertNothingPushed();
+
+        $this->from(route('admin.agents.show', $business))->post($url, $data)
+            ->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $business));
+        $this->assertSame('active', $tag->refresh()->status);
+        $this->assertSame('inspect', $tag->rules()->sole()->action);
+        $this->assertSame('pending', $hires['seo_auditor']->refresh()->status);
+        $this->post($url, $data)->assertNotFound();
+        Queue::assertPushed(RunAgentWork::class, 1);
     }
 
     public function test_invalid_or_unprivileged_invitations_do_not_create_drafts_or_send_mail(): void
