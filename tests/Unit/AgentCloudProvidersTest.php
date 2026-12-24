@@ -121,6 +121,21 @@ final class AgentCloudProvidersTest extends TestCase
         Http::assertNotSent(fn (Request $r) => $r->method() !== 'GET');
     }
 
+    public function test_onedrive_reads_personal_files_without_sending_graph_credentials_to_the_download_host(): void
+    {
+        $location = 'https://my.microsoftpersonalcontent.com/download?signature=private';
+        Http::fake(['*' => Http::sequence()
+            ->push(['id' => 'document', 'file' => [], 'name' => 'Handbook.txt'])
+            ->push('', 302, ['Location' => $location])
+            ->push('Sample guidance')]);
+
+        $file = (new OneDrive)->download(self::CREDENTIALS, 'document');
+
+        $this->assertSame(['filename' => 'Handbook.txt', 'bytes' => 'Sample guidance'], $file);
+        Http::assertSent(fn (Request $r) => $r->url() === $location && $r->method() === 'GET' && ! $r->hasHeader('Authorization'));
+        Http::assertSentCount(3);
+    }
+
     public function test_onedrive_search_keeps_the_filter_inside_the_query_and_accepts_only_graph_continuations(): void
     {
         Http::fake(['*' => Http::response(['value' => [],
@@ -151,6 +166,10 @@ final class AgentCloudProvidersTest extends TestCase
     {
         return [
             ['https://site.sharepoint.com.elsewhere.invalid/path'],
+            ['https://my.microsoftpersonalcontent.com.elsewhere.invalid/path'],
+            ['https://other.my.microsoftpersonalcontent.com/path'],
+            ['https://my.microsoftpersonalcontent.com@elsewhere.invalid/path'],
+            ['http://my.microsoftpersonalcontent.com/path'],
             ['https://site.sharepoint.com:8888/path'],
             ['https://site.sharepoint.com@elsewhere.invalid/path'],
             ['http://site.sharepoint.com/path'],
