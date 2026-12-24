@@ -481,7 +481,7 @@ describe('business tool permissions', () => {
 });
 
 describe('owner imports', () => {
-    const source = (key, name, extra = {}) => ({ key, name, agents: ['Reporting Analyst'], ...extra });
+    const source = (key, name, extra = {}) => ({ key, name, agents: ['Reporting Analyst'], recipientIds: ['reporting'], ...extra });
     const props = { business, canApprove: true, enabled: true, hires: [hire] };
     const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
     const expanded = { insightAgents: ['SEO Auditor'], insightIds: ['reporting', 'abc'] };
@@ -606,7 +606,7 @@ describe('owner imports', () => {
         expect(screen.getByText('Manual inputs and exports').closest('details')).not.toHaveAttribute('open');
         expect(screen.queryByLabelText(/Private app token/)).toBeNull();
         click('Connect HubSpot');
-        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.hubspot.start/one', {}, expect.anything());
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.hubspot.start/one', { recipientIds: ['reporting'] }, expect.anything());
     });
 
     it.each([
@@ -620,7 +620,19 @@ describe('owner imports', () => {
         fireEvent.change(token, { target: { value: 'test-only' } });
         expect(post).not.toHaveBeenCalled();
         click('Allow read-only import');
-        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,' + key, { consent: true, tool_token: 'test-only' });
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,' + key, { consent: true, recipientIds: ['reporting'], tool_token: 'test-only' });
+    });
+
+    it('clears an open confirmation when a new agent would receive the data', () => {
+        const hubspot = source('hubspot', 'HubSpot');
+        const { rerender } = render(<Workspace {...props} tools={[hubspot]} />);
+        click('Connect HubSpot');
+        fireEvent.change(screen.getByLabelText('Private app token'), { target: { value: 'test-only' } });
+        rerender(<Workspace {...props} tools={[{
+            ...hubspot, agents: ['Reporting Analyst', 'Conversion Manager'], recipientIds: ['reporting', 'conversion'],
+        }]} />);
+        expect(screen.queryByLabelText('Private app token')).toBeNull();
+        expect(post).not.toHaveBeenCalled();
     });
 
     it('only offers verified managed ad accounts, with no account ID or credential entry', () => {
@@ -635,7 +647,7 @@ describe('owner imports', () => {
         expect(screen.queryByRole('textbox')).toBeNull();
         expect(post).not.toHaveBeenCalled();
         click('Allow read-only import');
-        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,microsoft_ads', { account: '123:456', consent: true });
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,microsoft_ads', { account: '123:456', consent: true, recipientIds: ['reporting'] });
     });
 
     it('refreshes standard access without resending a grant or allowing two ad imports', () => {
@@ -684,7 +696,7 @@ describe('owner imports', () => {
         expect(screen.getByLabelText('Competitor page')).toHaveValue(url);
         expect(post).not.toHaveBeenCalled();
         click('Compare this page');
-        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,competitor', { competitor_url: url, consent: true });
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,competitor', { competitor_url: url, consent: true, recipientIds: ['reporting'] });
     });
 
     it('keeps manual entry available when no sites have matching terms', async () => {
@@ -704,7 +716,7 @@ describe('owner imports', () => {
         fireEvent.change(screen.getByLabelText('Competitor page'), { target: { value: url } });
         click('Compare this page');
         expect(fetchJson).not.toHaveBeenCalled();
-        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,competitor', { competitor_url: url, consent: true });
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,competitor', { competitor_url: url, consent: true, recipientIds: ['reporting'] });
     });
 
     it('imports a draft from the approved site and submits only the owner’s edited text', async () => {
@@ -717,7 +729,7 @@ describe('owner imports', () => {
         fireEvent.change(brief, { target: { value: 'City Cycles repairs' } });
         expect(post).not.toHaveBeenCalled();
         click('Approve brief and draft');
-        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,brief', { brief: 'City Cycles repairs', consent: true });
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.share/one,brief', { brief: 'City Cycles repairs', consent: true, recipientIds: ['reporting'] });
     });
 
     it('keeps an unavailable website import recoverable without sharing', async () => {

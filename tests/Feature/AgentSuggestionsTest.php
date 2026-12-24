@@ -6,6 +6,7 @@ use App\Jobs\RunAgentWork;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\Crawling\PublicWebsiteFetcher;
 use App\Services\GeminiService;
@@ -63,8 +64,10 @@ class AgentSuggestionsTest extends TestCase
         $this->assertFalse(AgentToolGrant::forCustomer($this->business)->exists());
         Queue::assertNothingPushed();
 
-        $this->post(route('agents.tools.share', [$this->business, 'brief']), ['brief' => $brief.' for commuters', 'consent' => true])
-            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->post(route('agents.tools.share', [$this->business, 'brief']), [
+            'brief' => $brief.' for commuters', 'consent' => true,
+            'recipientIds' => app(AgentTools::class)->recipientIds($this->business, 'brief'),
+        ])->assertSessionHasNoErrors()->assertRedirect();
         $this->assertSame($brief.' for commuters', AgentToolGrant::forCustomer($this->business)->sole()->credentials['brief']);
         Queue::assertPushed(RunAgentWork::class, 1);
     }
@@ -204,8 +207,10 @@ class AgentSuggestionsTest extends TestCase
     {
         $this->confirmWebsite();
         Http::fake();
-        $this->post(route('agents.tools.share', [$this->business, 'competitor']), ['competitor_url' => 'https://8.8.8.8/', 'consent' => true])
-            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->post(route('agents.tools.share', [$this->business, 'competitor']), [
+            'competitor_url' => 'https://8.8.8.8/', 'consent' => true,
+            'recipientIds' => app(AgentTools::class)->recipientIds($this->business, 'competitor'),
+        ])->assertSessionHasNoErrors()->assertRedirect();
         Queue::assertPushed(RunAgentWork::class, 1);
         Http::assertNothingSent();
     }

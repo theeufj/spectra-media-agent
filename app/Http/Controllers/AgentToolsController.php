@@ -73,7 +73,9 @@ final class AgentToolsController extends Controller
         $user = $request->user();
         $sharing = $this->tools->sharing($request, $customer, $tool);
         abort_unless(filled($customer->website), 404);
+        abort_if(in_array($tool, ['ga4', 'gtm', 'search_console'], true), 404);
         $request->validate(['consent' => 'required|accepted', 'write' => 'prohibited']);
+        $sharing = $sharing ?: $this->tools->confirmRecipients($request, $customer, $tool);
         $credentials = [];
         $id = $tool;
         $base = ['url' => $customer->website];

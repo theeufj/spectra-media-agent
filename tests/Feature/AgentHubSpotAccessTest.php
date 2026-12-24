@@ -7,6 +7,7 @@ use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\HubSpotAccess;
 use App\Services\AgentWork\WorkspaceInvitations;
@@ -50,6 +51,9 @@ class AgentHubSpotAccessTest extends TestCase
 
     private function start(array $sharing = []): string
     {
+        if (empty($sharing['insights'])) {
+            $sharing['recipientIds'] = app(AgentTools::class)->recipientIds($this->business, 'hubspot');
+        }
         $response = $this->post(route('agents.hubspot.start', $this->business), $sharing + ['scope' => 'crm.objects.deals.write']);
         $url = $response->assertRedirect()->headers->get('Location');
         $this->assertStringStartsWith('https://app.hubspot.com/oauth/authorize?', $url);
@@ -112,6 +116,14 @@ class AgentHubSpotAccessTest extends TestCase
         Http::assertSent(fn (Request $r) => $r->url() === self::DEALS && $r->hasHeader('Authorization', 'Bearer fixture-access'));
     }
 
+    public function test_hubspot_requires_the_recipients_shown_before_leaving_the_workspace(): void
+    {
+        $url = route('agents.hubspot.start', $this->business);
+        $this->post($url, ['recipientIds' => [$this->business->agentHires()->firstOrFail()->uuid]])
+            ->assertSessionHasErrors('recipientIds')->assertSessionMissing('agent_hubspot_consent');
+        Http::assertNothingSent();
+    }
+
     public function test_hubspot_rechecks_expanded_recipients_before_exchanging_the_code(): void
     {
         Http::fake();
@@ -161,8 +173,10 @@ class AgentHubSpotAccessTest extends TestCase
     {
         Http::fake([self::DEALS => Http::response(['total' => 0])]);
         $state = $this->start();
-        $this->post(route('agents.tools.share', [$this->business, 'hubspot']), ['tool_token' => 'fixture-private', 'consent' => true])
-            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->post(route('agents.tools.share', [$this->business, 'hubspot']), [
+            'tool_token' => 'fixture-private', 'consent' => true,
+            'recipientIds' => app(AgentTools::class)->recipientIds($this->business, 'hubspot'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
         $this->get($this->callbackUrl($state))->assertSessionHasErrors('hubspot_access');
         config(['services.agent_hubspot.client_secret' => null]);
         $this->assertFalse(HubSpotAccess::configured());

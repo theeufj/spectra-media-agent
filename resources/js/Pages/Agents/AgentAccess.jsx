@@ -185,7 +185,7 @@ function Source({ business, tool, choices, connectedAds }) {
     const [funnel, setFunnel] = useState((selecting ? choices.funnel : approved && tool.funnel) || '');
     const permissions = canExpand && expanded ? {
         insights: true, insightIds: tool.insightIds, ...(key === 'ga4' && funnel ? { funnel } : {}),
-    } : {};
+    } : isGoogle ? {} : { recipientIds: tool.recipientIds };
     const adImport = ads.includes(key);
     const otherAd = adImport && connectedAds.find((ad) => ad.key !== key);
     const dual = !!(canExpand && otherAd?.insights);
@@ -345,7 +345,7 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
     const extras = tools.filter(({ key }) => manual.includes(key));
     // Discard unsubmitted choices if the recipients or available permissions change.
     const accessKey = (tool) => [
-        business.uuid, tool.key, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.account,
+        business.uuid, tool.key, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.recipientIds, tool.account,
         choices?.tool === tool.key && choices.selection, [...ads, 'performance', 'budget'].includes(tool.key) && adAccess,
     ].join(':');
     const list = (sources) => <ul className="divide-y divide-stone-200">{sources.map((tool) =>
@@ -373,7 +373,7 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
                 Workspace members and authorised SiteToSpend administrators can view reports. Removing access stops future checks with that tool and keeps past reports.{' '}
                 <a className="font-medium underline" href={route('privacy') + '#google-data'} target="_blank" rel="noopener noreferrer">How we use Google data</a>
             </p>}
-            {[errors.google_access, errors.hubspot_access].filter(Boolean).map((error) =>
+            {[errors.google_access, errors.hubspot_access, errors.recipientIds].filter(Boolean).map((error) =>
                 <p key={error} role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{error}</p>)}
             {imports.some((tool) => tool.current) && <p className="mt-3 text-sm text-slate-600">
                 <strong>Refresh now</strong> requests a new run for each active agent using that source. Agents can reuse expanded summaries for up to 30 minutes for Clarity and five minutes for other tools.

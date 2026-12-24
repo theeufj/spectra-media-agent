@@ -30,6 +30,7 @@ final class AgentHubSpotController extends Controller
             return redirect()->route('agents.workspace', $customer)->withErrors(['hubspot_access' => 'HubSpot sign-in is not configured.']);
         }
 
+        $sharing = $sharing ?: $this->tools->confirmRecipients($request, $customer, 'hubspot');
         $state = Str::random(64);
         $request->session()->put(self::INTENT, [
             'user_id' => $request->user()->id, 'customer_id' => $customer->id,
