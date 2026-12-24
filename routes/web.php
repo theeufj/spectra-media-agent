@@ -95,6 +95,7 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/import/brief', [AgentSuggestionsController::class, 'brief'])->middleware('throttle:6,1,agent-brief')->name('import.brief');
         Route::post('/hubspot/start', [AgentHubSpotController::class, 'start'])->name('hubspot.start');
         Route::post('/tools/{tool}/refresh', [AgentToolsController::class, 'refresh'])->middleware('throttle:6,1,agent-refresh')->name('tools.refresh');
+        Route::post('/tools/{tool}/authorize', [AgentToolsController::class, 'authorizeConnection'])->name('tools.authorize');
         Route::post('/google/{tool}/start', [AgentGoogleAccessController::class, 'start'])->name('google.start');
         Route::post('/google/{tool}/select', [AgentGoogleAccessController::class, 'select'])->name('google.select');
         Route::post('/setup', [AgentToolsController::class, 'setup'])->name('setup');

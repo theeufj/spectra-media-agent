@@ -55,7 +55,7 @@ final class AgentHubSpotController extends Controller
         $request->session()->forget(self::INTENT);
         $customer = Customer::findOrFail($intent['customer_id']);
         $sharing = $intent['sharing'] ?? [];
-        $this->tools->requireTool($user, $customer, 'hubspot', $sharing['insights'] ?? false);
+        $this->tools->requireTool($user, $customer, 'hubspot', $sharing['insights'] ?? false, ($sharing['recipientIds'] ?? null) === []);
         $back = redirect()->route('agents.workspace', $customer);
         $code = $request->query('code');
         if ($intent['expires_at'] <= now()->timestamp || $request->has('error') || ! is_string($code) || blank($code)) {
@@ -72,7 +72,7 @@ final class AgentHubSpotController extends Controller
         try {
             $credentials = $this->access->connect($code);
             app(ToolInsights::class)->hubspot($credentials['access_token'], $customer->timezone);
-            $this->tools->grant($user, $customer, 'hubspot', $credentials['hub_id'], 'HubSpot deals · '.$credentials['hub_id'],
+            $grant = $this->tools->grant($user, $customer, 'hubspot', $credentials['hub_id'], 'HubSpot deals · '.$credentials['hub_id'],
                 $credentials + $sharing, $intent['assignments'], $intent['grant_id']);
         } catch (WorkUnavailable $error) {
             return $back->withErrors(['hubspot_access' => $error->getMessage()]);
@@ -80,6 +80,7 @@ final class AgentHubSpotController extends Controller
             return $back->withErrors(['hubspot_access' => 'The agents or sharing settings changed. Please reconnect HubSpot.']);
         }
 
-        return $back->with('success', 'Read-only HubSpot deal access granted.');
+        return $back->with('success', $grant->hire_ids
+            ? 'Read-only HubSpot deal access granted.' : 'HubSpot connected to this business. No agents have access yet.');
     }
 }

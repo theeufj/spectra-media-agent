@@ -43,8 +43,11 @@ final class AgentTools
     /** Consent is limited to the exact hires displayed, never future assignments. */
     public function sharing(Request $request, Customer $customer, string $tool): array
     {
-        $this->requireTool($request->user(), $customer, $tool, $request->boolean('insights'));
         $expanded = $request->boolean('insights') && in_array($tool, self::LIVE, true);
+        // An explicit empty list saves a business connection. Never infer this
+        // intent from a missing field or let it include a later assignment.
+        $unshared = ! $expanded && $request->input('recipientIds') === [];
+        $this->requireTool($request->user(), $customer, $tool, $expanded, $unshared);
         $input = $request->validate([
             'insights' => in_array($tool, self::LIVE, true) ? 'sometimes|boolean' : 'prohibited',
             'insightIds' => $expanded ? 'required|array|list|max:7' : 'prohibited',
@@ -53,7 +56,7 @@ final class AgentTools
             'write' => 'prohibited',
         ]);
         if (! $expanded) {
-            return [];
+            return $unshared ? $this->confirmRecipients($request, $customer, $tool) : [];
         }
         $this->checkConsent($customer, $input['insightIds']);
 
@@ -67,9 +70,14 @@ final class AgentTools
         }
     }
 
-    public function requireTool(User $user, Customer $customer, string $tool, bool $expanded = false): void
+    public function requireTool(User $user, Customer $customer, string $tool, bool $expanded = false, bool $unshared = false): void
     {
         $this->requireOwner($user, $customer);
+        if ($unshared) {
+            abort_unless(! $expanded && $customer->website && in_array($tool, self::LIVE, true), 404);
+
+            return;
+        }
         abort_unless(isset(self::TOOLS[$tool]) && $this->assignments($customer, $tool, $expanded)->exists(), 404);
     }
 
@@ -89,9 +97,9 @@ final class AgentTools
     public function confirmRecipients(Request $request, Customer $customer, string $tool): array
     {
         $input = $request->validate([
-            'recipientIds' => 'required|array|list|max:7',
+            'recipientIds' => 'present|array|list|max:7',
             'recipientIds.*' => 'uuid|distinct',
-        ], ['recipientIds.required' => 'Reload the workspace and review which agents will have access.']);
+        ], ['recipientIds.present' => 'Reload the workspace and review which agents will have access.']);
         $this->checkRecipients($customer, $tool, $input['recipientIds']);
 
         return $input;
@@ -119,22 +127,32 @@ final class AgentTools
             : $hires->whereIn('role', self::TOOLS[$tool][2]);
     }
 
-    public function checklist(Customer $customer): array
+    public function checklist(Customer $customer, ?User $viewer = null): array
     {
         $grants = AgentToolGrant::forCustomer($customer)->get()->keyBy('tool');
         $hires = $this->invitedHires($customer)->orderBy('id')->get();
+        $assigned = $hires->concat($customer->agentHires()->where('status', 'paused')
+            ->where('operator_managed', true)->where('settings->invited', true)->get());
         $tools = $extra = [];
         foreach (self::TOOLS as $key => [$name, $reason, $roles]) {
             $matching = $hires->whereIn('role', $roles);
             $grant = $grants->get($key);
             $live = in_array($key, self::LIVE, true);
-            if ($matching->isEmpty() && ! $grant && (! $live || $hires->isEmpty() || ! $customer->website)) {
+            if ($matching->isEmpty() && ! $grant && (! $live || ! $customer->website)) {
                 continue;
             }
             $expanded = $live && ($grant?->credentials['insights'] ?? false) === true;
             $approved = $expanded ? $hires : $matching;
+            $connected = $grant && $this->usable($grant, $customer);
+            $shared = $assigned->whereIn('id', $grant->hire_ids ?? []);
             $entry = [
                 ...($live ? [
+                    'connected' => $connected,
+                    'connection' => $connected && $viewer?->id === $grant->user_id ? $this->connectionKey($grant) : null,
+                    'hasRecipients' => $shared->isNotEmpty(),
+                    'sharedWith' => $shared->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role)
+                        .($hire->status === 'paused' ? ' (paused)' : ''))->values(),
+                    'canRefresh' => $connected && $shared->contains('status', 'active'),
                     'insights' => $expanded, 'insightIds' => $hires->pluck('uuid')->values(),
                     'insightAgents' => $hires->whereNotIn('role', $roles)->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
                     'funnel' => $expanded && $key === 'ga4' ? ($grant->credentials['funnel'] ?? null) : null,
@@ -143,9 +161,7 @@ final class AgentTools
                 'recipientIds' => $matching->pluck('uuid')->values(),
                 'agents' => $matching->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
                 'resource' => $grant?->resource_name,
-                'current' => $grant && $approved->isNotEmpty() && $this->validOwner($grant, $customer)
-                    && GoogleToolReader::currentClient($grant) && ! array_diff($approved->modelKeys(), $grant->hire_ids)
-                    && self::matchesResource($grant, $customer),
+                'current' => $connected && ($live || $approved->isNotEmpty()) && ! array_diff($approved->modelKeys(), $grant->hire_ids),
                 ...($key === 'hubspot' ? ['oauth' => HubSpotAccess::configured()] : []),
                 'account' => match ($key) {
                     'google_ads' => self::managedAccount($customer),
@@ -195,29 +211,64 @@ final class AgentTools
         };
     }
 
+    private function usable(AgentToolGrant $grant, Customer $business): bool
+    {
+        return $this->validOwner($grant, $business) && GoogleToolReader::currentClient($grant) && self::matchesResource($grant, $business);
+    }
+
+    private function connectionKey(AgentToolGrant $grant): string
+    {
+        // The grant ID changes on every replacement, even for the same resource.
+        return hash('sha256', $grant->customer_id.'|'.$grant->tool.'|'.$grant->id);
+    }
+
+    /** Reuse the original owner's connection only for the recipients they just confirmed. */
+    public function authorizeConnection(Request $request, Customer $customer, string $tool): void
+    {
+        abort_unless(in_array($tool, self::LIVE, true), 404);
+        $user = $request->user();
+        $this->requireOwner($user, $customer);
+        $input = $request->validate(['connection' => 'required|string|size:64', 'consent' => 'required|accepted']);
+        DB::transaction(function () use ($request, $customer, $tool, $user, $input) {
+            $business = Customer::lockForUpdate()->findOrFail($customer->id);
+            $sharing = $this->sharing($request, $business, $tool) ?: $this->confirmRecipients($request, $business, $tool);
+            abort_unless($business->website && ($sharing['recipientIds'] ?? null) !== [], 404);
+            // HubSpot can rotate a refresh token. Copy only the locked, current credentials.
+            $saved = AgentToolGrant::forCustomer($business)->where('tool', $tool)->where('user_id', $user->id)
+                ->lockForUpdate()->first();
+            if (! $saved || $input['connection'] !== $this->connectionKey($saved) || ! $this->usable($saved, $business)) {
+                throw ValidationException::withMessages(['connection' => 'This connection changed. Review the source and try again.']);
+            }
+            $credentials = $saved->credentials;
+            unset($credentials['insights'], $credentials['funnel']);
+            $this->grant($user, $business, $tool, $saved->resource_id, $saved->resource_name, $credentials + $sharing);
+        });
+    }
+
     public function grant(User $user, Customer $customer, string $tool, string $resourceId, string $name, #[\SensitiveParameter] array $credentials, ?array $expectedIds = null, ?int $expectedGrantId = null): AgentToolGrant
     {
         return DB::transaction(function () use ($user, $customer, $tool, $resourceId, $name, $credentials, $expectedIds, $expectedGrantId) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
             $expanded = ($credentials['insights'] ?? false) === true && in_array($tool, self::LIVE, true);
-            $this->requireTool($user, $business, $tool, $expanded);
-            if ($expanded) {
-                $this->checkConsent($business, $credentials['insightIds'] ?? []);
-                unset($credentials['insightIds']);
-            } elseif (isset($credentials['recipientIds'])) {
-                // An assignment may have changed during the provider check.
-                $this->checkRecipients($business, $tool, $credentials['recipientIds']);
-                unset($credentials['recipientIds']);
+            $this->requireTool($user, $business, $tool, $expanded, ($credentials['recipientIds'] ?? null) === []);
+            // Derive both the consent check and the stored IDs from one snapshot.
+            // A concurrent resume must never turn an empty approval into a grant.
+            $recipients = $this->assignments($business, $tool, $expanded)->orderBy('id')->lockForUpdate()->get(['id', 'uuid']);
+            $approved = $expanded ? ($credentials['insightIds'] ?? []) : ($credentials['recipientIds'] ?? null);
+            if ($approved !== null && $approved !== $recipients->pluck('uuid')->all()) {
+                throw ValidationException::withMessages([($expanded ? 'insights' : 'recipientIds') => 'Your agent list changed. Review who will have access and try again.']);
             }
+            unset($credentials['insightIds'], $credentials['recipientIds']);
             abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
             abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
-            if (in_array($tool, ['google_ads', 'microsoft_ads'], true)) {
+            $ids = $recipients->modelKeys();
+            if ($ids && in_array($tool, ['google_ads', 'microsoft_ads'], true)) {
                 $other = AgentToolGrant::forCustomer($business)->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->first();
-                if ($other && (! $expanded || ($other->credentials['insights'] ?? false) !== true)) {
+                if ($other && $business->agentHires()->whereIn('id', $other->hire_ids)->where('status', '!=', 'cancelled')->exists()
+                    && (! $expanded || ($other->credentials['insights'] ?? false) !== true)) {
                     throw ValidationException::withMessages(['account' => 'Approve expanded access on both accounts or remove the other connection.']);
                 }
             }
-            $ids = $this->assignmentIds($business, $tool, $expanded);
             $previous = AgentToolGrant::forCustomer($business)->where('tool', $tool)->first();
             if ($expectedIds !== null && ($ids !== $expectedIds || $previous?->id !== $expectedGrantId)) {
                 throw ValidationException::withMessages([($tool === 'hubspot' ? 'hubspot_access' : 'google_access') => 'Your agents or permissions changed. Review the new list before granting access.']);
@@ -234,7 +285,9 @@ final class AgentTools
             $grant->hire_ids = $ids;
             $grant->credentials = $credentials;
             $grant->save();
-            $this->refresh($user, $business);
+            if ($ids || $previous?->hire_ids) {
+                $this->refresh($user, $business);
+            }
 
             return $grant;
         });
@@ -245,8 +298,11 @@ final class AgentTools
         DB::transaction(function () use ($user, $customer, $tool) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
             $this->requireOwner($user, $business);
-            AgentToolGrant::forCustomer($business)->where('tool', $tool)->firstOrFail()->delete();
-            $this->refresh($user, $business);
+            $grant = AgentToolGrant::forCustomer($business)->where('tool', $tool)->firstOrFail();
+            $grant->delete();
+            if ($grant->hire_ids) {
+                $this->refresh($user, $business);
+            }
         });
     }
 

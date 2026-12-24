@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -169,6 +170,106 @@ class AgentGoogleAccessTest extends TestCase
         app(AgentTools::class)->disconnect($this->owner, $this->business, 'ga4');
         $this->expectException(WorkUnavailable::class);
         $reader->ga4($grant, '2026-01-01', '2026-01-07');
+    }
+
+    public function test_an_owner_can_connect_google_resources_before_assigning_agents_without_granting_future_access(): void
+    {
+        $this->business->agentHires()->delete();
+        $this->post(route('agents.setup', $this->business), ['website' => 'https://1.1.1.1', 'timezone' => 'UTC'])
+            ->assertSessionHasNoErrors();
+        $this->business->refresh();
+        Http::fake([
+            self::TOKEN => Http::sequence()->push($this->token(self::GA4))->push($this->token(self::GTM))
+                ->push($this->token(self::SEARCH))->push($this->token(self::SEARCH)),
+            self::PROPERTIES => Http::response(['accountSummaries' => [['propertySummaries' => [['property' => 'properties/456']]]]]),
+            self::CONTAINERS => Http::response(['account' => [['path' => 'accounts/1']]]),
+            self::CONTAINERS.'/1/containers' => Http::response(['container' => [['path' => 'accounts/1/containers/2', 'name' => 'Business', 'publicId' => 'GTM-A']]]),
+            self::SITES => Http::response(['siteEntry' => [['siteUrl' => 'sc-domain:site.test', 'permissionLevel' => 'siteOwner']]]),
+            self::SITES.'/sc-domain%3Asite.test/searchAnalytics/query' => Http::response(['rows' => [[
+                'clicks' => 5, 'impressions' => 70, 'ctr' => 0.071, 'position' => 3.25,
+            ]]]),
+        ]);
+        foreach ([
+            ['ga4', self::GA4, 'properties/456'],
+            ['gtm', self::GTM, 'accounts/1/containers/2'],
+            ['search_console', self::SEARCH, 'sc-domain:site.test'],
+        ] as [$tool, $scope, $resource]) {
+            $auth = $this->begin($tool, $scope, ['recipientIds' => []]);
+            $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'good']))->assertSessionHasNoErrors();
+            $choices = $this->choices();
+            $this->assertFalse($choices['insights']);
+            $this->assertSame([$resource], array_column($choices['resources'], 'id'));
+            $this->post(route('agents.google.select', [$this->business, $tool]), [
+                'resource_id' => $resource, 'selection' => $choices['selection'],
+            ])->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
+            $grant = AgentToolGrant::forCustomer($this->business)->where('tool', $tool)->sole();
+            $this->assertSame([], $grant->hire_ids);
+            $this->assertSame($resource, $grant->resource_id);
+            $this->assertSame($scope, $grant->credentials['scope']);
+            $this->assertArrayNotHasKey('insights', $grant->credentials);
+            $this->assertArrayNotHasKey('recipientIds', $grant->credentials);
+        }
+        $this->assertFalse($this->business->agentHires()->exists());
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'seo_auditor');
+        $hire = $this->business->agentHires()->sole();
+        $this->assertSame('pending', $hire->status);
+        $this->assertSame([], app(AgentTools::class)->forHire($hire, $this->business));
+        Http::assertSentCount(7);
+        Queue::assertNothingPushed();
+
+        // Approving one saved Google resource leaves the other two private.
+        $page = $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page');
+        $source = collect($page['props']['tools'])->sole('key', 'search_console');
+        $this->post(route('agents.tools.authorize', [$this->business, 'search_console']), [
+            'connection' => $source['connection'], 'consent' => true, 'recipientIds' => [$hire->uuid],
+        ])->assertSessionHasNoErrors()->assertRedirect(route('agents.workspace', $this->business));
+        Http::assertSentCount(7);
+        $grants = app(AgentTools::class)->forHire($hire->refresh(), $this->business);
+        $this->assertSame(['search_console'], array_keys($grants));
+        $this->assertSame('active', $hire->status);
+        $result = app(GoogleToolReader::class)->searchConsole($grants['search_console'], '2026-01-01', '2026-01-07');
+        $this->assertSame(5, $result['clicks']);
+        Http::assertSentCount(9);
+    }
+
+    public function test_google_consent_with_paused_agents_is_owner_only_and_invalidated_by_an_assignment(): void
+    {
+        $this->business->agentHires()->update(['status' => 'paused']);
+        $this->business->forceFill(['website' => 'https://1.1.1.1'])->saveQuietly();
+        $url = route('agents.google.start', [$this->business, 'ga4']);
+        $this->post($url)->assertNotFound();
+        $member = User::factory()->create();
+        $this->business->users()->attach($member, ['role' => 'member']);
+        $this->actingAs($member)->post($url, ['recipientIds' => []])->assertNotFound();
+        $this->actingAs($this->owner);
+        $auth = $this->begin('ga4', self::GA4, ['recipientIds' => []]);
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'reporting_analyst');
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'unused']))->assertSessionHasErrors('google_access');
+        $this->assertNull($this->choices());
+        $this->assertFalse(AgentToolGrant::forCustomer($this->business)->exists());
+        Http::assertNothingSent();
+        Queue::assertNothingPushed();
+    }
+
+    public function test_a_new_agent_cannot_receive_a_google_resource_selected_from_an_empty_recipient_list(): void
+    {
+        $this->business->agentHires()->delete();
+        $this->business->forceFill(['website' => 'https://1.1.1.1'])->saveQuietly();
+        Http::fake([
+            self::TOKEN => Http::response($this->token(self::GA4)),
+            self::PROPERTIES => Http::response(['accountSummaries' => [['propertySummaries' => [['property' => 'properties/456']]]]]),
+        ]);
+        $auth = $this->begin('ga4', self::GA4, ['recipientIds' => []]);
+        $this->get(route('google.callback', ['state' => $auth['state'], 'code' => 'good']))->assertSessionHasNoErrors();
+        $selection = $this->choices()['selection'];
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'conversion_manager');
+        $this->assertNull($this->choices());
+        $this->post(route('agents.google.select', [$this->business, 'ga4']), [
+            'resource_id' => 'properties/456', 'selection' => $selection,
+        ])->assertSessionHasErrors('google_access');
+        $this->assertFalse(AgentToolGrant::forCustomer($this->business)->exists());
+        Http::assertSentCount(2);
+        Queue::assertNothingPushed();
     }
 
     public function test_an_expanded_only_hire_can_receive_exactly_the_analytics_consent_approved_before_google_sign_in(): void

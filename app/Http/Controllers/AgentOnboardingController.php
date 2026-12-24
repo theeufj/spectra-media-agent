@@ -63,7 +63,7 @@ final class AgentOnboardingController extends Controller
                     ? route('agents.connections.index', $customer) : null,
                 'knowledgeUrl' => route('agents.knowledge.index', $customer),
                 'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
-                'tools' => app(AgentTools::class)->checklist($customer),
+                'tools' => app(AgentTools::class)->checklist($customer, $user),
                 'choices' => app(AgentGoogleAccessController::class)->choices($request, $customer),
             ];
             Inertia::encryptHistory();

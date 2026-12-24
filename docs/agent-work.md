@@ -19,8 +19,16 @@ Set `AGENT_WORK_ENABLED=false` to pause invitations, assignments, approvals, dis
 1. Open **Businesses** at `/admin/agents` as a full administrator. Choose **Invite a business**, enter the owner’s Google email and select one or more agents. **Send invitation** creates a separate workspace with advertising disabled. No work starts yet.
 2. The owner follows the single-use link within seven days. They sign in with the matching verified Google account. Signing in only requests identity. A different Google account cannot accept the invitation.
 3. The owner confirms their public website. The hostname and browser time zone supply defaults. Public site checks can start immediately.
-4. The owner sees the tools and inputs relevant to the selected agents. For each Google tool they approve read access, then explicitly select one resource for the listed agents. A provider account with access to that resource may differ from the sign-in account. They can skip tools and return via **Manage tool access**.
+4. The owner can connect read-only sources even with no agents or with all agents paused. For each Google tool they approve read access, then select one resource for the business. A provider account with access to that resource may differ from the sign-in account. They can skip tools and return via **Manage tool access**.
 5. Ready agents run automatically. Owners review results and respond to any requests in the workspace. Use **Business access** to revoke or resend an outstanding invitation. Sending a new link to the same address in that workspace invalidates the old link. Additional owners can see all existing reports.
+
+### Connect sources before assigning agents
+
+After confirming the website, open **Connect your data**. Google Analytics, Search Console, Tag Manager, Microsoft Clarity and HubSpot are available independently of assignments. Google Ads and Microsoft Advertising require a linked managed account. Both can be saved before sharing. Briefs, budgets and manual exports still appear only for the agents that use them.
+
+When no eligible agent is listed, the connection is saved to the business with no agent access. Connecting does not resume paused agents or start work. If an agent already had access before being paused, its existing permission stays visible. Assigning or resuming an agent does not grant new access.
+
+The owner who connected the source can review the listed recipients and choose **Share with agents** without entering credentials again. Replacing access removes any previously approved agents omitted from the new list. Removing the source revokes its use and keeps completed reports.
 
 ### Add an agent to a business
 

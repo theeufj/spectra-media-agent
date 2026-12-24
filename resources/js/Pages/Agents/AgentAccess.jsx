@@ -85,17 +85,20 @@ function GoogleChoice({ business, choices, tool }) {
         </select>
         {[errors.resource_id, errors.insights, errors.funnel].filter(Boolean).map((error) =>
             <p key={error} role="alert" className="text-sm text-red-800">{error}</p>)}
-        <p className="text-sm font-medium">{recipients.join(' · ')}</p>
+        <p className="text-sm font-medium">{recipients.length ? recipients.join(' · ') : 'Save this resource to your business. No agents will have access.'}</p>
         {choices.insights && <p className="text-sm text-slate-700">Expanded read-only insights
             {choices.funnel && <> · {funnels[choices.funnel]}</>}
         </p>}
-        <p className="text-sm text-slate-600">SiteToSpend limits these agents to this resource. Google grants read access across the account for this tool.</p>
-        <div className="sm:w-fit"><button className={SUBMIT} disabled={processing || !data.resource_id || !recipients.length}>Share read-only access</button></div>
+        <p className="text-sm text-slate-600">SiteToSpend uses only this resource. Google grants read access across the account for this tool.</p>
+        <div className="sm:w-fit"><button className={SUBMIT} disabled={processing || !data.resource_id}>
+            {recipients.length ? 'Share read-only access' : 'Save connection'}
+        </button></div>
     </form>;
 }
 
 function ConfirmSource({ tool, business, preview, close, permissions }) {
     const [field, label, type, placeholder] = fields[tool.key] || [];
+    const recipients = sharedWith(tool, permissions.insights);
     const { data, setData, post, processing, errors } = useForm({
         consent: true,
         ...permissions,
@@ -104,7 +107,7 @@ function ConfirmSource({ tool, business, preview, close, permissions }) {
     const submit = {
         competitor: 'Compare this page', brief: 'Approve brief and draft', budget: 'Save daily target',
         performance: 'Import performance', events: 'Import references',
-    }[tool.key] || 'Allow read-only import';
+    }[tool.key] || (recipients.length ? 'Allow read-only import' : 'Save connection');
     return <form className="mt-4 space-y-3 rounded-xl bg-stone-50 p-4" onSubmit={(event) => {
         event.preventDefault();
         post(route('agents.tools.share', [business.uuid, tool.key]), { preserveScroll: true, onSuccess: close });
@@ -122,7 +125,8 @@ function ConfirmSource({ tool, business, preview, close, permissions }) {
             </button>)}
         </fieldset>}
         {instructions[tool.key] && <p className="text-sm text-slate-700">{instructions[tool.key]}</p>}
-        {!!tool.insightIds?.length && <p className="break-words text-sm font-medium">Share read-only data with {sharedWith(tool, permissions.insights).join(' · ')}</p>}
+        {!recipients.length ? <p className="text-sm font-medium">Save this connection to your business. No agents will have access.</p>
+            : !!tool.insightIds?.length && <p className="break-words text-sm font-medium">Share read-only data with {recipients.join(' · ')}</p>}
         {type === 'textarea' ? <label className="block text-sm font-medium">{label}
             <textarea className="mt-2 block w-full rounded-lg border-stone-300 text-sm" rows={5} placeholder={placeholder}
                 required value={data[field]} onChange={(event) => setData(field, event.target.value)} />
@@ -178,24 +182,28 @@ function Source({ business, tool, choices, connectedAds }) {
     const isGoogle = google.includes(key);
     const isHubSpotOAuth = key === 'hubspot' && tool.oauth;
     const live = !suggestion && !manual.includes(key);
+    const connected = tool.connected ?? current;
     const selecting = choices?.tool === key;
     const canExpand = live && !!tool.insightIds?.length;
-    const approved = !!(current && tool.insights);
+    const approved = !!(canExpand && current && tool.insights);
     const [expanded, setExpanded] = useState(selecting ? !!choices.insights : approved);
     const [funnel, setFunnel] = useState((selecting ? choices.funnel : approved && tool.funnel) || '');
     const permissions = canExpand && expanded ? {
         insights: true, insightIds: tool.insightIds, ...(key === 'ga4' && funnel ? { funnel } : {}),
-    } : isGoogle ? {} : { recipientIds: tool.recipientIds };
+    } : { recipientIds: tool.recipientIds };
+    const recipients = sharedWith(tool, permissions.insights);
+    const losingAccess = connected ? (tool.sharedWith ?? []).filter((agent) => !recipients.includes(agent)) : [];
     const adImport = ads.includes(key);
-    const otherAd = adImport && connectedAds.find((ad) => ad.key !== key);
+    const otherAd = adImport && connectedAds.find((ad) => ad.key !== key && ad.hasRecipients !== false);
     const dual = !!(canExpand && otherAd?.insights);
-    const activeAds = connectedAds.filter((ad) => ad.current);
+    const activeAds = connectedAds.filter((ad) => (ad.connected ?? ad.current) && ad.hasRecipients !== false);
     const exportBlocked = key === 'performance' && activeAds.length > 0;
-    const blocked = exportBlocked || (adImport && (!tool.account || (otherAd && !dual)))
+    const blocked = exportBlocked || (adImport && (!tool.account || (otherAd && !dual && tool.agents.length > 0)))
         || (key === 'budget' && activeAds.length > 1);
-    const eligible = tool.agents.length > 0 || (canExpand && !!tool.insightAgents?.length);
-    const needsConsent = (!tool.agents.length || dual) && !permissions.insights;
+    const eligible = live || tool.agents.length > 0;
+    const needsConsent = dual && tool.agents.length > 0 && !permissions.insights;
     const changed = current && !selecting && (approved !== expanded || (expanded && funnel !== (tool.funnel || '')));
+    const canShare = connected && tool.connection && recipients.length > 0 && !selecting && (!current || changed);
     let action = live ? 'Connect' : key === 'budget' ? 'Set target' : 'Enter data';
     if (resource) action = 'Update';
     if (suggestion) action = suggestion.action;
@@ -227,7 +235,9 @@ function Source({ business, tool, choices, connectedAds }) {
         setError('');
         if (isGoogle || isHubSpotOAuth) {
             const url = isGoogle ? route('agents.google.start', [business.uuid, key]) : route('agents.hubspot.start', business.uuid);
-            router.post(url, permissions, requestOptions('Connecting…'));
+            // Google confirms standard access when the owner selects a property.
+            const access = isGoogle && tool.agents.length && !permissions.insights ? {} : permissions;
+            router.post(url, access, requestOptions('Connecting…'));
             return;
         }
         if (!suggestion) return setPreview({});
@@ -251,28 +261,47 @@ function Source({ business, tool, choices, connectedAds }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-60">
                 <h3 className="font-semibold">{name}</h3>
-                {resource && <p className={'mt-1 flex items-center gap-1.5 break-all text-sm ' + (current ? 'text-emerald-800' : 'text-amber-800')}>
-                    {current && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{resource}{!current && ' · Review access'}
+                {resource && <p className={'mt-1 flex items-center gap-1.5 break-all text-sm ' + (connected ? 'text-emerald-800' : 'text-amber-800')}>
+                    {connected && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{connected && live && 'Connected · '}{resource}{!connected && ' · Review access'}
                 </p>}
                 <p className="mt-1 text-sm leading-5 text-slate-600">{reason}</p>
-                {!selecting && !!tool.agents.length && <p className="mt-2 text-xs font-medium text-slate-600">{tool.agents.join(' · ')}</p>}
-                {canExpand && !blocked && eligible && !selecting && !removing && <>
+                {connected && live && <p className="mt-2 text-sm text-slate-700">
+                    {tool.sharedWith?.length ? 'Shared with ' + tool.sharedWith.join(' · ') : 'Saved to this business. No agent access.'}
+                </p>}
+                {!selecting && !canShare && (!connected || !live || !current) && !!tool.agents.length && <p className="mt-2 text-xs font-medium text-slate-600">{tool.agents.join(' · ')}</p>}
+                {canExpand && !blocked && (!otherAd || dual) && !selecting && !removing && <>
                     <InsightOptions tool={tool} expanded={expanded} setExpanded={setExpanded} funnel={funnel}
                         setFunnel={setFunnel} disabled={!!busy || !!preview} dual={dual} />
-                    {changed && !preview && <p role="status" className="mt-2 text-sm text-amber-800">
+                    {changed && !preview && !canShare && <p role="status" className="mt-2 text-sm text-amber-800">
                         {needsConsent ? 'Select Remove to stop sharing this source.' : 'Select Update to confirm this change.'} Your existing access is still active.
                     </p>}
                 </>}
+                {canShare && !blocked && !needsConsent && !removing && !preview && <p className="mt-2 text-sm font-semibold text-slate-800">
+                    Share read-only data with {recipients.join(' · ')}
+                </p>}
+                {!connected && canExpand && !blocked && !recipients.length && !selecting && !preview && <p className="mt-2 text-sm text-slate-600">
+                    You can connect this source without sharing it with any agents.
+                </p>}
+                {!blocked && !needsConsent && !removing && losingAccess.length > 0 && <p className="mt-2 text-sm text-amber-800">
+                    Updating this connection will remove access for {losingAccess.join(' · ')}.
+                </p>}
             </div>
             {!preview && !removing && <div className="flex flex-wrap items-center gap-3 sm:flex-col sm:items-end sm:gap-2">
                 {busy && <p role="status" className="py-2.5 text-sm font-medium">{busy}</p>}
                 {!busy && !blocked && eligible && <>
-                    {current && live && !selecting && !changed && <button className={button + ' inline-flex items-center gap-2'}
+                    {canShare && !needsConsent && <button className="rounded-lg bg-brand-dark px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-darker"
+                        aria-label={'Share ' + name + ' with agents'} onClick={() => {
+                            setError('');
+                            router.post(route('agents.tools.authorize', [business.uuid, key]), {
+                                connection: tool.connection, consent: true, ...permissions,
+                            }, requestOptions('Sharing…'));
+                        }}>Share with agents</button>}
+                    {current && live && tool.canRefresh !== false && !selecting && !changed && <button className={button + ' inline-flex items-center gap-2'}
                         aria-label={'Refresh ' + name} onClick={() => {
                             const url = route('agents.tools.refresh', [business.uuid, key]);
                             router.post(url, {}, requestOptions('Refreshing…'));
                         }}><ArrowPathIcon className="h-4 w-4" />Refresh now</button>}
-                    <button className={live && current ? 'text-sm font-semibold text-brand-darker hover:underline disabled:opacity-50' : button}
+                    <button className={live && connected ? 'text-sm font-semibold text-brand-darker hover:underline disabled:opacity-50' : button}
                         aria-label={isGoogle ? 'Choose access for ' + name : suggestion ? action : action + ' ' + name}
                         disabled={needsConsent} onClick={start}>{action}</button>
                     {fallback && <button disabled={needsConsent} className="text-sm text-slate-600 underline disabled:opacity-50" onClick={() => {
@@ -333,7 +362,8 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
     const needsConversion = pending.some((hire) => hire.role === 'conversion_manager');
     const imports = tools.filter(({ key }) => !manual.includes(key) && !web[key]);
     const connectedAds = imports.filter((tool) => ads.includes(tool.key) && (tool.resource || tool.current));
-    const adAccess = connectedAds.map((ad) => [ad.key, ad.current, ad.insights]);
+    const adAccess = connectedAds.map((ad) => [ad.key, ad.current, ad.insights, ad.hasRecipients]);
+    const noAgents = !imports.some((tool) => tool.agents.length || tool.insightIds?.length);
     const priority = (tool) => {
         if (tool.key === choices?.tool) return 0;
         if (needsConversion && ['ga4', 'clarity', 'hubspot'].includes(tool.key)) return 1;
@@ -345,7 +375,7 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
     const extras = tools.filter(({ key }) => manual.includes(key));
     // Discard unsubmitted choices if the recipients or available permissions change.
     const accessKey = (tool) => [
-        business.uuid, tool.key, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.recipientIds, tool.account,
+        business.uuid, tool.key, tool.connection, tool.connected, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.recipientIds, tool.account,
         choices?.tool === tool.key && choices.selection, [...ads, 'performance', 'budget'].includes(tool.key) && adAccess,
     ].join(':');
     const list = (sources) => <ul className="divide-y divide-stone-200">{sources.map((tool) =>
@@ -359,7 +389,11 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
                     <LockClosedIcon className="h-4 w-4" />Read-only access
                 </span>
             </div>
-            <p className="mt-2 text-sm leading-6 text-slate-600">Choose the sources your agents can read. Expanded insights let agents use data from multiple sources in reports and include any additional agents listed beside the option. AI apps already connected to those agents can read their new reports. You can remove access anytime. Live changes need separate approval.</p>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+                {noAgents ? 'Connect sources now, even without active agents. New connections stay with this business until you approve agent access. No work starts when you connect.'
+                    : 'Connect a source for your business. Only the agents listed for that source get access. Expanded insights let additional agents use the data in reports. AI apps connected to those agents can read their new reports.'}
+                {' '}You can remove access anytime. Live changes need separate approval.
+            </p>
             {pending.length === 1 && <p className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
                 <strong>{pending[0].name}</strong> · {needs[pending[0].role]}
             </p>}
@@ -369,13 +403,13 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
                     <li key={hire.uuid}><strong>{hire.name}</strong> · {needs[hire.role]}</li>)}</ul>
             </details>}
             {imports.some((tool) => google.includes(tool.key)) && <p className="mt-4 text-sm leading-6 text-slate-600">
-                Google grants read access across the account for each tool you choose. Select one resource for the listed agents.
+                Google grants read access across the account for each tool you choose. Select one resource for this business.
                 Workspace members and authorised SiteToSpend administrators can view reports. Removing access stops future checks with that tool and keeps past reports.{' '}
                 <a className="font-medium underline" href={route('privacy') + '#google-data'} target="_blank" rel="noopener noreferrer">How we use Google data</a>
             </p>}
-            {[errors.google_access, errors.hubspot_access, errors.recipientIds].filter(Boolean).map((error) =>
+            {[errors.google_access, errors.hubspot_access, errors.recipientIds, errors.connection, errors.insights].filter(Boolean).map((error) =>
                 <p key={error} role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{error}</p>)}
-            {imports.some((tool) => tool.current) && <p className="mt-3 text-sm text-slate-600">
+            {imports.some((tool) => tool.current && tool.canRefresh !== false) && <p className="mt-3 text-sm text-slate-600">
                 <strong>Refresh now</strong> requests a new run for each active agent using that source. Agents can reuse expanded summaries for up to 30 minutes for Clarity and five minutes for other tools.
             </p>}
             {!!websiteChecks.length && !choices && <ul className="divide-y divide-stone-200">
@@ -395,6 +429,6 @@ export default function AgentAccess({ business, tools, choices, hires, studioUrl
             <p className="mt-2 text-sm text-slate-600">Use these for a budget target, individual booking matches or data you can’t import directly.</p>
             {list(extras)}
         </details>}
-        <button onClick={onDone} className={button}>View agent work</button>
+        {onDone && <button onClick={onDone} className={button}>View agent work</button>}
     </div>;
 }
