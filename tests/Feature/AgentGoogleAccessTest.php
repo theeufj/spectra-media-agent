@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\AgentGoogleAccessController;
+use App\Http\Controllers\AgentToolAccessController;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Models\Scopes\CustomerScope;
@@ -534,7 +534,7 @@ class AgentGoogleAccessTest extends TestCase
 
     private function choices(): ?array
     {
-        return app(AgentGoogleAccessController::class)->choices(request(), $this->business);
+        return app(AgentToolAccessController::class)->choices(request(), $this->business);
     }
 
     private function chooseOnlyResource(string $tool, string $scope, string $id): AgentToolGrant

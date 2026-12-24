@@ -24,7 +24,9 @@ Set `AGENT_WORK_ENABLED=false` to pause invitations, assignments, approvals, dis
 
 ### Connect sources before assigning agents
 
-After confirming the website, open **Connect your data**. Google Analytics, Search Console, Tag Manager, Microsoft Clarity and HubSpot are available independently of assignments. Google Ads and Microsoft Advertising require a linked managed account. Both can be saved before sharing. Briefs, budgets and manual exports still appear only for the agents that use them.
+After confirming the website, open **Connect your data**. Google Analytics, Search Console, Tag Manager, Microsoft Clarity, HubSpot, Google Ads and Microsoft Advertising are available independently of assignments. Briefs, budgets and manual exports still appear only for the agents that use them.
+
+For ads, choose **Sign in with Google** or **Sign in with Microsoft**. Sign in with an account that can see the advertiser, choose one ad account and review the recipients. Select **Share reports** or, if no agents are listed, **Save connection**. You can also use an existing managed account where available. A direct connection never falls back to the managed account if access expires.
 
 When no eligible agent is listed, the connection is saved to the business with no agent access. Connecting does not resume paused agents or start work. If an agent already had access before being paused, its existing permission stays visible. Assigning or resuming an agent does not grant new access.
 
@@ -44,7 +46,7 @@ Assignment sends no new invitation, starts no work and grants no access to exist
 | Tag Manager | Website | Selected live GTM container and GA4 totals |
 | Reporting Analyst | GA4, HubSpot or ad performance | Other connected totals |
 | Conversion Manager | GA4, HubSpot, Microsoft Clarity or anonymous event references | Live tag inventory. Sessions alone cannot confirm a conversion. |
-| Paid Media Manager | A managed Google Ads or Microsoft Advertising account, or a manual performance export with a budget | Optional daily target for live account pacing, GA4 totals |
+| Paid Media Manager | A connected Google Ads or Microsoft Advertising account, or a manual performance export with a budget | Optional daily target for live account pacing, GA4 totals |
 | Competitor Analyst | Choose a suggested website or enter a public competitor page | Public page comparison |
 | Ad Creative Producer | Image prompt in Creative Studio or approved brief for ad copy | Brand kit, reference image and ad performance context |
 
@@ -54,12 +56,12 @@ Connect a source once for the listed assignments. Live checks repeat weekly. **R
 
 - Microsoft Clarity imports the selected project's 72-hour session count with its Data Export API token. HubSpot imports the count of deals won over the previous seven completed days. GA4 key events and CRM deal counts are separate measures. Individual reconciliation requires anonymous references.
 - For HubSpot sign-in, register the canonical HTTPS callback at `/auth/hubspot/callback` and configure `AGENT_HUBSPOT_CLIENT_ID` and `AGENT_HUBSPOT_CLIENT_SECRET` on the portal and workers. Request only `oauth` and `crm.objects.deals.read`. Owners can also connect with a deals-read private app token.
-- Managed ad reporting uses the existing management credentials and the verified account identifiers already linked to the business. For Microsoft Advertising, both the customer and account identifiers must be set. Owners cannot enter arbitrary IDs. Standard access supports one managed ad provider. With expanded access on both, agents report Google Ads and Microsoft Advertising separately. They never add attributed sales or compare a single budget with two accounts, even during a partial outage. Live imports take precedence over a saved CSV. An unsuccessful import never silently substitutes an old export.
+- Ad reporting uses the account selected by the owner. Standard access supports one ad provider. With expanded access on both, agents report Google Ads and Microsoft Advertising separately. They never add attributed sales or compare a single budget with two accounts, even during a partial outage. Live imports take precedence over a saved CSV. An unsuccessful import never silently substitutes an old export.
 - **Find competitors** reuses SiteToSpend’s rival discovery and website checks. An AI provider receives the public domain, offer and any market listed on the confirmed page. SiteToSpend checks suggested websites for shared offer terms. A match is a lead for the owner to review. The agent starts after the owner chooses a page. This lookup uses neither a search API nor the ads library. **Import from website** previews the public name and description. Edit and approve the brief before drafting. Neither preview changes permissions.
 
 ### Expanded read-only insights
 
-In **Manage tool access**, the owner can opt in separately for Analytics, Search Console, Tag Manager, Clarity, HubSpot and each linked ad account. The confirmation lists the currently eligible agents. New or replacement hires require renewed approval. Existing grants keep their original scope. This option does not share briefs, budgets, private documents or files across roles. The role's core inputs still apply. Expanded Clarity or managed ad access can also start Conversion Manager and Reporting Analyst without a file.
+In **Manage tool access**, the owner can opt in separately for Analytics, Search Console, Tag Manager, Clarity, HubSpot and each connected ad account. The confirmation lists the currently eligible agents. New or replacement hires require renewed approval. Existing grants keep their original scope. This option does not share briefs, budgets, private documents or files across roles. The role's core inputs still apply. Expanded Clarity or connected ad access can also start Conversion Manager and Reporting Analyst without a file.
 
 - **Analytics** compares the last seven completed days with the previous seven. Optionally select a [GA4 ordered funnel](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1alpha/properties/runFunnelReport) for leads (session start → form start → submission), shopping (view item → add to cart → checkout → purchase) or registration (session start → sign up). Ensure the corresponding events are instrumented. A missing or inconsistent sequence yields a warning. Key events can repeat. Ordered funnels count active users and may span sessions.
 - **Clarity** adds project-wide engagement, device mix, scroll depth, click friction and error metrics where available. Its rolling 72-hour window cannot be matched to individual GA4 users. Review heatmaps and recordings in Clarity to test a hypothesis about the step. Microsoft also offers a [separate Clarity MCP server](https://learn.microsoft.com/en-us/clarity/third-party-integrations/clarity-mcp-server) for authorised recording searches. SiteToSpend never imports replay links, recordings or heatmaps.
@@ -122,8 +124,21 @@ Invite the business with **Ad Creative Producer** selected. Once a verified owne
 - Set all four values together on web and workers. Refresh cached configuration and restart workers. Leaving all four blank preserves the existing OAuth client. Incomplete settings or reused credentials disable portal Google access. After switching clients, sign in with the same verified Google account. Owners must reconnect any previously shared Google tools under **Manage tool access**. Check that the selected resource is current before relying on scheduled reports.
 - Enable the [Analytics Admin](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/accountSummaries/list), [Analytics Data](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport), [Search Console](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) and [Tag Manager](https://developers.google.com/tag-platform/tag-manager/api/reference/rest/v2/accounts.containers.versions/live) APIs. Configure the consent screen for `analytics.readonly`, `webmasters.readonly` and `tagmanager.readonly` under `https://www.googleapis.com/auth/`. Check publishing status, required verification and test-user eligibility before inviting external partners. The app requests one tool at a time. Google scopes cover that tool across the authorising account. SiteToSpend limits subsequent reads to the selected resource.
 - The web service and workers need the same application encryption key and shared persistent cache. Selection tickets expire after ten minutes. Removing a tool deletes local credentials, cancels stale work and preserves completed reports. Owners can also revoke SiteToSpend through their Google account, which can affect multiple grants. Read-only credentials never authorise a write. The existing [managed GTM review](agent-monitoring.md) still requires separate owner approval for each exact change.
-- Google Ads reads require a previously verified managed customer account and owner consent. No customer ad OAuth, manager invitation or account provisioning runs during onboarding. If the account is outside SiteToSpend, share the daily performance export instead.
 - [Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-data-export-api) uses a project admin’s Data Export token. HubSpot uses a dedicated private app token with `crm.objects.deals.read`. The agent retrieves aggregate results only. Disconnect in the workspace to remove local credentials. Rotate or revoke the corresponding token at the provider to invalidate the token itself.
+
+### Direct ad reporting setup
+
+Ad sign-in is optional per provider. Register dedicated web OAuth clients for reporting, separate from SiteToSpend login, Google tools, OneDrive and campaign management. Configure the web service, scheduler and workers together, enable the matching platform, refresh cached configuration and restart workers. No business needs to join a SiteToSpend manager account.
+
+| Provider | Web callback | Settings |
+| --- | --- | --- |
+| Google Ads | `https://sitetospend.com/auth/agents/ads/google_ads/callback` | `AGENT_GOOGLE_ADS_CLIENT_ID`, `AGENT_GOOGLE_ADS_CLIENT_SECRET` |
+| Microsoft Advertising | `https://sitetospend.com/auth/agents/ads/microsoft_ads/callback` | `AGENT_MICROSOFT_ADS_CLIENT_ID`, `AGENT_MICROSOFT_ADS_CLIENT_SECRET`, existing `MICROSOFT_ADS_DEVELOPER_TOKEN`, `MICROSOFT_ADS_ENVIRONMENT=production` |
+
+- **Google** — Enable the Google Ads API in the reporting client's project. Check [production reporting access](https://developers.google.com/google-ads/api/docs/api-policy/access-levels) (Explorer or higher), add `https://www.googleapis.com/auth/adwords` to consent and check verification and test-user eligibility. The picker shows active advertisers the user can access directly. It skips manager and test accounts.
+- **Microsoft** — Register a web app in Entra that accepts work, school and personal accounts. Use [delegated advertising access](https://learn.microsoft.com/en-us/advertising/guides/authentication-oauth-get-tokens?view=bingads-13) with `https://ads.microsoft.com/msads.manage` and `offline_access`. The provider developer token identifies the app. The owner's sign-in authorises the account reads.
+- **Permissions** — Both providers can grant broader rights when the person signing in can edit ads. For provider-enforced read-only access use a [Google Ads Read-only user](https://developers.google.com/google-ads/api/docs/oauth/access-model) or a [Microsoft Advertising Viewer](https://learn.microsoft.com/en-us/advertising/guides/account-hierarchy-permissions?view=bingads-13). SiteToSpend uses the connection only to list accounts and request daily totals for the selected account. Agents never receive credentials.
+- **Verify** — Sign in as the invited owner of a business without a linked ad account. Check the account and recipient list before saving. Run Paid Media Manager and compare daily spend, clicks and conversions against the same completed days in the provider. Remove the source and confirm it cannot supply another report. Completed reports remain available. Revoke access at the provider to invalidate the external grant.
 
 ### Existing and manually configured workspaces
 
@@ -145,7 +160,7 @@ All roles require a public page URL. Only the page-checking roles fetch pages. T
 
 ### One-off CSV imports
 
-Paste or select a UTF-8 CSV. Performance exports use one total per day across the portfolio, up to 366 rows. Use one currency, no currency symbols and at most two decimal places. The most recent day anchors the report. For a manual assignment, leave the export blank only if this business already has saved campaign data. In an invited workspace with a managed account, agents read performance directly from that account.
+Paste or select a UTF-8 CSV. Performance exports use one total per day across the portfolio, up to 366 rows. Use one currency, no currency symbols and at most two decimal places. The most recent day anchors the report. For a manual assignment, leave the export blank only if this business already has saved campaign data. In an invited workspace with a connected ad account, agents read performance directly from that account.
 
 ```csv
 date,spend,clicks,conversions
@@ -176,7 +191,7 @@ provider,A124
 Run against a migrated PostgreSQL test database with external integrations disabled.
 
 ```sh
-php artisan test --filter='Agent(Portal|Schedule|BusinessInvitation|GoogleInvitation|GoogleAccess|ToolOnboarding|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport|HubSpotAccess|Suggestions|AdPerformance)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
+php artisan test --filter='Agent(Portal|Schedule|BusinessInvitation|GoogleInvitation|GoogleAccess|AdAccess|DirectGoogleAds|DirectMicrosoftAds|ToolOnboarding|SignIn|Operations|OnlyJobs|OnlyScheduledWork|OnboardingRegression|BillingRegression|SeoRegression|Hire|Work|PageReports|SiteMonitor|SeoMonitoring|ManagedTags|AnalysisReports|CreativeReport|SourceLedger|HubSpotImport|HubSpotAccess|Suggestions|AdPerformance)Test|MonitoredTagJourneyTest|ConnectedAgent|SyncAgentPerformance|ManagedAgentWorkTest|SeoAuditorOnboardingTest|AuthorizationCoverageTest'
 php artisan test --filter='AgentKnowledgeWorkspaceTest|AgentDocumentTest|BusinessKnowledgeTest|PerformanceTargetsTest|AgentCreativeReportTest|CreativeStudioTest'
 npm test -- agentOnboarding agentAssignment verificationContinuation businessKnowledge creativeStudio
 ```

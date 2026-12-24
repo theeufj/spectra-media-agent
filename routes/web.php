@@ -3,7 +3,6 @@
 use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
 use App\Http\Controllers\AgentConnectionController;
-use App\Http\Controllers\AgentGoogleAccessController;
 use App\Http\Controllers\AgentHubSpotController;
 use App\Http\Controllers\AgentInvitationController;
 use App\Http\Controllers\AgentKnowledgeController;
@@ -11,6 +10,7 @@ use App\Http\Controllers\AgentMcpOAuthController;
 use App\Http\Controllers\AgentOnboardingController;
 use App\Http\Controllers\AgentPortalController;
 use App\Http\Controllers\AgentSuggestionsController;
+use App\Http\Controllers\AgentToolAccessController;
 use App\Http\Controllers\AgentToolsController;
 use App\Http\Controllers\CreativeStudioController;
 use App\Http\Controllers\KnowledgeCloudController;
@@ -57,6 +57,8 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
             ->whereUuid('connection')->name('agents.connections.destroy');
     });
     Route::get('/auth/hubspot/callback', [AgentHubSpotController::class, 'callback'])->middleware('throttle:15,1,agent-hubspot')->name('agents.hubspot.callback');
+    Route::get('/auth/agents/ads/{tool}/callback', [AgentToolAccessController::class, 'callback'])
+        ->whereIn('tool', ['google_ads', 'microsoft_ads'])->middleware('throttle:15,1,agent-ads')->name('agents.ads.callback');
     Route::get('/auth/knowledge/{provider}/callback', [KnowledgeCloudController::class, 'callback'])
         ->whereIn('provider', ['notion', 'onedrive'])->middleware('throttle:15,1,knowledge-auth')->name('agents.knowledge.cloud.callback');
     Route::prefix('/businesses/{customer}/agents/knowledge/cloud')->name('agents.knowledge.cloud.')
@@ -96,8 +98,10 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/hubspot/start', [AgentHubSpotController::class, 'start'])->name('hubspot.start');
         Route::post('/tools/{tool}/refresh', [AgentToolsController::class, 'refresh'])->middleware('throttle:6,1,agent-refresh')->name('tools.refresh');
         Route::post('/tools/{tool}/authorize', [AgentToolsController::class, 'authorizeConnection'])->name('tools.authorize');
-        Route::post('/google/{tool}/start', [AgentGoogleAccessController::class, 'start'])->name('google.start');
-        Route::post('/google/{tool}/select', [AgentGoogleAccessController::class, 'select'])->name('google.select');
+        Route::post('/google/{tool}/start', [AgentToolAccessController::class, 'start'])->whereIn('tool', ['ga4', 'gtm', 'search_console'])->name('google.start');
+        Route::post('/google/{tool}/select', [AgentToolAccessController::class, 'select'])->whereIn('tool', ['ga4', 'gtm', 'search_console'])->name('google.select');
+        Route::post('/ads/{tool}/start', [AgentToolAccessController::class, 'start'])->whereIn('tool', ['google_ads', 'microsoft_ads'])->name('ads.start');
+        Route::post('/ads/{tool}/select', [AgentToolAccessController::class, 'select'])->whereIn('tool', ['google_ads', 'microsoft_ads'])->name('ads.select');
         Route::post('/setup', [AgentToolsController::class, 'setup'])->name('setup');
         Route::post('/{hire}/website', [AgentToolsController::class, 'website'])->name('website');
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');

@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers\Auth;
 
-use App\Http\Controllers\AgentGoogleAccessController;
 use App\Http\Controllers\AgentInvitationController;
+use App\Http\Controllers\AgentToolAccessController;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\AgentWork\AgentGoogleClient;
@@ -44,7 +44,7 @@ final class GoogleController extends Controller
     {
         $state = $request->query('state');
         if (is_string($state) && str_starts_with($state, 'agent-tool-')) {
-            return app(AgentGoogleAccessController::class)->callback($request);
+            return app(AgentToolAccessController::class)->callback($request);
         }
         if ($request->session()->has(AgentInvitationController::GOOGLE_INTENT)) {
             return app(AgentInvitationController::class)->googleCallback($request);

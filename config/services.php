@@ -91,6 +91,18 @@ return [
         'client_secret' => env('AGENT_GOOGLE_CLIENT_SECRET'),
     ],
 
+    // Reporting has its own consent screens, separate from login and campaign management.
+    'agent_ads' => [
+        'google_ads' => [
+            'client_id' => env('AGENT_GOOGLE_ADS_CLIENT_ID'),
+            'client_secret' => env('AGENT_GOOGLE_ADS_CLIENT_SECRET'),
+        ],
+        'microsoft_ads' => [
+            'client_id' => env('AGENT_MICROSOFT_ADS_CLIENT_ID'),
+            'client_secret' => env('AGENT_MICROSOFT_ADS_CLIENT_SECRET'),
+        ],
+    ],
+
     'google' => [
         'client_id' => env('GOOGLE_OAUTH_CLIENT_ID'),
         'client_secret' => env('GOOGLE_OAUTH_CLIENT_SECRET'),

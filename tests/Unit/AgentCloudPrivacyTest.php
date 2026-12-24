@@ -13,6 +13,11 @@ final class AgentCloudPrivacyTest extends TestCase
     public static function sensitivePaths(): array
     {
         return [
+            ['/auth/agents/ads/microsoft_ads/callback?code=secret&state=private', '/auth/agents/ads/[redacted]/callback'],
+            ['/auth/agents/ads/google_ads/callback?code=secret', '/auth/agents/ads/[redacted]/callback'],
+            ['/businesses/acme/agents/ads/microsoft_ads/select', '/businesses/[redacted]/agents/ads'],
+            ['/auth/google/callback?code=secret&state=private', '/auth/google/callback'],
+            ['/businesses/acme/agents/google/ga4/select', '/businesses/[redacted]/agents/google'],
             ['/auth/knowledge/onedrive/callback?code=secret&state=private', '/auth/knowledge/[redacted]/callback'],
             ['/auth/knowledge/notion/callback?code=secret', '/auth/knowledge/[redacted]/callback'],
             ['/businesses/acme/agents/knowledge', '/businesses/[redacted]/agents/knowledge'],
