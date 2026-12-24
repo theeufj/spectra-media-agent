@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Rules\SafePublicUrl;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\AgentHires;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\GoogleToolReader;
@@ -45,6 +47,25 @@ final class AgentToolsController extends Controller
         });
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Website confirmed. Your agents can start as their inputs become available.');
+    }
+
+    /** A later SEO or tag assignment can start with the public website alone. */
+    public function website(Request $request, Customer $customer, AgentHire $hire, AgentHires $hires): RedirectResponse
+    {
+        DB::transaction(function () use ($request, $customer, $hire, $hires) {
+            $business = Customer::lockForUpdate()->findOrFail($customer->id);
+            $this->tools->requireOwner($request->user(), $business);
+            $agent = $business->agentHires()->whereKey($hire->id)->where('status', 'pending')
+                ->whereIn('role', ['seo_auditor', 'tag_manager'])->lockForUpdate()->firstOrFail();
+            abort_unless($business->website && $agent->usesOwnerSetup() && $this->tools->current($agent, $business), 404);
+            $request->validate(['consent' => 'required|accepted', 'write' => 'prohibited']);
+            if ($request->input('website') !== $business->website) {
+                throw ValidationException::withMessages(['website' => 'The website changed. Reload to confirm it.']);
+            }
+            $hires->prepareInvitation($request->user(), $business, $agent, $agent->settings, true, true);
+        });
+
+        return redirect()->route('agents.workspace', $customer)->with('success', 'Website connected. The first check is queued.');
     }
 
     public function share(Request $request, Customer $customer, string $tool, AgentCatalogue $catalogue, ToolInsights $insights): RedirectResponse

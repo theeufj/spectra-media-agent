@@ -109,14 +109,45 @@ describe('operator-managed agent workspaces', () => {
         expect(screen.queryByText('Run audit')).toBeNull();
     });
 
-    it('allows the operator to configure a private workspace before sending the invitation', () => {
+    it('assigns a role in one click and keeps inviting the owner separate', () => {
         render(<Workspace enabled operator canInvite business={business} hires={[]} roles={[role]} />);
-        fireEvent.click(screen.getByText('SEO Auditor'));
-        expect(screen.getByLabelText('Public page URL').value).toBe(business.website);
+        fireEvent.click(screen.getByRole('button', { name: 'Assign SEO Auditor' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.assign/one', { role: 'seo_auditor' }, expect.any(Object));
+        expect(screen.queryByLabelText('Public page URL')).toBeNull();
+        post.mockClear();
         fireEvent.click(screen.getByText('Business access'));
         fireEvent.change(screen.getByLabelText('Owner email'), { target: { value: 'new@example.test' } });
         fireEvent.click(screen.getByText('Send invitation'));
         expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invite/one', { email: 'new@example.test' });
+    });
+
+    it('adds Conversion Manager before website setup and never asks staff for source data', () => {
+        const conversion = { key: 'conversion_manager', name: 'Conversion Manager', actions: ['reconcile'] };
+        const props = { enabled: true, operator: true, business: { ...business, website: null }, roles: [role, conversion] };
+        const first = { ...hire, ownerSetup: true, status: 'pending', managed: true, items: [] };
+        const { rerender } = render(<Workspace {...props} hires={[first]} />);
+        fireEvent.click(screen.getByText('Assign agent'));
+        expect(screen.queryByRole('button', { name: 'Assign SEO Auditor' })).toBeNull();
+        const add = screen.getByRole('button', { name: 'Assign Conversion Manager' });
+        fireEvent.click(add);
+        expect(add).toBeDisabled();
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.assign/one', { role: 'conversion_manager' }, expect.any(Object));
+        const { onSuccess } = post.mock.calls[0][2];
+        rerender(<Workspace {...props} hires={[first, { ...first, role: conversion.key, name: conversion.name, uuid: 'new' }]} />);
+        act(() => onSuccess());
+        expect(screen.getByRole('heading', { name: conversion.name })).toBeVisible();
+        expect(screen.getByText(/Waiting for the business owner/)).toBeVisible();
+        expect(screen.queryByText(/Data sources|Edit assignment|CSV|Action permissions|No runs yet|Public page URL|Check conversions|Connect sources/)).toBeNull();
+    });
+
+    it('shows a failed assignment and lets the admin try again', () => {
+        render(<Workspace enabled operator business={business} hires={[]} roles={[role]} />);
+        const add = screen.getByRole('button', { name: 'Assign SEO Auditor' });
+        fireEvent.click(add);
+        const { onError, onFinish } = post.mock.calls[0][2];
+        act(() => { onError({ role: 'This agent is already assigned.' }); onFinish(); });
+        expect(screen.getByRole('alert')).toHaveTextContent('This agent is already assigned.');
+        expect(add).toBeEnabled();
     });
 
     it('requires an explicit business invitation permission in operator mode', () => {
@@ -180,7 +211,7 @@ describe('operator-managed agent workspaces', () => {
     });
 
     it('creates a source, removes the secret from Inertia history and never reveals it again after dismissal', () => {
-        const props = { enabled: true, operator: true, business, hires: [] };
+        const props = { enabled: true, operator: true, business, hires: [connected] };
         const { rerender } = render(<Workspace {...props} />);
         fireEvent.click(screen.getByText('Data sources'));
         fireEvent.change(screen.getByLabelText('Source name'), { target: { value: source.name } });
@@ -357,8 +388,9 @@ describe('inviting a business', () => {
     });
 
     it('shows the invitation before manual setup and clears it when cancelled', () => {
-        render(<Operations businesses={[{ ...business, users_count: 0, active_count: 0, website: null, agent_invite_only: true }]} roles={roles} />);
+        render(<Operations businesses={[{ ...business, users_count: 0, active_count: 0, pending_count: 2, website: null, agent_invite_only: true }]} roles={roles} />);
         expect(screen.getByText('Awaiting business setup')).toBeInTheDocument();
+        expect(screen.getByText('2 awaiting setup')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Invite a business' }));
         fireEvent.click(screen.getByLabelText('Tag Manager'));
         fireEvent.click(screen.getByText('Cancel'));
@@ -376,6 +408,30 @@ describe('business tool permissions', () => {
         resource: null, current: false,
     };
     const props = { business, operator: false, canApprove: true, enabled: true, hires: [hire], tools: [analytics] };
+
+    it('takes the owner to Analytics and Clarity for a new conversion assignment even with other tools connected', () => {
+        const conversion = { ...hire, name: 'Conversion Manager', role: 'conversion_manager', status: 'pending', items: [], ownerSetup: true };
+        const clarity = { key: 'clarity', name: 'Microsoft Clarity', agents: [conversion.name] };
+        const gtm = { key: 'gtm', name: 'Google Tag Manager', resource: 'Live', current: true, agents: [conversion.name] };
+        render(<Workspace {...props} hires={[conversion]} tools={[gtm, { ...analytics, agents: [conversion.name] }, clarity]} />);
+        expect(screen.getByText(/One is enough to start/)).toBeVisible();
+        expect(screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent))
+            .toEqual(['Google Analytics', 'Microsoft Clarity', 'Google Tag Manager']);
+        fireEvent.click(screen.getByRole('button', { name: 'Connect Microsoft Clarity' }));
+        expect(screen.getByRole('link', { name: 'Open Microsoft Clarity' })).toHaveAttribute('href', 'https://clarity.microsoft.com/');
+        expect(screen.getByLabelText('Project API token')).toHaveAttribute('type', 'password');
+        expect(post).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('View reports'));
+        fireEvent.click(screen.getByRole('button', { name: 'Connect sources' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Choose access for Google Analytics' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.start/one,ga4', {}, expect.any(Object));
+    });
+
+    it('lets the owner share the confirmed website with an added public check without another login', () => {
+        render(<Workspace {...props} hires={[{ ...hire, status: 'pending', ownerSetup: true }]} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Use website for SEO Auditor' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.website/one,abc', { website: business.website, consent: true });
+    });
 
     it('asks the business to confirm the website before requesting private resources', () => {
         render(<Workspace {...props} business={{ ...business, website: null }} />);

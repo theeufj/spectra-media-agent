@@ -247,6 +247,7 @@ final class AgentTools
     public function current(AgentHire $hire, Customer $business): bool
     {
         return $business->agent_invite_only && ! $business->hasAdvertising() && ! $business->is_sandbox
+            && isset($hire->settings['url'], $hire->settings['tool_ids'])
             && $hire->settings['url'] === $business->website
             && $hire->settings['tool_ids'] == array_map(fn ($grant) => $grant->id, $this->forHire($hire, $business));
     }
@@ -260,7 +261,7 @@ final class AgentTools
         $hires = $business->agentHires()->where('operator_managed', true)->whereIn('status', ['pending', 'active', 'paused'])
             ->orderBy('id')->lockForUpdate()->get();
         foreach ($hires as $hire) {
-            if ($hire->settings && empty($hire->settings['invited'])) {
+            if (! $hire->usesOwnerSetup()) {
                 continue;
             }
             $grants = $this->forHire($hire, $business);

@@ -8,6 +8,7 @@ use App\Models\AgentKnowledgeSource;
 use App\Models\AgentToolGrant;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
@@ -312,6 +313,47 @@ class AgentToolOnboardingTest extends TestCase
         Http::assertSentCount(2);
         $this->assertSame(2, $this->business->agentHires()->where('status', 'pending')->count());
         $this->assertSame(1, AgentWorkItem::where('status', 'completed')->count());
+    }
+
+    public function test_admin_can_assign_conversion_manager_without_a_csv_and_only_the_owner_can_share_clarity(): void
+    {
+        $this->workspace(['reporting_analyst']);
+        $analyst = $this->business->agentHires()->sole();
+        $tools = app(AgentTools::class);
+        $analytics = $tools->grant($this->owner, $this->business, 'ga4', 'properties/123', 'Web', [
+            'scope' => 'https://www.googleapis.com/auth/analytics.readonly', 'refresh_token' => 'private',
+            'insights' => true, 'insightIds' => [$analyst->uuid],
+        ]);
+        $original = $analyst->workItems()->sole();
+        Http::fake([self::CLARITY => Http::response([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '42']]]])]);
+
+        $admin = User::factory()->create();
+        $admin->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+        $this->actingAs($admin)->post(route('admin.agents.assign', $this->business), ['role' => 'conversion_manager'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        // Even expanded Analytics access covers only the agents the owner saw when granting it.
+        $conversion = $this->business->agentHires()->where('role', 'conversion_manager')->sole();
+        $this->assertSame('pending', $conversion->status);
+        $this->assertFalse($conversion->workItems()->exists());
+        $this->assertSame([], $tools->forHire($conversion, $this->business));
+        $this->assertSame([$analyst->id], $analytics->refresh()->hire_ids);
+        Queue::assertPushed(RunAgentWork::class, 1);
+        $this->post(route('agents.google.start', [$this->business, 'ga4']))->assertNotFound();
+        $this->post(route('agents.tools.share', [$this->business, 'clarity']), ['consent' => true, 'tool_token' => 'admin-token'])
+            ->assertNotFound();
+        Http::assertNothingSent();
+
+        $this->actingAs($this->owner);
+        $this->share('clarity', ['tool_token' => 'owner-token']);
+        $this->assertSame('active', $conversion->refresh()->status);
+        $this->assertSame(['clarity'], array_keys($tools->forHire($conversion, $this->business)));
+        $report = $this->runHire('conversion_manager');
+        $this->assertSame('Conversion signals', $report['title']);
+        $this->assertSame(['Clarity sessions (72h)' => '42'], array_column($report['metrics'], 'value', 'label'));
+        $this->assertTrue($original->is($analyst->workItems()->sole()));
+        $this->assertSame('queued', $original->refresh()->status);
+        Http::assertSentCount(2);
     }
 
     public function test_clarity_and_hubspot_are_validated_encrypted_and_limited_to_the_intended_agents(): void

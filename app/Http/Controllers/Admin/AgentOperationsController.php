@@ -26,9 +26,13 @@ final class AgentOperationsController extends Controller
     {
         abort_unless(config('agent_work.enabled') && $request->user()->isFullAdmin(), 404);
         $businesses = Customer::agentBusinesses()
-            ->withCount(['users', 'agentHires as active_count' => fn ($query) => $query->where('status', 'active')])
+            ->withCount([
+                'users',
+                'agentHires as active_count' => fn ($query) => $query->where('status', 'active'),
+                'agentHires as pending_count' => fn ($query) => $query->where('status', 'pending')->where('operator_managed', true),
+            ])
             ->orderBy('name')->get(['id', 'uuid', 'name', 'website', 'timezone', 'agent_invite_only'])
-            ->map(fn (Customer $business) => $business->only(['uuid', 'name', 'website', 'timezone', 'agent_invite_only', 'users_count', 'active_count']));
+            ->map(fn (Customer $business) => $business->only(['uuid', 'name', 'website', 'timezone', 'agent_invite_only', 'users_count', 'active_count', 'pending_count']));
 
         $exceptions = AgentWorkItem::query()
             ->join('agent_hires as h', 'h.id', '=', 'agent_work_items.agent_hire_id')
@@ -95,10 +99,19 @@ final class AgentOperationsController extends Controller
         return redirect()->route('admin.agents.show', $business);
     }
 
-    public function assign(Request $request, Customer $customer, AgentHires $hires): RedirectResponse
+    public function assign(Request $request, Customer $customer, AgentHires $hires, WorkspaceInvitations $invitations): RedirectResponse
     {
-        if ($customer->agent_invite_only && ! $customer->website) {
-            throw ValidationException::withMessages(['hire' => 'Wait for the business to confirm its website before configuring agents.']);
+        abort_unless($request->user()->isFullAdmin(), 403);
+        if (! $request->hasAny(['actions', 'hire', 'version'])) {
+            $data = $request->validate(['role' => ['required', 'string']]);
+            $invitations->addAgent($customer, $data['role']);
+
+            return redirect()->route('admin.agents.show', $customer)->with('success', 'Agent assigned. The business owner can now connect sources.');
+        }
+
+        // A stale assignment form must not bypass owner setup in an invitation workspace.
+        if ($customer->agent_invite_only && (! $customer->website || ! $request->filled('hire'))) {
+            throw ValidationException::withMessages(['hire' => 'Reload the workspace to assign this agent. The business owner connects sources.']);
         }
         $data = $request->validate([
             'role' => ['required', 'string'], 'hire' => ['nullable', 'uuid'],

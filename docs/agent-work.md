@@ -22,6 +22,12 @@ Set `AGENT_WORK_ENABLED=false` to pause invitations, assignments, approvals, dis
 4. The owner sees the tools and inputs relevant to the selected agents. For each Google tool they approve read access, then explicitly select one resource for the listed agents. A provider account with access to that resource may differ from the sign-in account. They can skip tools and return via **Manage tool access**.
 5. Ready agents run automatically. Owners review results and respond to any requests in the workspace. Use **Business access** to revoke or resend an outstanding invitation. Sending a new link to the same address in that workspace invalidates the old link. Additional owners can see all existing reports.
 
+### Add an agent to a business
+
+Open **Businesses**, choose the workspace and select **Assign agent**. Choose the agent to assign it immediately. The owner sees **Connect your data** when they open the workspace. An administrator who also owns that business can choose **Open owner workspace**.
+
+Assignment sends no new invitation, starts no work and grants no access to existing connections. The owner approves the source for the listed agents. Conversion Manager can start with Google Analytics or Microsoft Clarity alone. For a later SEO Auditor or Tag Manager assignment the owner can choose **Use website** to start checks on the confirmed public site.
+
 ### What starts each agent
 
 | Agent | First run | Other evidence |
@@ -113,9 +119,9 @@ Invite the business with **Ad Creative Producer** selected. Once a verified owne
 
 ### Existing and manually configured workspaces
 
-**Create a workspace without inviting** still supports staff-led setup. Enter the name, website and time zone, configure each assignment and invite the owner via **Business access**. Existing password invitations continue to work. Manual assignments use their configured inputs and schedule. See [connected sources](agent-sources.md) for recurring imports and [site monitoring](agent-monitoring.md) for multi-page checks.
+With **Create a workspace without inviting**, enter the name, website and time zone, assign agents and invite the owner via **Business access**. Existing password invitations continue to work. Existing manual assignments retain their configured inputs, edit controls and schedule. See [connected sources](agent-sources.md) for recurring imports and [site monitoring](agent-monitoring.md) for multi-page checks.
 
-## Available work
+## Existing manual assignments
 
 | Agent | Operator input | Result |
 | --- | --- | --- |
