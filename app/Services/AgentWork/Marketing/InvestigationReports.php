@@ -1,0 +1,133 @@
+<?php
+
+namespace App\Services\AgentWork\Marketing;
+
+use App\Models\AgentHire;
+use App\Models\AgentWorkItem;
+use App\Models\Customer;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
+use App\Services\AgentWork\Mcp\AgentReader;
+use App\Services\AgentWork\Outcomes\ActionPlan;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+
+/** Derive progress from the original work, including approval, cancellation, failure and owner reviews. */
+final readonly class InvestigationReports
+{
+    public function __construct(private InvestigationGoals $goals, private InvestigationBrief $brief, private AgentReader $reader) {}
+
+    public function present(Customer $business, Collection $investigations, array $roster, bool $shared = false): array
+    {
+        if ($investigations->isEmpty()) {
+            return [];
+        }
+        $uuids = $investigations->flatMap(fn ($run) => array_column($run->delegations, 'work_uuid'))->filter()->unique();
+        $items = AgentWorkItem::forCustomer($business)->whereIn('uuid', $uuids)->where('action', '!=', 'publish_tag')
+            ->with(['events' => fn ($query) => $query->forCustomer($business)
+                ->whereIn('event', ['completed', 'plan_created', 'plan_reviewed'])->latest('id')])
+            ->get()->keyBy('uuid');
+        $latest = AgentWorkItem::forCustomer($business)->whereIn('agent_hire_id', $items->pluck('agent_hire_id'))
+            ->where('action', '!=', 'publish_tag')->whereIn('status', ['completed', 'partial', 'failed'])
+            ->selectRaw('agent_hire_id, max(id) as last_id')->groupBy('agent_hire_id')->pluck('last_id', 'agent_hire_id');
+
+        $result = [];
+        foreach ($investigations as $run) {
+            $tasks = $reports = [];
+            // PostgreSQL JSONB does not preserve the order shown in the team preview.
+            foreach (InvestigationGoals::roles($run->goal) as $role) {
+                $ref = $run->delegations[$role];
+                $hire = $roster[$role]['hire'] ?? null;
+                $item = $items->get($ref['work_uuid']);
+                $work = $roster[$role]['work'] ?? null;
+                $status = $this->status($ref, $hire, $work, $item, $latest);
+                if ($shared && $ref['work_uuid'] && $status === 'stale') {
+                    return []; // Consent or evidence changed after this brief was shared.
+                }
+                if ($status === 'completed' && $item && $hire) {
+                    $report = $this->observations($item, $hire, $shared);
+                    if ($report === null) {
+                        $status = 'partial';
+                    } else {
+                        $reports[$role] = $report;
+                    }
+                }
+                $tasks[] = $this->goals->specialist($role) + [
+                    'agent_uuid' => $hire?->uuid === $ref['agent_uuid'] ? $ref['agent_uuid'] : null,
+                    'work_uuid' => $status === 'stale' ? null : $item?->uuid, 'status' => $status,
+                    'finished_at' => $status === 'stale' ? null : $item?->getAttribute('finished_at')?->toIso8601ZuluString(),
+                    'reused' => $ref['reused'],
+                ];
+            }
+            if ($shared && ! $reports) {
+                return [];
+            }
+            $statuses = array_column($tasks, 'status');
+            $brief = $this->brief->compose($run->goal, $reports, $tasks);
+            if ($shared) {
+                // Preserve coverage and warnings, without naming any non-participants.
+                $tasks = array_values(array_filter($tasks, static fn ($task) => $task['work_uuid']));
+                $roles = array_column($tasks, 'role');
+                foreach ($brief['findings'] as $index => $finding) {
+                    $brief['findings'][$index]['roles'] = array_values(array_intersect($finding['roles'], $roles));
+                }
+            }
+            $result[] = [
+                'uuid' => $run->uuid, 'goal' => $run->goal, 'label' => InvestigationGoals::label($run->goal),
+                'created_at' => $run->created_at->toIso8601ZuluString(),
+                'status' => match (true) {
+                    array_intersect($statuses, ['queued', 'running']) !== [] => 'running',
+                    array_intersect($statuses, ['awaiting_approval', 'waiting_for_data']) !== [] => 'waiting',
+                    ! $reports => 'unavailable',
+                    count($reports) < count($statuses) => 'partial',
+                    default => 'completed',
+                },
+                'tasks' => $tasks,
+                ...($shared ? [] : ['objective' => $run->objective, 'share_with_ai' => $run->share_with_ai]),
+            ] + $brief;
+        }
+
+        return $result;
+    }
+
+    private function status(array $ref, ?AgentHire $hire, ?array $work, ?AgentWorkItem $item, Collection $latest): string
+    {
+        if (! $ref['work_uuid']) {
+            return $ref['status'];
+        }
+        if (! $hire || ! $item || $hire->uuid !== $ref['agent_uuid'] || $item->agent_hire_id !== $hire->id
+            || $hire->scope_version !== $ref['version'] || $item->scope_version !== $hire->scope_version
+            || ! $work || $work['action'] !== $item->action || $work['target'] !== $item->target) {
+            return 'stale';
+        }
+        if (in_array($item->status, AgentWorkItem::OPEN_STATUSES, true) && ! $item->deadline_at->isFuture()) {
+            return 'expired';
+        }
+        if ($item->status === 'completed' && ($item->needs_refresh || ($item->revision && ! $item->is_current) || $latest->get($hire->id) !== $item->id
+            || ! $item->getAttribute('finished_at')?->gte(now()->subWeek()))) {
+            return 'stale';
+        }
+
+        return $item->status;
+    }
+
+    private function observations(AgentWorkItem $item, AgentHire $hire, bool $shared): ?array
+    {
+        $event = $item->events->firstWhere('event', 'completed');
+        if (! $event?->evidence || ActionPlan::hasMissingImports($event->evidence)) {
+            return null;
+        }
+        $public = ReportKnowledge::publicReport($event->evidence);
+        $findings = array_map(static fn ($row) => Arr::only($row, ['title', 'severity']), $public['findings'] ?? []);
+        $plan = $item->events->first(fn ($event) => in_array($event->event, ['plan_created', 'plan_reviewed'], true));
+
+        $actions = $plan?->evidence['actions'] ?? [];
+
+        return [
+            'metrics' => array_map(static fn ($row) => Arr::only($row, ['label', 'value']), $public['metrics'] ?? []),
+            'findings' => $findings, 'actions' => $shared ? array_map($this->reader->step(...), $actions) : $actions,
+            'started_at' => $item->getAttribute('started_at')?->toIso8601ZuluString(), 'finished_at' => $item->getAttribute('finished_at')?->toIso8601ZuluString(),
+            'period_start' => $item->period_start, 'period_end' => $item->period_end, 'target' => $item->target,
+            'timezone' => $hire->timezone,
+        ];
+    }
+}

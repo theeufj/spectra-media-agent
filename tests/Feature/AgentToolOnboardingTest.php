@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -751,6 +752,29 @@ class AgentToolOnboardingTest extends TestCase
             $this->assertStringContainsString('60 of 100', $byName['Largest GA4 drop by users · form_start → form_submit']['detail']);
         }
         $this->assertCount(7, array_unique($checks));
+
+        // Use the same seven reports to investigate rising traffic and a stalled lead funnel.
+        $manager = $this->actingAs($this->owner)->get(route('agents.workspace', $this->business))
+            ->assertOk()->viewData('page')['props']['manager'];
+        $team = collect($manager['goals'])->sole('key', 'overview')['team'];
+        $this->assertCount(7, $team);
+        $this->post(route('agents.investigations.store', $this->business), [
+            'goal' => 'overview', 'team' => $team, 'request_id' => (string) Str::uuid(), 'share_with_ai' => true,
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $view = $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page')['props']['manager']['investigations'][0];
+        $this->assertSame('completed', $view['status'], json_encode(array_column($view['tasks'], 'status', 'role')));
+        $this->assertTrue($view['share_with_ai']);
+        auth()->forgetGuards();
+        $brief = $this->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'list_agents', 'arguments' => [],
+        ]], ['Authorization' => 'Bearer '.$token])->assertOk()->assertDontSee('secret-')->assertDontSee('private-example')
+            ->assertDontSee('1234567890')->assertJsonStructure(['result' => ['structuredContent' => ['agents', 'marketing_manager']]])
+            ->json('result.structuredContent.marketing_manager');
+        $this->assertSame('completed', $brief['status']);
+        $this->assertCount(7, $brief['tasks']);
+        $journey = collect($brief['findings'])->sole('title', 'Check the journey taken by the extra traffic');
+        $this->assertSame(['reporting_analyst', 'conversion_manager'], $journey['roles']);
+        $this->assertStringContainsString('33.3% completion', $journey['detail']);
         $this->assertCount(2, Http::recorded(fn ($r) => str_starts_with($r->url(), $ga4)));
         $this->assertCount(2, Http::recorded(fn ($r) => $r->url() === self::DEALS));
         $this->assertSame(7, AgentWorkItem::where('status', 'completed')->count());

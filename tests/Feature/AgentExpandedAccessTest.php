@@ -16,6 +16,8 @@ use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 final class AgentExpandedAccessTest extends TestCase
@@ -82,7 +84,7 @@ final class AgentExpandedAccessTest extends TestCase
         return $latest['report'];
     }
 
-    public function test_one_explicit_grant_supplies_clarity_evidence_to_all_seven_workers_and_their_mcp_reports(): void
+    private function setupAllSeven(): void
     {
         $this->workspace(array_keys(config('agent_work.roles')));
         Http::fake([
@@ -108,6 +110,59 @@ final class AgentExpandedAccessTest extends TestCase
         $grant = AgentToolGrant::forCustomer($this->business)->where('tool', 'clarity')->sole();
         $this->assertSame($hires->pluck('id')->all(), $grant->hire_ids);
         $this->assertArrayNotHasKey('insightIds', $grant->credentials);
+    }
+
+    public function test_manager_delegates_all_seven_and_compares_the_same_reports_the_owner_reviews(): void
+    {
+        $this->setupAllSeven();
+        $url = route('agents.workspace', $this->business);
+        $manager = fn () => $this->get($url)->assertOk()->assertDontSee('hidden-')->viewData('page')['props']['manager'];
+        $overview = collect($manager()['goals'])->sole('key', 'overview');
+        $this->assertCount(7, $overview['team']);
+        $start = fn () => $this->post(route('agents.investigations.store', $this->business), [
+            'goal' => 'overview', 'team' => $overview['team'], 'request_id' => (string) Str::uuid(),
+        ])->assertSessionHasNoErrors()->assertRedirect($url);
+
+        Queue::fake();
+        $start();
+        $first = $manager()['investigations'][0];
+        $this->assertSame('running', $first['status']);
+        $this->assertSame([true], array_unique(array_column($first['tasks'], 'reused')));
+        Queue::assertNothingPushed();
+        $hires = app(Connections::class)->hires($this->business);
+        foreach ($hires as $hire) {
+            $this->runAndRead($hire);
+        }
+        $current = $manager();
+        $this->assertNotEmpty($current['suggestion']['goal']);
+        $brief = $current['investigations'][0];
+        $this->assertSame('completed', $brief['status'], json_encode($brief['tasks']));
+        $this->assertCount(7, array_unique(array_column($brief['priorities'], 'role')));
+        $this->assertStringContainsString('7 of 7', $brief['summary']);
+        $this->assertNotEmpty($brief['findings']);
+        $this->assertFalse($brief['share_with_ai']);
+        foreach ($brief['tasks'] as $task) {
+            $this->assertSame(app(AgentReader::class)->report($hires[$task['agent_uuid']])['work']['work_uuid'], $task['work_uuid']);
+        }
+
+        $this->travel(6)->minutes();
+        $start();
+        Queue::assertPushed(RunAgentWork::class, 7);
+        $this->assertSame([false], array_unique(array_column($manager()['investigations'][0]['tasks'], 'reused')));
+        foreach ($hires as $hire) {
+            $this->runAndRead($hire);
+        }
+        [$new, $old] = $manager()['investigations'];
+        $this->assertSame('completed', $new['status']);
+        $this->assertSame('unavailable', $old['status']);
+        $this->assertEmpty($old['priorities']);
+        $this->assertDatabaseMissing('agent_work_items', ['customer_id' => $this->business->id, 'action' => 'publish_tag']);
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
+    }
+
+    public function test_one_explicit_grant_supplies_clarity_evidence_to_all_seven_workers_and_their_mcp_reports(): void
+    {
+        $this->setupAllSeven();
         $steps = [];
         foreach (app(Connections::class)->hires($this->business) as $hire) {
             $this->assertSame('active', $hire->status, $hire->role);

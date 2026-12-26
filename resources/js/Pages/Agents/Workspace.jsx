@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
     ArrowPathIcon, ArrowTrendingUpIcon, BookOpenIcon, ChartBarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon,
-    CircleStackIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, LinkIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
+    CircleStackIcon, ClipboardDocumentListIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, LinkIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
     ScaleIcon, TagIcon, UserPlusIcon,
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
@@ -14,6 +14,7 @@ import AssignmentForm from './AssignmentForm';
 import DataSources from './DataSources';
 import AgentAccess from './AgentAccess';
 import ActionPlan, { PlanSummary } from './ActionPlan';
+import MarketingManager from './MarketingManager';
 
 const ICONS = {
     seo_auditor: MagnifyingGlassIcon, paid_media_manager: ArrowTrendingUpIcon, tag_manager: TagIcon,
@@ -33,8 +34,8 @@ const activityTime = (item) => (item.report && item.finished) || item.requested;
 const TITLES = { publish_tag: 'Live GTM change', audit: 'SEO audit', recheck: 'SEO recheck', inspect: 'Tag check', report: 'Performance report', draft: 'Ad draft', compare: 'Competitor comparison', review: 'Budget review', reconcile: 'Conversion check' };
 const RUN = { audit: 'Run audit', recheck: 'Recheck page', inspect: 'Check tags', report: 'Create report', draft: 'Draft ads', compare: 'Compare pages', review: 'Review spend', reconcile: 'Check conversions' };
 
-function ProgressUpdates({ frequency }) {
-    usePoll(frequency, { only: ['hires', 'enabled', 'canApprove'] });
+function ProgressUpdates({ frequency, withManager }) {
+    usePoll(frequency, { only: ['hires', 'enabled', 'canApprove', ...(withManager ? ['manager'] : [])] });
     return null;
 }
 
@@ -129,7 +130,30 @@ function reveal(element) {
     element?.scrollIntoView?.({ block: 'start' });
 }
 
-function Report({ item, timezone, owner, reportRef, onBack }) {
+function RelatedInvestigations({ investigations, hire, item, timezone, onOpen }) {
+    if (item.outdated || !item.uuid) return null;
+    const related = investigations.filter((run) => run.tasks.some((task) =>
+        task.status === 'completed' && task.agent_uuid === hire.uuid && task.work_uuid === item.uuid));
+    if (!related.length) return null;
+
+    return <div className="mt-4 rounded-xl bg-stone-50 px-4 py-2 text-sm">
+        <p className="pt-1 text-xs font-semibold text-slate-600">Used by Marketing Manager</p>
+        <ul aria-label="Related investigations" className="divide-y divide-stone-200">
+            {related.map((run) => <li key={run.uuid}>
+                <button type="button" className="flex min-h-10 w-full flex-wrap items-center gap-x-2 py-1 text-left font-semibold text-brand-darker hover:underline"
+                    onClick={() => onOpen(run.uuid)}>
+                    <span>View investigation · {run.label}</span>
+                    <span className="ml-auto flex items-center gap-1">
+                        <time className="text-xs font-normal text-slate-600" dateTime={run.created_at}>{timestamp(run.created_at, timezone, 'medium')}</time>
+                        <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                </button>
+            </li>)}
+        </ul>
+    </div>;
+}
+
+function Report({ item, timezone, owner, reportRef, onBack, children }) {
     const report = item.report;
     return (
         <article id="agent-report" ref={reportRef} tabIndex={-1} aria-labelledby="agent-report-title" aria-describedby="agent-report-time"
@@ -153,6 +177,7 @@ function Report({ item, timezone, owner, reportRef, onBack }) {
             </div>
             <p className="mt-2 break-all text-xs text-slate-500">{item.target}</p>
             <p className="mt-3 break-words leading-7 text-slate-700">{report.summary}</p>
+            {children}
             {!!report.metrics?.length && <dl className="mt-5 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))]">
                 {report.metrics.map((metric, i) => <div key={i} className="rounded-xl bg-stone-50 p-4">
                     <dt className="text-xs font-medium text-slate-600">{metric.label}</dt>
@@ -228,7 +253,7 @@ function Request({ item, timezone, canApprove, busy, post, inspecting }) {
     </div>;
 }
 
-function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources, ownerWorkspaceUrl, onConnect }) {
+function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources, ownerWorkspaceUrl, onConnect, investigations, onInvestigation }) {
     const [selected, select] = useState(requestedWork);
     const reportRef = useRef(null);
     const activityRef = useRef(null);
@@ -244,6 +269,8 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     const current = hire.items[0];
     const awaitingOwner = hire.ownerSetup && hire.status === 'pending';
     const pending = hire.items.filter(waiting);
+    // The request selected in a brief should precede any unrelated approvals.
+    if (requestedWork) pending.sort((a, b) => Number(b.uuid === requestedWork) - Number(a.uuid === requestedWork));
     const report = hire.items.find((item) => item.uuid === selected && item.report) || hire.items.find((item) => item.report);
     const inputs = operator && hire.connected ? sources.filter((source) => hire.settings.source_ids?.includes(source.uuid)) : [];
     const revoked = inputs.some((source) => source.revoked_at);
@@ -338,7 +365,9 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                 </button>
             </ChangeReview>}
             {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove}
-                reportRef={reportRef} onBack={() => reveal(activityRef.current)} />}
+                reportRef={reportRef} onBack={() => reveal(activityRef.current)}>
+                <RelatedInvestigations investigations={investigations} hire={hire} item={report} timezone={business.timezone} onOpen={onInvestigation} />
+            </Report>}
             {!current && !awaitingOwner && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
                 {operator ? 'No runs yet. Use an enabled action above or wait for the next scheduled check.' : 'No reports yet. Your team will share results here after the first run.'}
             </p>}
@@ -367,7 +396,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, connectionsUrl, ownerWorkspaceUrl }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, connectionsUrl, ownerWorkspaceUrl, manager }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -386,16 +415,34 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
     const available = roles.filter((role) => !active.some((hire) => hire.role === role.key));
     const editRole = roles.find((role) => role.key === chosen);
     const manualHire = active.find((hire) => hire.role === chosen && !hire.ownerSetup);
-    const updating = hires.some((hire) => hire.items.some(running)) ? 4500
-        : hires.some((hire) => hire.items.some((item) => item.status === 'waiting_for_data')) ? 60000 : null;
-    const pick = (id) => { setChosen(id); setView('work'); };
+    const [brief, selectBrief] = useState(null);
+    const [managerTask, setManagerTask] = useState(null);
+    const panel = useRef(null);
+    const withManager = !!(manager && !operator && enabled && canApprove && business.website);
+    const investigations = withManager ? manager.investigations : [];
+    const showingManager = withManager && view === 'manager';
+    const showingWork = view === 'work' || (view === 'manager' && !withManager);
+    const investigating = investigations.some((item) => item.status === 'running');
+    const waitingOnTeam = investigations.some((item) => item.status === 'waiting');
+    const needsApproval = investigations.some((item) => item.tasks.some((task) => task.status === 'awaiting_approval'));
+    const updating = investigating || hires.some((hire) => hire.items.some(running)) ? 4500
+        : waitingOnTeam || hires.some((hire) => hire.items.some((item) => item.status === 'waiting_for_data')) ? 60000 : null;
+    const pick = (id, task = null) => { setChosen(id); setView('work'); setManagerTask(task); };
+    const openManager = (uuid = brief) => {
+        flushSync(() => { selectBrief(uuid); setView('manager'); });
+        reveal(panel.current);
+    };
+    const openTask = (task) => {
+        flushSync(() => pick(task.agent_uuid, task));
+        reveal(panel.current);
+    };
     const edit = (role) => { setChosen(role); setView('edit'); };
     const showRoles = operator && enabled && (view === 'add' || (!selected && view === 'work'));
     const row = (hire) => {
         const status = hire.items.find((item) => item.status === 'awaiting_approval')?.status
             || hire.items.find(waiting)?.status || hire.items[0]?.status;
         return <button key={hire.uuid} onClick={() => pick(hire.uuid)}
-            aria-pressed={selected?.uuid === hire.uuid && view === 'work'}
+            aria-pressed={selected?.uuid === hire.uuid && showingWork}
             className="flex w-full items-center gap-3 rounded-xl border border-transparent p-3 text-left hover:bg-white aria-pressed:border-stone-200 aria-pressed:bg-white aria-pressed:shadow-sm">
             <AgentIcon role={hire.role} />
             <span className="min-w-0 flex-1">
@@ -412,7 +459,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
     return (
         <AgentLayout businessUuid={operator ? undefined : business.uuid}>
             <Head title={business.name} />
-            {enabled && view === 'work' && updating && <ProgressUpdates key={updating} frequency={updating} />}
+            {enabled && (showingWork || showingManager) && updating && <ProgressUpdates key={updating + '-' + withManager} frequency={updating} withManager={withManager} />}
             <header className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-stone-200 pb-7">
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-brand-darker">{operator ? 'Manage workspace' : 'Your agent workspace'}</p>
@@ -446,21 +493,41 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     googleGroupAvailable={googleGroupAvailable} hires={active} business={business} studioUrl={studioUrl} onDone={hires.length ? () => setView('work') : null} />
             </div> : <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
                 <nav aria-label="Assigned agents" className="min-w-0 space-y-1">
+                    {withManager && <button onClick={() => openManager()} aria-pressed={showingManager}
+                        className="mb-4 flex w-full items-center gap-3 rounded-xl border border-stone-200 bg-white p-3 text-left hover:border-brand-dark aria-pressed:border-brand-dark aria-pressed:shadow-sm">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-dark text-white">
+                            <ClipboardDocumentListIcon aria-hidden="true" className="h-5 w-5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-semibold">Marketing Manager</span>
+                            <span className="text-xs text-slate-600">{needsApproval ? 'Needs approval'
+                                : investigating ? 'Investigating' : waitingOnTeam ? 'Waiting for data'
+                                : investigations.length ? 'View investigations' : 'Start an investigation'}</span>
+                        </span>
+                        <ChevronRightIcon className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                    </button>}
                     <h2 className="mb-3 px-3 text-sm font-semibold text-slate-600">Assigned agents · {active.length}</h2>
                     {active.map(row)}
                     {!active.length && <p className="px-3 text-sm leading-6 text-slate-500">No active assignments yet.</p>}
                     {!!archived.length && <details className="pt-4"><summary className="cursor-pointer p-3 text-sm font-semibold text-slate-600">Past assignments</summary>{archived.map(row)}</details>}
                 </nav>
-                <div className="min-w-0">
-                    {view !== 'work' && <button onClick={() => setView('work')} className="mb-4 text-sm font-semibold text-brand-darker hover:underline">← Back to workspace</button>}
+                <div ref={panel} tabIndex={-1} className="min-w-0 scroll-mt-6 focus:outline-none">
+                    {!showingWork && !showingManager && <button onClick={() => setView('work')} className="mb-4 text-sm font-semibold text-brand-darker hover:underline">← Back to workspace</button>}
+                    {showingManager && <MarketingManager key={business.uuid} manager={manager} business={business}
+                        selected={brief} onSelect={selectBrief} onOpen={openTask} onConnect={showTools ? () => setView('tools') : null}
+                        onStarted={() => { selectBrief(null); reveal(panel.current); }}
+                        formatTime={(value) => timestamp(value, business.timezone)} />}
+                    {withManager && showingWork && managerTask && <button className="mb-4 text-sm font-semibold text-brand-darker hover:underline"
+                        onClick={() => openManager()}>← Back to Marketing Manager</button>}
                     {showRoles && <AssignAgent business={business} roles={available} onAssigned={pick} />}
                     {view === 'edit' && editRole && manualHire && <AssignmentForm key={business.uuid + chosen} business={business} role={editRole}
                         sources={sources} hire={manualHire} onClose={() => pick(chosen)} />}
                     {view === 'sources' && operator && enabled && <DataSources key={business.uuid} business={business} sources={sources} sourceToken={sourceToken} />}
                     {view === 'access' && operator && canInvite && <Access business={business} invitations={invitations} contacts={contacts} enabled={enabled} />}
-                    {!showRoles && view === 'work' && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
-                        enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={requestedWork}
+                    {!showRoles && showingWork && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
+                        enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={managerTask ? managerTask.work_uuid : requestedWork}
                         sources={sources} onEdit={() => edit(selected.role)} ownerWorkspaceUrl={ownerWorkspaceUrl}
+                        investigations={managerTask ? [] : investigations} onInvestigation={openManager}
                         onConnect={showTools ? () => setView('tools') : null} /> :
                         <p className={PANEL}>Your team will add your agents here. You can sign out and return any time.</p>)}
                 </div>

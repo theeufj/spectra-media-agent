@@ -10,6 +10,8 @@ final class AgentServer extends Server
 
     protected string $instructions = <<<'TEXT'
         Read existing work from the agents the owner shared in one business. Start with list_agents.
+        If list_agents includes marketing_manager, check the coverage and status of the shared investigation.
+        Follow its work UUIDs with get_report to verify the evidence. Missing checks are not zero activity.
         Use get_work_history for dates, status and revisions. A missing report means there is no completed report.
         When work.outdated_reason is newer_run_failed, tell the user a newer attempt failed. Give the original
         report date and failed_at if available. Do not present that report as current.

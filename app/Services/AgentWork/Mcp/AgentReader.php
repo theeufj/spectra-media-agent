@@ -103,7 +103,7 @@ final readonly class AgentReader
     }
 
     /** Review history, identities and approval controls stay in the workspace. */
-    private function step(array $row): array
+    public function step(array $row): array
     {
         $fields = ['title', 'evidence', 'action', 'impact', 'confidence', 'effort', 'status', 'last_seen',
             'due_at', 'metric', 'baseline', 'current', 'outcome'];

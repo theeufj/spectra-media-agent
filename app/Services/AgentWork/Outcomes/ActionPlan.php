@@ -23,6 +23,12 @@ final readonly class ActionPlan
         private MonitoringInvestigations $monitoring,
     ) {}
 
+    public static function hasMissingImports(array $report): bool
+    {
+        return array_any(array_column($report['findings'] ?? [], 'title'), static fn ($title) => is_string($title)
+            && (str_starts_with($title, 'Could not read ') || str_starts_with($title, 'Import deferred')));
+    }
+
     public function build(AgentHire $hire, AgentWorkItem $item, array $report, ?array $previous, array $memory): array
     {
         $time = $item->getAttribute('finished_at') ?? throw new \LogicException('A plan needs a completed check.');
@@ -32,7 +38,7 @@ final readonly class ActionPlan
             'seo_auditor', 'tag_manager', 'competitor_analyst', 'paid_media_manager' => $this->monitoring->investigate($hire->role, $report, $previous),
             default => [],
         };
-        $partial = array_any(array_column($report['findings'] ?? [], 'title'), static fn ($title) => is_string($title) && (str_starts_with($title, 'Could not read ') || str_starts_with($title, 'Import deferred')));
+        $partial = self::hasMissingImports($report);
         if ($partial) {
             array_unshift($proposals, new Proposal(
                 'check_access', 'Restore missing evidence', 'At least one connected source did not return data.',

@@ -1,10 +1,30 @@
 # Invite-only agent workspaces
 
-Site to Spend staff invite a business by email and choose its agents. The owner confirms the website, selects resources, shares inputs and can remove access. Staff control assignments and manual runs. Owners can approve or decline requests. Members can read reports.
+Site to Spend staff invite a business by email and choose its agents. The owner confirms the website, selects resources, shares inputs and can remove access. Staff control assignments and individual manual runs. Owners can start a team investigation and approve or decline requests. Members can read reports.
 
 Staff handle invoicing separately. Assigning an agent stores operator-managed access. It creates no Stripe customer, subscription, paid period, ad account, credit or campaign. Ordinary checks produce reports or drafts. The only live change available is a separately approved pause or restoration of an identical GA4 tag in a bound GTM container. These agents do not publish ads, edit website content or change budgets.
 
 Owners can also [connect ChatGPT, Claude or another compatible MCP client to read selected agents, reports and history](agent-mcp.md).
+
+## Marketing Manager
+
+After website setup, open **View reports → Marketing Manager** as a verified business owner. Select a question, review the participating agents and press **Start investigation**. A suggestion may come from an open priority or a worsening result. The five questions choose the team. The optional goal note is encrypted, visible to business owners and excluded from specialist inputs and connected AI apps.
+
+| Question | Assignments the manager checks |
+| --- | --- |
+| What should we work on first? | All seven agents |
+| Why aren’t visitors converting? | Conversion Manager, Tag Manager, Reporting Analyst, Paid Media Manager |
+| Which channels are bringing results? | Reporting Analyst, Paid Media Manager, Conversion Manager, SEO Auditor |
+| How can customers find us? | SEO Auditor, Competitor Analyst, Reporting Analyst |
+| Which message should we test? | Ad Creative Producer, Competitor Analyst, Paid Media Manager, Conversion Manager |
+
+The manager can request an existing report or draft only from an active assignment set up through the owner’s connected sources. A changed team or scope requires a new preview. Paused, unassigned and unavailable roles appear as gaps. Approvals still go through the individual agent. No assignment, permission, schedule, live tag or campaign changes as a result.
+
+Matching work already in progress, awaiting approval or completed successfully in the last five minutes can serve multiple questions. The existing queue runs fresh work. The five most recent investigations show progress and link to the original checks. A failed, expired or incomplete result supplies no joint evidence. A report drops out when access changes, a newer check succeeds or fails, or the check is more than a week old.
+
+The brief uses rules to compare evidence for matching page and date windows. It flags discrepancies and ranks current specialist steps using the owner’s priorities, measured declines and urgency. For example, a missing tag alongside GA4 visits with no key events prompts a tracking check. It does not establish why sales changed. Review a step on the original agent’s plan. The brief reflects the decision on its next refresh.
+
+Brief sharing is optional and off by default. See [reading a brief through MCP](agent-mcp.md#marketing-manager-briefs).
 
 ## Next steps and follow-up
 

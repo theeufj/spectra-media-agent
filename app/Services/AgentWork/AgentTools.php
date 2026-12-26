@@ -411,12 +411,16 @@ final class AgentTools
         return $result;
     }
 
-    public function current(AgentHire $hire, Customer $business): bool
+    public function current(AgentHire $hire, Customer $business, bool $checkClients = false): bool
     {
-        return $business->agent_invite_only && ! $business->hasAdvertising() && ! $business->is_sandbox
-            && isset($hire->settings['url'], $hire->settings['tool_ids'])
-            && $hire->settings['url'] === $business->website
-            && $hire->settings['tool_ids'] == array_map(fn ($grant) => $grant->id, $this->forHire($hire, $business));
+        if (! $business->agent_invite_only || $business->hasAdvertising() || $business->is_sandbox
+            || ! isset($hire->settings['url'], $hire->settings['tool_ids']) || $hire->settings['url'] !== $business->website) {
+            return false;
+        }
+        $grants = $this->forHire($hire, $business);
+
+        return $hire->settings['tool_ids'] == array_map(fn ($grant) => $grant->id, $grants)
+            && (! $checkClients || array_all($grants, GoogleToolReader::currentClient(...)));
     }
 
     /** Caller holds the customer lock. Preserve pauses, cancellations and custom operator assignments. */

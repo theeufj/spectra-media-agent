@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
 use App\Http\Controllers\AgentConnectionController;
 use App\Http\Controllers\AgentHubSpotController;
+use App\Http\Controllers\AgentInvestigationController;
 use App\Http\Controllers\AgentInvitationController;
 use App\Http\Controllers\AgentKnowledgeController;
 use App\Http\Controllers\AgentMcpOAuthController;
@@ -110,6 +111,10 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
         Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
     });
+    Route::post('/businesses/{customer}/agents/investigations', [AgentInvestigationController::class, 'store'])
+        ->middleware('throttle:8,1,agent-investigations')->name('agents.investigations.store');
+    Route::delete('/businesses/{customer}/agents/investigations/{investigation}/sharing', [AgentInvestigationController::class, 'destroySharing'])
+        ->whereUuid('investigation')->name('agents.investigations.sharing.destroy');
     Route::post('/businesses/{customer}/agents/reports/{item}/plan', [AgentOnboardingController::class, 'reviewPlan'])
         ->middleware('throttle:30,1,agent-plan')->name('agents.plan.decide');
     Route::get('/businesses/{customer}/agents', [AgentOnboardingController::class, 'workspace'])->name('agents.workspace');

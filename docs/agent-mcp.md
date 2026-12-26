@@ -28,7 +28,7 @@ An owner can use **Revoke** under **Approved connections**. Revocation prevents 
 
 | Tool | Result |
 | --- | --- |
-| `list_agents` | Business name and the currently shared agents with their UUIDs, roles and status |
+| `list_agents` | Business name, shared agents with UUIDs, roles and status, and an optional Marketing Manager brief |
 | `get_agent_capabilities` | One selected agent’s role description and report types |
 | `get_work_history` | Dates, periods, actions, status, revision flags and work UUIDs. Pass `next_before` as `before` for the next page. The default page size is 10 and the maximum is 50. |
 | `get_latest_report` | Latest completed report or draft, even after a failed attempt. A null report means no completed report was found. |
@@ -41,6 +41,12 @@ Check `work.outdated` before using a report. If a newer report run failed for th
 Reports include the title, summary, metrics and findings. New checks can also include `report.next_steps`, with priority, evidence, action, expected benefit, confidence, estimated effort, review status, follow-up date and measured or owner-reported outcomes. Check `report.next_steps_current` before treating a plan as current. The owner manages these steps in SiteToSpend. A change in a metric does not establish causation.
 
 Reports can contain connected tool totals and generated copy informed by business materials. Raw tool credentials, source documents, private recommendations, change plans, file downloads and operator notes stay out of the connector. There is no action to start work, change settings, approve, spend, generate or publish. Tool reads use the existing report records and do not call an ad network or AI service.
+
+### Marketing Manager briefs
+
+A business owner can select **Share this brief with connected AI apps** when starting an investigation. Once at least one usable report is available, `list_agents` can include `marketing_manager` with progress, participating work UUIDs, findings and ranked priorities. The connection must already include every participating assignment. Missing specialists count toward coverage without revealing their identities. The private goal note and review controls stay in SiteToSpend.
+
+Ask your AI app to “Read the Marketing Manager brief, check which reports are missing, then use the referenced work IDs to explain the top recommendation.” The app cannot start work or approve changes. **Stop sharing**, a new investigation, stale evidence or lost access removes the brief from future reads. No older brief takes its place. Agent reports remain subject to the connection’s own permissions.
 
 ## Deployment
 

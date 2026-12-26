@@ -8,6 +8,7 @@ use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\Agents\AgentIssue;
+use App\Services\AgentWork\Outcomes\ActionPlan;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use Illuminate\Support\Facades\DB;
@@ -91,6 +92,57 @@ final class AgentWork
         RunAgentWork::enqueue($item);
 
         return true;
+    }
+
+    /** Only the existing primary read or draft is eligible. Never delegate a publication. */
+    public function investigationAction(AgentHire $hire): ?array
+    {
+        if (! $hire->operator_managed || $hire->status !== 'active' || empty($hire->settings['invited'])
+            || empty($hire->settings['url']) || ($hire->role === 'competitor_analyst' && empty($hire->settings['competitor_url']))) {
+            return null;
+        }
+        $role = $this->catalogue->role($hire->role);
+        $action = $role->actions()[0];
+        $target = $role->target($hire->settings);
+        $mode = $this->mode($hire, $hire->scope_version, $action, $target, checkClients: true);
+
+        return $action === 'publish_tag' || $mode === 'blocked' ? null : compact('action', 'target', 'mode');
+    }
+
+    /**
+     * Called under the business and assignment locks. Pending work and a recent
+     * matching check can serve several questions without repeating provider calls.
+     *
+     * @return array{AgentWorkItem, bool}|null
+     */
+    public function delegate(User $owner, Customer $business, AgentHire $hire, string $investigation): ?array
+    {
+        app(AgentTools::class)->requireOwner($owner, $business);
+        abort_unless($business->id === $hire->customer_id && DB::transactionLevel() > 0, 404);
+        $work = $this->investigationAction($hire);
+        if (! $work) {
+            return null;
+        }
+
+        $last = $hire->workItems()->forCustomer($business)->where('scope_version', $hire->scope_version)
+            ->where('action', $work['action'])->where('target', $work['target'])->latest('id')->lockForUpdate()->first();
+        if ($last && in_array($last->status, AgentWorkItem::OPEN_STATUSES, true) && $last->deadline_at->isFuture()) {
+            return [$last, true];
+        }
+        if ($last && $last->status === 'completed' && ! $last->needs_refresh && (! $last->revision || $last->is_current)
+            && $last->getAttribute('finished_at')?->gt(now()->subMinutes(5))) {
+            $report = $last->events()->forCustomer($business)->where('event', 'completed')->first();
+            if ($report?->evidence && ! ActionPlan::hasMissingImports($report->evidence)) {
+                return [$last, true];
+            }
+        }
+        if ($this->busy($hire)) {
+            return null;
+        }
+        $item = $this->createItem($hire, $work['action'], $work['target'], $work['mode'], 'manager:'.$investigation, $owner);
+        RunAgentWork::enqueue($item);
+
+        return [$item, false];
     }
 
     public function due(AgentHire $snapshot): ?AgentWorkItem
@@ -365,14 +417,14 @@ final class AgentWork
         return null;
     }
 
-    private function mode(AgentHire $hire, int $version, string $action, string $target): string
+    private function mode(AgentHire $hire, int $version, string $action, string $target, bool $checkClients = false): string
     {
         if ($hire->status !== 'active' || ! $hire->hasWorkAccess() || $hire->scope_version !== $version) {
             return 'blocked';
         }
 
         if (! empty($hire->settings['invited']) && (! $hire->customer instanceof Customer
-            || ! app(AgentTools::class)->current($hire, $hire->customer))) {
+            || ! app(AgentTools::class)->current($hire, $hire->customer, $checkClients))) {
             return 'blocked';
         }
         if ($hire->monitored() && (! $hire->customer instanceof Customer || $hire->customer->is_sandbox

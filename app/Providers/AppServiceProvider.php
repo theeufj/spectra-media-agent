@@ -239,6 +239,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Proposal::class, ProposalPolicy::class);
         Gate::policy(\App\Models\AgentHire::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentActionRule::class, \App\Policies\AgentWorkPolicy::class);
+        Gate::policy(\App\Models\AgentInvestigation::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentWorkItem::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentSiteIssue::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentWorkEvent::class, \App\Policies\AgentWorkPolicy::class);
