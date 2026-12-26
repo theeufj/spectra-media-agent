@@ -2,12 +2,14 @@
 
 namespace App\Services\AgentWork;
 
+use App\Models\AgentGoogleAuthorization;
 use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /** Credentials never live on a hire, the customer, or in a job payload. */
@@ -43,20 +45,25 @@ final class AgentTools
     /** Consent is limited to the exact hires displayed, never future assignments. */
     public function sharing(Request $request, Customer $customer, string $tool): array
     {
-        $expanded = $request->boolean('insights') && in_array($tool, self::LIVE, true);
+        return $this->reviewSharing($request->user(), $customer, $tool, $request->all());
+    }
+
+    public function reviewSharing(User $user, Customer $customer, string $tool, array $permissions, bool $confirmRecipients = false): array
+    {
+        $expanded = filter_var($permissions['insights'] ?? false, FILTER_VALIDATE_BOOLEAN) && in_array($tool, self::LIVE, true);
         // An explicit empty list saves a business connection. Never infer this
         // intent from a missing field or let it include a later assignment.
-        $unshared = ! $expanded && $request->input('recipientIds') === [];
-        $this->requireTool($request->user(), $customer, $tool, $expanded, $unshared);
-        $input = $request->validate([
+        $unshared = ! $expanded && ($permissions['recipientIds'] ?? null) === [];
+        $this->requireTool($user, $customer, $tool, $expanded, $unshared);
+        $input = Validator::make($permissions, [
             'insights' => in_array($tool, self::LIVE, true) ? 'sometimes|boolean' : 'prohibited',
             'insightIds' => $expanded ? 'required|array|list|max:7' : 'prohibited',
             'insightIds.*' => 'uuid|distinct',
             'funnel' => $expanded && $tool === 'ga4' ? 'nullable|string|in:lead,shop,signup' : 'prohibited',
             'write' => 'prohibited',
-        ]);
+        ])->validate();
         if (! $expanded) {
-            return $unshared ? $this->confirmRecipients($request, $customer, $tool) : [];
+            return $unshared || $confirmRecipients ? $this->validatedRecipients($permissions, $customer, $tool) : [];
         }
         $this->checkConsent($customer, $input['insightIds']);
 
@@ -96,10 +103,15 @@ final class AgentTools
      */
     public function confirmRecipients(Request $request, Customer $customer, string $tool): array
     {
-        $input = $request->validate([
+        return $this->validatedRecipients($request->all(), $customer, $tool);
+    }
+
+    private function validatedRecipients(array $permissions, Customer $customer, string $tool): array
+    {
+        $input = Validator::make($permissions, [
             'recipientIds' => 'present|array|list|max:7',
             'recipientIds.*' => 'uuid|distinct',
-        ], ['recipientIds.present' => 'Reload the workspace and review which agents will have access.']);
+        ], ['recipientIds.present' => 'Reload the workspace and review which agents will have access.'])->validate();
         $this->checkRecipients($customer, $tool, $input['recipientIds']);
 
         return $input;
@@ -208,7 +220,7 @@ final class AgentTools
     private static function matchesResource(AgentToolGrant $grant, Customer $business): bool
     {
         if (isset($grant->credentials['direct'])) {
-            return DirectAdAccess::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id);
+            return DirectAdAccess::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id, $grant->google_authorization_id);
         }
 
         return match ($grant->tool) {
@@ -249,61 +261,115 @@ final class AgentTools
             }
             $credentials = $saved->credentials;
             unset($credentials['insights'], $credentials['funnel']);
-            $this->grant($user, $business, $tool, $saved->resource_id, $saved->resource_name, $credentials + $sharing);
+            $this->grant($user, $business, $tool, $saved->resource_id, $saved->resource_name, $credentials + $sharing, googleAuthorizationId: $saved->google_authorization_id);
         });
     }
 
-    public function grant(User $user, Customer $customer, string $tool, string $resourceId, string $name, #[\SensitiveParameter] array $credentials, ?array $expectedIds = null, ?int $expectedGrantId = null): AgentToolGrant
+    public function grant(User $user, Customer $customer, string $tool, string $resourceId, string $name, #[\SensitiveParameter] array $credentials,
+        ?array $expectedIds = null, ?int $expectedGrantId = null, ?int $googleAuthorizationId = null): AgentToolGrant
     {
-        return DB::transaction(function () use ($user, $customer, $tool, $resourceId, $name, $credentials, $expectedIds, $expectedGrantId) {
+        return DB::transaction(function () use ($user, $customer, $tool, $resourceId, $name, $credentials, $expectedIds, $expectedGrantId, $googleAuthorizationId) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
-            $expanded = ($credentials['insights'] ?? false) === true && in_array($tool, self::LIVE, true);
-            $this->requireTool($user, $business, $tool, $expanded, ($credentials['recipientIds'] ?? null) === []);
-            // Derive both the consent check and the stored IDs from one snapshot.
-            // A concurrent resume must never turn an empty approval into a grant.
-            $recipients = $this->assignments($business, $tool, $expanded)->orderBy('id')->lockForUpdate()->get(['id', 'uuid']);
-            $approved = $expanded ? ($credentials['insightIds'] ?? []) : ($credentials['recipientIds'] ?? null);
-            if ($approved !== null && $approved !== $recipients->pluck('uuid')->all()) {
-                throw ValidationException::withMessages([($expanded ? 'insights' : 'recipientIds') => 'Your agent list changed. Review who will have access and try again.']);
-            }
-            unset($credentials['insightIds'], $credentials['recipientIds']);
-            if (isset($credentials['direct'])) {
-                abort_unless($business->website && DirectAdAccess::matches($tool, $resourceId, $credentials, $user->id), 404);
-            } else {
-                abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
-                abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
-            }
-            $ids = $recipients->modelKeys();
-            if ($ids && in_array($tool, ['google_ads', 'microsoft_ads'], true)) {
-                $other = AgentToolGrant::forCustomer($business)->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->first();
-                if ($other && $business->agentHires()->whereIn('id', $other->hire_ids)->where('status', '!=', 'cancelled')->exists()
-                    && (! $expanded || ($other->credentials['insights'] ?? false) !== true)) {
-                    throw ValidationException::withMessages(['account' => 'Approve expanded access on both accounts or remove the other connection.']);
-                }
-            }
-            $previous = AgentToolGrant::forCustomer($business)->where('tool', $tool)->first();
-            if ($expectedIds !== null && ($ids !== $expectedIds || $previous?->id !== $expectedGrantId)) {
-                $field = isset($credentials['direct']) ? 'ads_access' : ($tool === 'hubspot' ? 'hubspot_access' : 'google_access');
-                throw ValidationException::withMessages([$field => 'Your agents or permissions changed. Review the new list before granting access.']);
-            }
-            // A replacement always has a new identity. Old queued reads cannot
-            // silently switch to another property or use a superseded credential.
-            $previous?->delete();
-            $grant = new AgentToolGrant;
-            $grant->customer_id = $business->id;
-            $grant->user_id = $user->id;
-            $grant->tool = $tool;
-            $grant->resource_id = $resourceId;
-            $grant->resource_name = $name;
-            $grant->hire_ids = $ids;
-            $grant->credentials = $credentials;
-            $grant->save();
-            if ($ids || $previous?->hire_ids) {
+            [$grant, $changed] = $this->saveGrant($user, $business, $tool, $resourceId, $name, $credentials, $expectedIds, $expectedGrantId, $googleAuthorizationId);
+            if ($changed) {
                 $this->refresh($user, $business);
             }
 
             return $grant;
         });
+    }
+
+    /** Save the entire reviewed selection or none of it. Queue work only for the final set of sources. */
+    public function grantGoogleGroup(User $user, Customer $customer, array $resources, #[\SensitiveParameter] array $pending): void
+    {
+        DB::transaction(function () use ($user, $customer, $resources, $pending) {
+            $business = Customer::lockForUpdate()->findOrFail($customer->id);
+            $this->requireOwner($user, $business);
+            $credentials = $pending['credentials'];
+            abort_unless($business->website && $resources && $pending['customer_id'] === $business->id && $pending['user_id'] === $user->id
+                && GoogleReportingAccess::matches($credentials['ads_client'], $user->id, $credentials['client_id']), 403);
+            $authorization = new AgentGoogleAuthorization;
+            $authorization->customer_id = $business->id;
+            $authorization->user_id = $user->id;
+            $authorization->credentials = $credentials;
+            $authorization->save();
+
+            $refresh = false;
+            foreach ($resources as $tool => $resource) {
+                $snapshot = $pending['tools'][$tool];
+                $scope = $credentials['granted'][$tool] ?? null;
+                abort_unless($scope && $scope === GoogleReportingAccess::SCOPES[$tool], 403);
+                $access = [
+                    'scope' => $scope, 'client_id' => $credentials['client_id'], 'ads_client' => $credentials['ads_client'],
+                    ...($tool === 'google_ads' ? ['direct' => true, 'account' => $resource['id']] : []),
+                ] + $snapshot['sharing'];
+                [, $changed] = $this->saveGrant($user, $business, $tool, $resource['id'], $resource['name'], $access,
+                    $snapshot['assignments'], $snapshot['grant_id'], $authorization->id);
+                $refresh = $refresh || $changed;
+            }
+            if ($refresh) {
+                $this->refresh($user, $business);
+            }
+        });
+    }
+
+    /** Caller holds the customer lock. @return array{AgentToolGrant, bool} */
+    private function saveGrant(User $user, Customer $business, string $tool, string $resourceId, string $name, #[\SensitiveParameter] array $credentials,
+        ?array $expectedIds, ?int $expectedGrantId, ?int $googleAuthorizationId): array
+    {
+        $expanded = ($credentials['insights'] ?? false) === true && in_array($tool, self::LIVE, true);
+        $this->requireTool($user, $business, $tool, $expanded, ($credentials['recipientIds'] ?? null) === []);
+        // Derive both the consent check and the stored IDs from one snapshot.
+        // A concurrent resume must never turn an empty approval into a grant.
+        $recipients = $this->assignments($business, $tool, $expanded)->orderBy('id')->lockForUpdate()->get(['id', 'uuid']);
+        $approved = $expanded ? ($credentials['insightIds'] ?? []) : ($credentials['recipientIds'] ?? null);
+        if ($approved !== null && $approved !== $recipients->pluck('uuid')->all()) {
+            throw ValidationException::withMessages([($expanded ? 'insights' : 'recipientIds') => 'Your agent list changed. Review who will have access and try again.']);
+        }
+        unset($credentials['insightIds'], $credentials['recipientIds']);
+        if (isset($credentials['direct'])) {
+            abort_unless($business->website && DirectAdAccess::matches($tool, $resourceId, $credentials, $user->id, $googleAuthorizationId), 404);
+        } else {
+            abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
+            abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);
+        }
+        $ids = $recipients->modelKeys();
+        if ($ids && in_array($tool, ['google_ads', 'microsoft_ads'], true)) {
+            $other = AgentToolGrant::forCustomer($business)->whereIn('tool', ['google_ads', 'microsoft_ads'])->where('tool', '!=', $tool)->first();
+            if ($other && $business->agentHires()->whereIn('id', $other->hire_ids)->where('status', '!=', 'cancelled')->exists()
+                && (! $expanded || ($other->credentials['insights'] ?? false) !== true)) {
+                throw ValidationException::withMessages(['account' => 'Approve expanded access on both accounts or remove the other connection.']);
+            }
+        }
+        $previous = AgentToolGrant::forCustomer($business)->where('tool', $tool)->first();
+        if ($expectedIds !== null && ($ids !== $expectedIds || $previous?->id !== $expectedGrantId)) {
+            $field = isset($credentials['direct']) ? 'ads_access' : ($tool === 'hubspot' ? 'hubspot_access' : 'google_access');
+            throw ValidationException::withMessages([$field => 'Your agents or permissions changed. Review the new list before granting access.']);
+        }
+        // A replacement always has a new identity. Old queued reads cannot
+        // silently switch to another property or use a superseded credential.
+        $previous?->delete();
+        $grant = new AgentToolGrant;
+        $grant->customer_id = $business->id;
+        $grant->user_id = $user->id;
+        $grant->tool = $tool;
+        $grant->resource_id = $resourceId;
+        $grant->resource_name = $name;
+        $grant->hire_ids = $ids;
+        $grant->credentials = $credentials;
+        $grant->google_authorization_id = $googleAuthorizationId;
+        $grant->save();
+        $this->forgetUnusedAuthorization($previous);
+
+        return [$grant, (bool) ($ids || $previous?->hire_ids)];
+    }
+
+    private function forgetUnusedAuthorization(?AgentToolGrant $previous): void
+    {
+        $id = $previous?->google_authorization_id;
+        if ($id && ! AgentToolGrant::forCustomer($previous->customer_id)->where('google_authorization_id', $id)->exists()) {
+            AgentGoogleAuthorization::forCustomer($previous->customer_id)->where('user_id', $previous->user_id)->whereKey($id)->delete();
+        }
     }
 
     public function disconnect(User $user, Customer $customer, string $tool): void
@@ -313,6 +379,7 @@ final class AgentTools
             $this->requireOwner($user, $business);
             $grant = AgentToolGrant::forCustomer($business)->where('tool', $tool)->firstOrFail();
             $grant->delete();
+            $this->forgetUnusedAuthorization($grant);
             if ($grant->hire_ids) {
                 $this->refresh($user, $business);
             }

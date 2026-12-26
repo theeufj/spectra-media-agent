@@ -489,6 +489,154 @@ describe('owner imports', () => {
     const scope = (name) => screen.getByRole('checkbox', { name: 'Expanded read-only insights for ' + name });
     const unshared = { agents: [], recipientIds: [], insightAgents: [], insightIds: [], hasRecipients: false, sharedWith: [], canRefresh: false };
 
+    it('starts one Google sign-in with only the selected sources, recipients and funnel', () => {
+        const tools = [
+            source('ga4', 'Google Analytics', expanded), source('search_console', 'Search Console', expanded),
+            source('gtm', 'Tag Manager', { ...expanded, resource: 'Published container', current: true, insights: true }),
+            source('google_ads', 'Google Ads', { ...expanded, directAvailable: true }), source('clarity', 'Microsoft Clarity'),
+        ];
+        render(<Workspace {...props} hires={[{ ...hire, status: 'pending' }]} tools={tools} />);
+        click('Choose Google sources');
+        expect(screen.queryByRole('button', { name: 'Choose access for Google Analytics' })).toBeNull();
+        expect(screen.getByText('Saved · Published container')).toBeVisible();
+        const boxes = screen.getAllByRole('checkbox');
+        expect(boxes).toHaveLength(4);
+        boxes.forEach((box) => expect(box).not.toBeChecked());
+        const start = screen.getByRole('button', { name: 'Continue with Google' });
+        expect(start).toBeDisabled();
+        fireEvent.click(screen.getByLabelText('Google Analytics'));
+        expect(scope('Google Analytics')).not.toBeChecked();
+        fireEvent.click(scope('Google Analytics'));
+        fireEvent.change(screen.getByLabelText(/Conversion funnel/), { target: { value: 'shop' } });
+        fireEvent.click(screen.getByLabelText('Search Console'));
+        fireEvent.click(screen.getByLabelText('Google Ads'));
+        expect(start).toHaveAccessibleDescription(/may grant edit permissions.*Google Ads Read-only user/);
+        expect(post).not.toHaveBeenCalled();
+        fireEvent.click(start);
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.group.start/one', {
+            consent: true, tools: {
+                ga4: { insights: true, insightIds: expanded.insightIds, funnel: 'shop' },
+                search_console: { recipientIds: ['reporting'] }, google_ads: { recipientIds: ['reporting'] },
+            },
+        });
+    });
+
+    it('keeps saved tools untouched by default and supports changing Google accounts with no active agents', () => {
+        const tools = [
+            source('ga4', 'Analytics', { ...unshared, current: true, resource: 'My store' }),
+            source('gtm', 'Tag Manager', { ...unshared, current: true, resource: 'My tags' }),
+            source('google_ads', 'Google Ads', { ...unshared, current: true, resource: 'Managed', directAvailable: false, account: '1234' }),
+        ];
+        const { rerender } = render(<Workspace {...props} hires={[]} tools={tools} googleGroupAvailable={false} />);
+        expect(screen.queryByRole('button', { name: 'Choose Google sources' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Choose access for Analytics' })).toBeEnabled();
+        rerender(<Workspace {...props} hires={[]} tools={tools} googleGroupAvailable />);
+        click('Choose Google sources');
+        expect(screen.queryByLabelText('Google Ads')).toBeNull();
+        fireEvent.click(screen.getByLabelText('Tag Manager'));
+        expect(screen.getByText('Saving replaces My tags')).toBeVisible();
+        expect(screen.getByText(/Business only/)).toBeVisible();
+        click('Cancel');
+        expect(post).not.toHaveBeenCalled();
+        click('Choose Google sources');
+        expect(screen.getByLabelText('Tag Manager')).not.toBeChecked();
+        fireEvent.click(screen.getByLabelText('Analytics'));
+        click('Continue with Google');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.group.start/one', { consent: true, tools: { ga4: { recipientIds: [] } } });
+    });
+
+    it('offers available Google resources together and saves only the chosen subset after partial consent', () => {
+        const tools = [
+            source('ga4', 'Analytics', expanded), source('gtm', 'Tag Manager', { ...unshared, current: true, resource: 'My tags' }),
+            source('google_ads', 'Google Ads', { directAvailable: true }), source('search_console', 'Search Console'),
+        ];
+        const choices = { tool: 'google_group', selection: 'once', sources: [
+            { tool: 'ga4', resources: [{ id: 'properties/7', name: 'City Cycles' }], insights: true, funnel: 'lead' },
+            { tool: 'gtm', resources: [{ id: 'accounts/1/containers/2', name: 'Tag set' }] },
+            { tool: 'google_ads', resources: [{ id: '321', name: 'Shop · 321' }] },
+            { tool: 'search_console', resources: [], error: 'Search Console access declined.' },
+        ] };
+        render(<Workspace {...props} tools={tools} choices={choices} />);
+        expect(screen.getByText(/Search Console access declined/)).toBeVisible();
+        expect(screen.queryByLabelText('Search Console site')).toBeNull();
+        expect(screen.queryByRole('checkbox')).toBeNull();
+        expect(screen.getByText(/Visit → Form start → Submit/)).toBeVisible();
+        expect(screen.getByText(/Reporting Analyst · SEO Auditor/)).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Save selected sources' })).toBeDisabled();
+        screen.getAllByRole('combobox').forEach((select) => expect(select).toHaveValue(''));
+        fireEvent.change(screen.getByLabelText('GA4 property'), { target: { value: 'properties/7' } });
+        fireEvent.change(screen.getByLabelText('Google Ads account'), { target: { value: '321' } });
+        fireEvent.change(screen.getByLabelText('GTM container'), { target: { value: 'accounts/1/containers/2' } });
+        fireEvent.change(screen.getByLabelText('GTM container'), { target: { value: '' } });
+        expect(screen.getByText('Saved · My tags')).toBeVisible();
+        expect(post).not.toHaveBeenCalled();
+        click('Save selected sources');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.group.select/one', {
+            selection: 'once', resources: { ga4: 'properties/7', google_ads: '321' },
+        });
+    });
+
+    it('resets stale choices and enforces the same dual-ad permissions for a Google group', () => {
+        const tools = [source('ga4', 'Analytics', expanded), source('google_ads', 'Google Ads', { ...expanded, directAvailable: true })];
+        const microsoft = source('microsoft_ads', 'Microsoft Advertising', { ...expanded, current: true, resource: 'Microsoft account' });
+        const { rerender } = render(<Workspace {...props} tools={[...tools, microsoft]} />);
+        click('Manage tool access');
+        click('Choose Google sources');
+        expect(screen.getByLabelText('Google Ads')).toBeDisabled();
+        fireEvent.click(screen.getByLabelText('Analytics'));
+        rerender(<Workspace {...props} tools={[...tools, { ...microsoft, insights: true }]} />);
+        expect(screen.getByLabelText('Analytics')).not.toBeChecked();
+        fireEvent.click(screen.getByLabelText('Google Ads'));
+        expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeDisabled();
+        fireEvent.click(scope('Google Ads'));
+        click('Continue with Google');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.group.start/one', {
+            consent: true, tools: { google_ads: { insights: true, insightIds: expanded.insightIds } },
+        });
+    });
+
+    it('surfaces Google group errors and lets the owner start again without saving', () => {
+        usePage.mockReturnValue({ props: { errors: { 'resources.gtm': 'Choose a different container.', resources: 'Selection expired.' } } });
+        try {
+            const tools = [source('gtm', 'Tag Manager'), source('ga4', 'Analytics')];
+            const { rerender } = render(<Workspace {...props} tools={tools} choices={{
+                tool: 'google_group', selection: 'once', sources: [{ tool: 'gtm', resources: [] }],
+            }} />);
+            expect(screen.getByText('Selection expired.')).toBeVisible();
+            expect(screen.getByText('Choose a different container.')).toBeVisible();
+            expect(screen.getByRole('button', { name: 'Save selected sources' })).toBeDisabled();
+            click('Change Google sources');
+            expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.group.cancel/one', { selection: 'once' }, expect.anything());
+            expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+            usePage.mockReset();
+            rerender(<Workspace {...props} tools={tools} />);
+            act(() => post.mock.calls[0][2].onSuccess());
+            expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeDisabled();
+            click('Cancel');
+            expect(screen.getByRole('button', { name: 'Choose access for Analytics' })).toBeEnabled();
+            expect(screen.queryByText('Review your Google sources')).toBeNull();
+            expect(post).toHaveBeenCalledTimes(1);
+        } finally {
+            usePage.mockReset();
+        }
+    });
+
+    it('discards pending Google authorisation without saving any chosen property on cancel', () => {
+        const tools = [source('ga4', 'Analytics'), source('gtm', 'Tag Manager')];
+        const { rerender } = render(<Workspace {...props} tools={tools} choices={{
+            tool: 'google_group', selection: 'discard-me',
+            sources: [{ tool: 'ga4', resources: [{ name: 'Store', id: 'properties/1' }] }],
+        }} />);
+        fireEvent.change(screen.getByLabelText('GA4 property'), { target: { value: 'properties/1' } });
+        click('Cancel');
+        expect(screen.getByRole('button', { name: 'Save selected sources' })).toBeDisabled();
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.group.cancel/one', { selection: 'discard-me' }, expect.anything());
+        rerender(<Workspace {...props} tools={tools} />);
+        act(() => post.mock.calls[0][2].onSuccess());
+        expect(screen.getByRole('button', { name: 'Choose Google sources' })).toBeEnabled();
+        expect(screen.queryByLabelText('GA4 property')).toBeNull();
+    });
+
     it('offers business connections without agents and saves the chosen Google property privately', () => {
         const tools = [source('ga4', 'Google Analytics', unshared), source('hubspot', 'HubSpot', { ...unshared, oauth: true })];
         const config = { ...props, hires: [], tools };

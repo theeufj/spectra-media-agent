@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Http;
  */
 final class DirectAdAccess
 {
-    private const GOOGLE = 'https://www.googleapis.com/auth/adwords';
+    private const GOOGLE = GoogleReportingAccess::SCOPES['google_ads'];
 
     private const MICROSOFT = 'https://ads.microsoft.com/msads.manage';
 
@@ -66,12 +66,14 @@ final class DirectAdAccess
             && self::configured($tool);
     }
 
-    public static function matches(string $tool, string $resource, #[\SensitiveParameter] array $credentials, int $ownerId): bool
+    public static function matches(string $tool, string $resource, #[\SensitiveParameter] array $credentials, int $ownerId, ?int $googleAuthorizationId = null): bool
     {
         return ($credentials['direct'] ?? null) === true && ($credentials['account'] ?? null) === $resource
             && self::availableTo($tool, $ownerId) && ($credentials['client_id'] ?? null) === config("services.agent_ads.$tool.client_id")
             && ($credentials['scope'] ?? null) === self::scope($tool)
-            && is_string($credentials['refresh_token'] ?? null) && filled($credentials['refresh_token'])
+            && ($googleAuthorizationId === null
+                ? is_string($credentials['refresh_token'] ?? null) && filled($credentials['refresh_token'])
+                : $tool === 'google_ads' && ($credentials['ads_client'] ?? false) === true)
             && preg_match($tool === 'google_ads' ? '/^\d{10}$/D' : '/^[1-9]\d{0,18}:[1-9]\d{0,18}$/D', $resource);
     }
 
@@ -98,20 +100,19 @@ final class DirectAdAccess
         if (! self::availableTo($tool, $ownerId)) {
             throw new WorkUnavailable('ads_access', 'Direct sign-in is unavailable for this source. Please contact SiteToSpend.');
         }
-        $google = $tool === 'google_ads';
-        $url = $google ? 'https://accounts.google.com/o/oauth2/v2/auth' : self::ENTRA.'authorize';
+        if ($tool === 'google_ads') {
+            return GoogleReportingAccess::url(config('services.agent_ads.google_ads.client_id'), route('agents.ads.callback', $tool), [self::GOOGLE], $state, $verifier);
+        }
 
-        return $url.'?'.http_build_query([
+        return self::ENTRA.'authorize?'.http_build_query([
             'client_id' => config("services.agent_ads.$tool.client_id"),
             'redirect_uri' => route('agents.ads.callback', $tool),
             'response_type' => 'code',
-            'scope' => $google ? self::GOOGLE : self::MICROSOFT.' offline_access',
+            'scope' => self::MICROSOFT.' offline_access',
             'state' => $state,
             'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
             'code_challenge_method' => 'S256',
-            ...($google
-                ? ['access_type' => 'offline', 'prompt' => 'consent select_account', 'include_granted_scopes' => 'false']
-                : ['prompt' => 'select_account', 'response_mode' => 'query']),
+            'prompt' => 'select_account', 'response_mode' => 'query',
         ], '', '&', PHP_QUERY_RFC3986);
     }
 
@@ -171,7 +172,9 @@ final class DirectAdAccess
         $this->requireCurrent($business, $hire, $grant);
         $binding = hash('sha256', $grant->resource_id.':'.$business->currency_code.':'.$business->timezone);
         $csv = $this->shared->read($grant, 'direct:'.$period.':'.$binding, function () use ($business, $hire, $grant) {
-            $token = $this->refresh($business, $hire, $grant);
+            $token = $grant->google_authorization_id !== null
+                ? GoogleReportingAccess::refresh($grant)
+                : $this->refresh($business, $hire, $grant);
             $reader = $this->reader($grant->tool);
             if ($reader instanceof MicrosoftReports) {
                 // Reporting is asynchronous. Recheck consent before each poll and download.
@@ -192,7 +195,7 @@ final class DirectAdAccess
         $agent = $workspace?->agentHires()->whereKey($hire->id)->where('status', 'active')->first();
         if (! $workspace || ! $agent || ! $grant->exists || $grant->isDirty()
             || ! config('agent_work.enabled') || $grant->customer_id !== $workspace->id
-            || ! self::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id)
+            || ! self::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id, $grant->google_authorization_id)
             || ($agent->settings['tool_ids'][$grant->tool] ?? null) !== $grant->id
             || ! ($this->tools->forHire($agent, $workspace)[$grant->tool] ?? null)?->is($grant)) {
             throw $this->unavailable();
