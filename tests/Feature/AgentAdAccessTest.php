@@ -141,7 +141,7 @@ final class AgentAdAccessTest extends TestCase
         ];
     }
 
-    private function microsoft(): array
+    private function microsoft(string $status = 'Active'): array
     {
         $file = tmpfile();
         $zip = new ZipArchive;
@@ -157,7 +157,7 @@ final class AgentAdAccessTest extends TestCase
                 ->push(['refresh_token' => 'rotated-refresh'] + $token),
             self::MS_API.'User/Query' => Http::response(['User' => ['Id' => 7123]]),
             self::MS_API.'Accounts/Search' => Http::response(['Accounts' => [[
-                'Id' => 5678, 'ParentCustomerId' => 1234, 'Name' => 'Bikes', 'AccountLifeCycleStatus' => 'Active',
+                'Id' => 5678, 'ParentCustomerId' => 1234, 'Name' => 'Bikes', 'AccountLifeCycleStatus' => $status,
             ]]]),
             self::MS_REPORT.'Submit' => Http::response(['ReportRequestId' => 'report']),
             self::MS_REPORT.'Poll' => Http::response(['ReportRequestStatus' => [
@@ -210,6 +210,84 @@ final class AgentAdAccessTest extends TestCase
         $this->delete(route('agents.tools.disconnect', [$this->business, $tool]))->assertSessionHasNoErrors();
         $this->expectException(WorkUnavailable::class);
         app(DirectAdAccess::class)->export($this->business, $hire, $grant, 'old');
+    }
+
+    #[TestWith(['Draft'])]
+    #[TestWith(['Pending'])]
+    public function test_microsoft_setup_accounts_can_only_be_read_while_the_workspace_is_enabled(string $status): void
+    {
+        $key = 'services.agent_ads.microsoft_ads.setup_workspace_uuid';
+        config([$key => $this->business->uuid]);
+        Http::fake($this->google('empty') + $this->microsoft($status));
+        $hire = $this->business->agentHires()->sole();
+        $sharing = ['insights' => true, 'insightIds' => [$hire->uuid]];
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $this->discover('google_ads', $sharing))
+            ->assertSessionHasNoErrors();
+        $selection = $this->discover('microsoft_ads', $sharing);
+        $this->assertStringContainsString($status, $this->page()['choices']['resources'][0]['name']);
+        $select = route('agents.ads.select', [$this->business, 'microsoft_ads']);
+        $this->post($select, ['write' => true] + $selection)->assertSessionHasErrors('write');
+        $this->post($select, $selection + ['setup_status' => 'Active', 'name' => 'Spoofed'])->assertSessionHasNoErrors();
+        $grant = AgentToolGrant::where('tool', 'microsoft_ads')->sole();
+        $this->assertSame($status, $grant->credentials['setup_status']);
+        $this->assertTrue($grant->credentials['direct']);
+        $this->assertSame('1234:5678', $grant->resource_id);
+        $this->assertStringContainsString($status, $grant->resource_name);
+
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        $this->assertSame('completed', $item->refresh()->status);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $metrics = array_column($report['metrics'], 'value', 'label');
+        $this->assertSame('8.75', $metrics['Microsoft Advertising spend']);
+        $this->assertSame('No recorded activity', $metrics['Google Ads activity']);
+        Http::assertNotSent(fn (Request $request) => array_key_exists('setup_workspace_uuid', $request->data()));
+        $this->assertFalse($this->business->refresh()->hasAdvertising());
+
+        config([$key => null]);
+        $this->assertSame(['google_ads'], array_keys(app(AgentTools::class)->forHire($hire, $this->business)));
+        $this->expectException(WorkUnavailable::class);
+        app(DirectAdAccess::class)->export($this->business, $hire, $grant->refresh(), 'current');
+    }
+
+    public function test_disabling_setup_reporting_invalidates_a_pending_microsoft_selection(): void
+    {
+        $key = 'services.agent_ads.microsoft_ads.setup_workspace_uuid';
+        config([$key => $this->business->uuid]);
+        Http::fake($this->microsoft('Draft'));
+        $selection = $this->discover('microsoft_ads');
+        config([$key => null]);
+        $this->post(route('agents.ads.select', [$this->business, 'microsoft_ads']), $selection)->assertNotFound();
+        $this->assertFalse(AgentToolGrant::exists());
+        Queue::assertNothingPushed();
+    }
+
+    #[TestWith([null])]
+    #[TestWith(['00000000-0000-4000-8000-000000000001'])]
+    #[TestWith(['*'])]
+    #[TestWith(['this-workspace'])]
+    public function test_microsoft_setup_choices_require_an_exact_server_side_workspace_match(?string $configured): void
+    {
+        $enabled = $configured === 'this-workspace';
+        config(['services.agent_ads.microsoft_ads.setup_workspace_uuid' => $enabled ? $this->business->uuid : $configured]);
+        $responses = $this->microsoft();
+        $accounts = [];
+        foreach (['Active', 'Pause', 'Draft', 'Pending', 'Suspended', 'Inactive'] as $index => $status) {
+            $accounts[] = ['Id' => 5678 + $index, 'ParentCustomerId' => 1234, 'Name' => 'Bikes', 'AccountLifeCycleStatus' => $status];
+        }
+        $responses[self::MS_API.'Accounts/Search'] = Http::response(['Accounts' => $accounts]);
+        Http::fake($responses);
+        $selection = $this->discover('microsoft_ads', [
+            'recipientIds' => [$this->business->agentHires()->sole()->uuid],
+            'setup_workspace_uuid' => $this->business->uuid,
+        ]);
+        $allowed = $enabled ? ['1234:5678', '1234:5679', '1234:5680', '1234:5681'] : ['1234:5678', '1234:5679'];
+        $this->assertEqualsCanonicalizing($allowed, array_column($this->page()['choices']['resources'], 'id'));
+        $this->post(route('agents.ads.select', [$this->business, 'microsoft_ads']), [
+            'resource_id' => $enabled ? '1234:5682' : '1234:5680', 'status' => 'Active',
+        ] + $selection)->assertSessionHasErrors('resource_id');
+        $this->assertFalse(AgentToolGrant::exists());
+        Queue::assertNothingPushed();
     }
 
     public function test_both_direct_providers_contribute_separate_totals_to_the_same_report(): void

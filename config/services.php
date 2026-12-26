@@ -101,6 +101,7 @@ return [
         ],
         'microsoft_ads' => [
             'reporting_enabled' => env('AGENT_MICROSOFT_ADS_REPORTING_ENABLED'),
+            'setup_workspace_uuid' => env('AGENT_MICROSOFT_ADS_SETUP_WORKSPACE_UUID'),
             'client_id' => env('AGENT_MICROSOFT_ADS_CLIENT_ID'),
             'client_secret' => env('AGENT_MICROSOFT_ADS_CLIENT_SECRET'),
         ],

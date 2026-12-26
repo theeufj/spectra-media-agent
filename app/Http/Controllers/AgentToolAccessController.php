@@ -140,9 +140,11 @@ final class AgentToolAccessController extends Controller
 
         try {
             $verifier = Crypt::decryptString($intent['verifier']);
-            $discovery = $group
-                ? $this->group->discover($intent, $code, $verifier)
-                : ($intent['ad'] ? $this->ads : $this->google)->discover($tool, $code, $verifier);
+            $discovery = match (true) {
+                $group => $this->group->discover($intent, $code, $verifier),
+                $intent['ad'] => $this->ads->discover($tool, $code, $verifier, $customer),
+                default => $this->google->discover($tool, $code, $verifier),
+            };
         } catch (WorkUnavailable $e) {
             return $back->withErrors([$error => $e->getMessage()]);
         }
@@ -260,6 +262,10 @@ final class AgentToolAccessController extends Controller
         }
         if ($ad) {
             $pending['credentials']['account'] = $resource['id'];
+            // Only the server's encrypted selection ticket can mark a setup account.
+            if ($tool === 'microsoft_ads' && isset($resource['setup_status'])) {
+                $pending['credentials']['setup_status'] = $resource['setup_status'];
+            }
         }
         $grant = $this->tools->grant($request->user(), $customer, $tool, $resource['id'], $resource['name'],
             $pending['credentials'] + ($pending['sharing'] ?? []), $pending['assignments'], $pending['grant_id']);

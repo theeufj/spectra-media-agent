@@ -66,9 +66,10 @@ final class DirectAdAccess
             && self::configured($tool);
     }
 
-    public static function matches(string $tool, string $resource, #[\SensitiveParameter] array $credentials, int $ownerId, ?int $googleAuthorizationId = null): bool
+    public static function matches(Customer $business, string $tool, string $resource, #[\SensitiveParameter] array $credentials, int $ownerId, ?int $googleAuthorizationId = null): bool
     {
         return ($credentials['direct'] ?? null) === true && ($credentials['account'] ?? null) === $resource
+            && (! isset($credentials['setup_status']) || ($tool === 'microsoft_ads' && MicrosoftReports::allowsSetupReports($business)))
             && self::availableTo($tool, $ownerId) && ($credentials['client_id'] ?? null) === config("services.agent_ads.$tool.client_id")
             && ($credentials['scope'] ?? null) === self::scope($tool)
             && ($googleAuthorizationId === null
@@ -116,7 +117,7 @@ final class DirectAdAccess
         ], '', '&', PHP_QUERY_RFC3986);
     }
 
-    public function discover(string $tool, #[\SensitiveParameter] string $code, #[\SensitiveParameter] string $verifier): array
+    public function discover(string $tool, #[\SensitiveParameter] string $code, #[\SensitiveParameter] string $verifier, Customer $business): array
     {
         $token = $this->exchange($tool, [
             'grant_type' => 'authorization_code', 'redirect_uri' => route('agents.ads.callback', $tool),
@@ -125,7 +126,10 @@ final class DirectAdAccess
         if (! isset($token['refresh_token'])) {
             throw new WorkUnavailable('ads_access', 'Ongoing access was not authorised. Reconnect and approve reporting access.');
         }
-        $resources = $this->reader($tool)->discover($token['access_token']);
+        $reader = $this->reader($tool);
+        $resources = $reader instanceof MicrosoftReports
+            ? $reader->discover($token['access_token'], $business)
+            : $reader->discover($token['access_token']);
         if (! $resources) {
             throw new WorkUnavailable('ads_access', 'No accessible advertiser accounts found. Choose a user with direct access to the ad account.');
         }
@@ -195,7 +199,7 @@ final class DirectAdAccess
         $agent = $workspace?->agentHires()->whereKey($hire->id)->where('status', 'active')->first();
         if (! $workspace || ! $agent || ! $grant->exists || $grant->isDirty()
             || ! config('agent_work.enabled') || $grant->customer_id !== $workspace->id
-            || ! self::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id, $grant->google_authorization_id)
+            || ! self::matches($workspace, $grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id, $grant->google_authorization_id)
             || ($agent->settings['tool_ids'][$grant->tool] ?? null) !== $grant->id
             || ! ($this->tools->forHire($agent, $workspace)[$grant->tool] ?? null)?->is($grant)) {
             throw $this->unavailable();
