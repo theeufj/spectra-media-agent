@@ -110,6 +110,24 @@ class AgentCreativeReportTest extends TestCase
         Http::assertSentCount($requests);
     }
 
+    #[TestWith([0, 2])]
+    #[TestWith([60, 1])]
+    public function test_unapproved_figures_fail_safely_after_one_retry_or_when_too_little_time_remains(int $elapsed, int $requests): void
+    {
+        $draft = self::DRAFT;
+        $draft['headlines'][0] = 'Bicycle service for $99';
+        $this->fakeWriter(json_encode($draft), json_encode($draft));
+        $item = new AgentWorkItem;
+        $item->started_at = now()->subSeconds($elapsed);
+        try {
+            app(AdCreativeProducer::class)->run($this->hire(), $item);
+            $this->fail('An unapproved price reached the report.');
+        } catch (WorkUnavailable $e) {
+            $this->assertSame('creative_unapproved_figure', $e->issueCode);
+        }
+        Http::assertSentCount($requests);
+    }
+
     public function test_draft_survives_a_timeout_then_a_truncated_model_response(): void
     {
         config(['ai.text_provider' => 'xai', 'services.xai.api_key' => 'test-key',
