@@ -12,14 +12,21 @@ const questions = {
     'Ad Creative Producer': 'Which draft would you test first against the landing page? Explain the evidence and propose one measurable experiment.',
 };
 
-export default function ReportPrompt({ agents }) {
+const manager = 'Marketing Manager';
+const investigation = 'Use SiteToSpend to call ask_marketing_manager once with the question “What should we work on first?” '
+    + 'If work is still running, use get_marketing_investigation with the returned investigation_uuid as directed. '
+    + 'Give me the top recommendations, cite the supporting reports and flag gaps or approvals needed.';
+
+export default function ReportPrompt({ agents, canInvestigate }) {
     const available = Object.keys(questions).filter((name) => agents.includes(name));
+    if (canInvestigate && available.length) available.unshift(manager);
     const [selected, setSelected] = useState('');
     const [feedback, setFeedback] = useState('');
     const field = useRef(null);
     if (!available.length) return null;
     const agent = available.includes(selected) ? selected : available[0];
-    const prompt = 'Use SiteToSpend to read the latest completed ' + agent
+    const investigating = agent === manager;
+    const prompt = investigating ? investigation : 'Use SiteToSpend to read the latest completed ' + agent
         + ' report and the preceding one if available. ' + questions[agent]
         + ' Cite the dates and figures, flag missing or outdated data, and distinguish observations from possible causes.';
     async function copy() {
@@ -34,12 +41,14 @@ export default function ReportPrompt({ agents }) {
     }
     return <details className="mt-3 rounded-lg bg-stone-50 p-3">
         <summary className="cursor-pointer font-medium text-brand-darker">Questions to ask your AI</summary>
-        <p className="my-2 text-sm leading-5 text-slate-600">Send this in your connected app. It reads saved reports. Refresh a source in the workspace to request new data.</p>
+        <p className="my-2 text-sm leading-5 text-slate-600">{investigating
+            ? 'Paste this into your connected app and replace the question with your own. Sending it can start work and use credits.'
+            : 'Send this in your connected app. It reads saved reports. Refresh a source in the workspace to request new data.'}</p>
         {available.length > 1 && <select aria-label="Agent to ask about" value={agent} className="mb-2 w-full rounded-lg border-stone-300 text-sm"
             onChange={(event) => { setSelected(event.target.value); setFeedback(''); }}>
             {available.map((name) => <option key={name}>{name}</option>)}
         </select>}
-        <textarea ref={field} aria-label="Report question" readOnly rows={7} className={TEXTAREA}
+        <textarea ref={field} aria-label={investigating ? 'Investigation question' : 'Report question'} readOnly rows={7} className={TEXTAREA}
             value={prompt} onFocus={(event) => event.target.select()} />
         <div className="mt-2 flex flex-wrap items-center gap-2">
             <button type="button" className={LINK + ' inline-flex items-center gap-2'} onClick={copy}>

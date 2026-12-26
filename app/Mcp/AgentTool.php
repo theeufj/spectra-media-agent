@@ -12,18 +12,17 @@ use Illuminate\Support\Facades\Log;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
-use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[IsReadOnly, IsIdempotent, IsDestructive(false), IsOpenWorld(false)]
-final class AgentTool extends Tool
+final class AgentTool extends ConnectorTool
 {
     public const DESCRIPTIONS = [
         'list_agents' => 'List shared agents, their current status and the latest Marketing Manager brief when explicitly shared with this connection.',
-        'get_agent_capabilities' => 'Describe one agent and the types of reports it produces. This connector only reads existing work.',
+        'get_agent_capabilities' => 'Describe one agent and the types of reports it produces. Direct agent access only reads existing work.',
         'get_work_history' => 'List recent work for one agent, newest first, including status, dates, revisions and work UUIDs. Pass next_before as before for older work.',
         'get_latest_report' => 'Read the latest completed report or creative draft, including prioritised next steps and outcomes where available. Check work.outdated and next_steps_current. Observed changes do not prove causation.',
         'get_report' => 'Read a report or creative draft and its next steps by work UUID from get_work_history. Check work.outdated and next_steps_current before using it.',
@@ -33,23 +32,6 @@ final class AgentTool extends Tool
     {
         $this->name = $name;
         $this->description = $description;
-    }
-
-    /**
-     * @return array{
-     *     name: string, title?: string|null, description?: string|null, inputSchema?: array<string, mixed>,
-     *     outputSchema?: array<string, mixed>, annotations?: array<string, mixed>, _meta: array<string, mixed>,
-     *     securitySchemes: list<array{type: string, scopes: list<string>}>
-     * }
-     */
-    public function toArray(): array
-    {
-        $descriptor = parent::toArray();
-        $descriptor['securitySchemes'] = [['type' => 'oauth2', 'scopes' => [Connections::SCOPE]]];
-        // Some MCP clients read the OAuth declaration only from _meta.
-        $descriptor['_meta']['securitySchemes'] = $descriptor['securitySchemes'];
-
-        return $descriptor;
     }
 
     public function schema(JsonSchema $schema): array
@@ -110,6 +92,7 @@ final class AgentTool extends Tool
                 ? app(MarketingManager::class)->shared($grant->customer, $hires) : null;
             $result = Response::structured([
                 'business' => $grant->customer->name,
+                ...($grant->can_investigate ? ['investigation_tools' => ['ask_marketing_manager', 'get_marketing_investigation']] : []),
                 ...($brief ? ['marketing_manager' => $brief] : []),
             ] + $reader->agents($hires));
             // Discovery, failures and empty results never satisfy a connection test.

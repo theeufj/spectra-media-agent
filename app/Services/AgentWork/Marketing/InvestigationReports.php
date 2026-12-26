@@ -33,6 +33,7 @@ final readonly class InvestigationReports
         $result = [];
         foreach ($investigations as $run) {
             $tasks = $reports = [];
+            $direct = $run->agent_connection_id !== null;
             // PostgreSQL JSONB does not preserve the order shown in the team preview.
             foreach (InvestigationGoals::roles($run->goal) as $role) {
                 $ref = $run->delegations[$role];
@@ -40,7 +41,7 @@ final readonly class InvestigationReports
                 $item = $items->get($ref['work_uuid']);
                 $work = $roster[$role]['work'] ?? null;
                 $status = $this->status($ref, $hire, $work, $item, $latest);
-                if ($shared && $ref['work_uuid'] && $status === 'stale') {
+                if ($shared && ! $direct && $ref['work_uuid'] && $status === 'stale') {
                     return []; // Consent or evidence changed after this brief was shared.
                 }
                 if ($status === 'completed' && $item && $hire) {
@@ -56,16 +57,20 @@ final readonly class InvestigationReports
                     'work_uuid' => $status === 'stale' ? null : $item?->uuid, 'status' => $status,
                     'finished_at' => $status === 'stale' ? null : $item?->getAttribute('finished_at')?->toIso8601ZuluString(),
                     'reused' => $ref['reused'],
+                    ...($direct && $shared && isset($reports[$role]) ? [
+                        'period' => $item?->periodLabel(),
+                        'metrics' => $this->reader->metrics($reports[$role]['metrics']),
+                    ] : []),
                 ];
             }
-            if ($shared && ! $reports) {
+            if ($shared && ! $direct && ! $reports) {
                 return [];
             }
             $statuses = array_column($tasks, 'status');
             $brief = $this->brief->compose($run->goal, $reports, $tasks);
             if ($shared) {
                 // Preserve coverage and warnings, without naming any non-participants.
-                $tasks = array_values(array_filter($tasks, static fn ($task) => $task['work_uuid']));
+                $tasks = array_values(array_filter($tasks, static fn ($task) => $direct ? $task['agent_uuid'] : $task['work_uuid']));
                 $roles = array_column($tasks, 'role');
                 foreach ($brief['findings'] as $index => $finding) {
                     $brief['findings'][$index]['roles'] = array_values(array_intersect($finding['roles'], $roles));
@@ -82,7 +87,7 @@ final readonly class InvestigationReports
                     default => 'completed',
                 },
                 'tasks' => $tasks,
-                ...($shared ? [] : ['objective' => $run->objective, 'share_with_ai' => $run->share_with_ai]),
+                ...($shared ? [] : ['objective' => $run->objective, 'share_with_ai' => $run->share_with_ai, 'via_mcp' => $direct]),
             ] + $brief;
         }
 

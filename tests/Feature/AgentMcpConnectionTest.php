@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -74,21 +75,23 @@ final class AgentMcpConnectionTest extends TestCase
         ];
     }
 
-    private function consent(): string
+    private function consent(string $scope = Connections::SCOPE): string
     {
-        $page = $this->actingAs($this->owner)->get('/mcp/authorize?'.http_build_query($this->params()))
+        $page = $this->actingAs($this->owner)->get('/mcp/authorize?'.http_build_query(['scope' => $scope] + $this->params()))
             ->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertInertia(fn (Assert $page) => $page->component('Agents/AuthorizeConnection')
+                ->where('investigationRequested', $scope !== Connections::SCOPE)
                 ->where('client', $this->recipient)->where('redirectUri', $this->callback)->has('businesses.0.agents')->missing('businesses.0.id'));
 
         return $page->inertiaProps('requestId');
     }
 
-    private function code(?array $agents = null, ?Customer $business = null): string
+    private function code(?array $agents = null, ?Customer $business = null, string $scope = Connections::SCOPE, ?bool $canInvestigate = null): string
     {
         $business ??= $this->business;
-        $id = $this->consent();
+        $id = $this->consent($scope);
         $result = $this->post('/mcp/authorize', [
+            ...($canInvestigate === null ? [] : ['can_investigate' => $canInvestigate]),
             'request_id' => $id, 'decision' => 'allow', 'business' => $business->uuid,
             'agents' => $agents ?? $business->agentHires()->pluck('uuid')->all(),
             'redirect_uri' => 'https://forged.invalid', 'state' => 'replaced',
@@ -147,6 +150,121 @@ final class AgentMcpConnectionTest extends TestCase
         $this->getJson($url)->assertOk()->assertJsonPath('revision', 0)->assertJsonCount(7, 'agents');
         $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
         $this->getJson($url)->assertOk()->assertJsonPath('revision', 1);
+    }
+
+    public function test_investigation_scope_requires_both_client_request_and_owner_opt_in_and_survives_refresh(): void
+    {
+        $scope = 'agents:read agents:investigate';
+        foreach (['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server'] as $endpoint) {
+            $this->getJson($endpoint)->assertOk()->assertJsonPath('scopes_supported', ['agents:read', 'agents:investigate']);
+        }
+        $this->client = $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback], 'scope' => $scope])
+            ->assertCreated()->assertJsonPath('scope', $scope)->json('client_id');
+        $agent = $this->business->agentHires()->firstOrFail();
+        $tokens = $this->exchange($this->code([$agent->uuid], scope: 'agents:investigate agents:read', canInvestigate: true))
+            ->assertOk()->assertJsonPath('scope', $scope)->json();
+        $grant = AgentConnection::sole();
+        $this->assertTrue($grant->can_investigate);
+        $this->assertSame([$agent->uuid => $agent->role], $grant->assignments);
+        $this->get(route('agents.connections.index', $this->business))
+            ->assertInertia(fn (Assert $page) => $page->where('connections.0.can_investigate', true));
+        auth()->forgetGuards();
+        $fresh = $this->refreshToken($tokens['refresh_token'])->assertOk()->assertJsonPath('scope', $scope)->json();
+        $this->rpc($tokens['access_token'], 'tools/list')->assertUnauthorized();
+        $this->rpc($fresh['access_token'], 'tools/list')->assertOk()->assertJsonCount(7, 'result.tools');
+        $grant->forceFill(['can_investigate' => false])->save();
+        $this->rpc($fresh['access_token'], 'tools/list')->assertUnauthorized();
+        $this->refreshToken($fresh['refresh_token'])->assertBadRequest();
+        Queue::assertNothingPushed();
+    }
+
+    public function test_approved_oauth_client_can_ask_and_follow_an_investigation_across_refresh(): void
+    {
+        $this->actingAs($this->owner)->post(route('agents.setup', $this->business), [
+            'website' => '1.1.1.1/shop', 'timezone' => 'Australia/Sydney',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $this->register();
+        $tags = $this->business->agentHires()->where('role', 'tag_manager')->sole();
+        $code = $this->code([$tags->uuid], scope: 'agents:read agents:investigate', canInvestigate: true);
+        $tokens = $this->exchange($code)->assertOk()->json();
+        auth()->forgetGuards();
+        $tools = collect($this->rpc($tokens['access_token'], 'tools/list')->assertOk()->json('result.tools'))->keyBy('name');
+        $this->tool($tokens['access_token'], 'list_agents')->assertJsonPath('result.structuredContent.investigation_tools', [
+            'ask_marketing_manager', 'get_marketing_investigation',
+        ]);
+        $ask = $tools['ask_marketing_manager'];
+        $get = $tools['get_marketing_investigation'];
+        $this->assertFalse($ask['annotations']['readOnlyHint']);
+        $this->assertFalse($ask['annotations']['destructiveHint']);
+        $this->assertTrue($ask['annotations']['openWorldHint']);
+        $this->assertTrue($get['annotations']['readOnlyHint']);
+        $this->assertFalse($get['annotations']['openWorldHint']);
+        $this->assertSame(['question'], $ask['inputSchema']['required']);
+        $this->assertSame(['investigation_uuid'], $get['inputSchema']['required']);
+        foreach ([$ask, $get] as $tool) {
+            $this->assertSame(['agents:read', 'agents:investigate'], $tool['securitySchemes'][0]['scopes']);
+            $this->assertSame($tool['securitySchemes'], $tool['_meta']['securitySchemes']);
+            $this->assertFalse($tool['inputSchema']['additionalProperties']);
+        }
+        $args = ['question' => 'Why are conversions falling despite higher traffic?'];
+        $start = $this->tool($tokens['access_token'], $ask['name'], $args)
+            ->assertOk()->assertJsonPath('result.structuredContent.goal', 'conversion')
+            ->assertJsonCount(1, 'result.structuredContent.tasks')
+            ->assertJsonPath('result.structuredContent.tasks.0.agent_uuid', $tags->uuid)
+            ->json('result.structuredContent');
+        $next = $start['next_call'];
+        $fresh = $this->refreshToken($tokens['refresh_token'])->assertOk()->json('access_token');
+        $this->tool($tokens['access_token'], $next['name'], $next['arguments'])->assertUnauthorized();
+        Sleep::fake();
+        try {
+            $this->tool($fresh, $next['name'], $next['arguments'])->assertOk()
+                ->assertJsonPath('result.structuredContent.investigation_uuid', $start['investigation_uuid'])
+                ->assertJsonPath('result.structuredContent.status', 'running');
+            Sleep::assertSleptTimes(3);
+        } finally {
+            Sleep::fake(false);
+        }
+    }
+
+    public function test_an_unchecked_or_missing_investigation_consent_cannot_be_upgraded_by_the_client(): void
+    {
+        $this->register();
+        $scope = 'agents:read agents:investigate';
+        foreach ([null, false] as $approval) {
+            $tokens = $this->exchange($this->code(scope: $scope, canInvestigate: $approval), ['scope' => $scope])
+                ->assertOk()->assertJsonPath('scope', 'agents:read')->json();
+            $this->assertFalse(AgentConnection::latest('id')->firstOrFail()->can_investigate);
+            $this->post('/mcp/token', [
+                'grant_type' => 'refresh_token', 'client_id' => $this->client,
+                'refresh_token' => $tokens['refresh_token'], 'scope' => $scope,
+            ])->assertBadRequest()->assertJsonPath('error', 'invalid_scope');
+            $fresh = $this->refreshToken($tokens['refresh_token'])->assertOk()->assertJsonPath('scope', 'agents:read')->json();
+            $this->rpc($fresh['access_token'], 'tools/list')->assertOk()->assertJsonCount(5, 'result.tools');
+            $this->tool($fresh['access_token'], 'ask_marketing_manager', ['question' => 'Why are visits down?'])
+                ->assertJsonPath('error.code', -32602);
+            AgentConnection::latest('id')->firstOrFail()->forceFill(['can_investigate' => true])->save();
+            $this->rpc($fresh['access_token'], 'tools/list')->assertUnauthorized();
+        }
+        Queue::assertNothingPushed();
+    }
+
+    public function test_consent_cannot_add_investigations_to_a_read_only_request_or_omit_read_scope(): void
+    {
+        $this->register();
+        $this->actingAs($this->owner);
+        foreach (['agents:investigate', 'agents:read agents:investigate agents:write', 'agents:read agents:read'] as $scope) {
+            $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback], 'scope' => $scope])->assertBadRequest();
+            $this->get('/mcp/authorize?'.http_build_query(['scope' => $scope] + $this->params()))
+                ->assertBadRequest()->assertJsonPath('error', 'invalid_scope');
+        }
+        $id = $this->consent();
+        $this->postJson('/mcp/authorize', [
+            'request_id' => $id, 'business' => $this->business->uuid, 'decision' => 'allow',
+            'agents' => $this->business->agentHires()->pluck('uuid')->all(),
+            'can_investigate' => true, 'scope' => 'agents:read agents:investigate',
+        ])->assertUnprocessable()->assertJsonValidationErrors('can_investigate');
+        $this->assertDatabaseCount('agent_connections', 0);
+        $this->assertDatabaseCount('oauth_auth_codes', 0);
     }
 
     public function test_generic_clients_register_with_a_callback_identity_and_cannot_swap_recipients(): void

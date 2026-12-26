@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\RunAgentWork;
+use App\Models\AgentConnection;
 use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
@@ -15,7 +16,9 @@ use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 final class MarketingManagerTest extends TestCase
@@ -81,10 +84,10 @@ final class MarketingManagerTest extends TestCase
         return $item->refresh();
     }
 
-    private function issue(array $ids): string
+    private function issue(array $ids, bool $canInvestigate = false): string
     {
         return $this->actingAs($this->owner)->postJson(route('agents.connections.tokens.store', $this->business),
-            ['name' => 'Marketing test', 'days' => 30, 'agents' => $ids])->assertCreated()->json('token');
+            ['name' => 'Marketing test', 'days' => 30, 'agents' => $ids, 'can_investigate' => $canInvestigate])->assertCreated()->json('token');
     }
 
     private function read(string $token): ?array
@@ -97,6 +100,139 @@ final class MarketingManagerTest extends TestCase
         $this->actingAs($this->owner);
 
         return $response->json('result.structuredContent.marketing_manager');
+    }
+
+    private function mcp(string $token, string $name, array $arguments): TestResponse
+    {
+        auth()->forgetGuards();
+        $response = $this->postJson('/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => compact('name', 'arguments'),
+        ], ['Authorization' => 'Bearer '.$token])->assertDontSee('confidential')->assertDontSee('Private ')
+            ->assertDontSee('secret.example')->assertDontSee('GTM-ABC123');
+        $this->actingAs($this->owner);
+
+        return $response;
+    }
+
+    public function test_mcp_has_no_route_to_run_unapproved_teams_or_arbitrary_actions(): void
+    {
+        $readOnly = $this->issue([$this->seo->uuid]);
+        $token = $this->issue([$this->seo->uuid], true);
+        $ask = 'ask_marketing_manager';
+        $question = 'Why is organic traffic down?';
+        $this->mcp($readOnly, $ask, compact('question'))->assertJsonPath('error.code', -32602);
+        $this->mcp($readOnly, 'get_marketing_investigation', ['investigation_uuid' => (string) Str::uuid()])
+            ->assertJsonPath('error.code', -32602);
+        foreach ([
+            ['question' => 'What is the weather?'], ['question' => 'Publish my ads'], ['question' => str_repeat('x', 501)],
+            ['question' => 'Where are users leaving my funnel?'], // Tag Manager is not granted.
+            ['question' => $question, 'action' => 'publish_tag'], ['question' => $question, 'goal' => 'overview'],
+            ['question' => $question, 'customer_id' => $this->business->id], ['question' => $question, 'request_id' => 'invalid'],
+        ] as $args) {
+            $this->mcp($token, $ask, $args)->assertOk()->assertJsonPath('result.isError', true);
+        }
+        $this->assertDatabaseCount('agent_investigations', 0);
+        $this->finish($this->tags);
+        $this->finish($this->seo);
+        $this->travel(6)->minutes();
+        $brief = $this->mcp($token, $ask, ['question' => 'Review all seven agents'])->assertOk()
+            ->assertDontSee('tag_manager')->assertDontSee($this->tags->uuid)->json('result.structuredContent');
+        $this->assertSame([$this->seo->uuid], array_column($brief['tasks'], 'agent_uuid'));
+        Queue::assertPushed(RunAgentWork::class, 1);
+        Queue::assertPushed(RunAgentWork::class, fn ($job) => $job->hireId === $this->seo->id);
+    }
+
+    public function test_mcp_results_are_private_to_one_connection_and_retries_do_not_affect_the_shared_portal_brief(): void
+    {
+        $ids = [$this->seo->uuid, $this->tags->uuid];
+        $token = $this->issue($ids, true);
+        $other = $this->issue($ids, true);
+        $read = $this->issue($ids);
+        $this->post($this->store, $this->input(share: true))->assertSessionHasNoErrors();
+        $portal = AgentInvestigation::sole();
+        $this->finish($this->tags);
+        $this->finish($this->seo, [['title' => 'Search description', 'severity' => 'warning']]);
+        $args = ['question' => 'How can we improve our SEO for a confidential product?', 'request_id' => (string) Str::uuid()];
+        $ask = 'ask_marketing_manager';
+        $get = 'get_marketing_investigation';
+        $reply = $this->mcp($token, $ask, $args)->assertOk()->assertJsonPath('result.isError', false)
+            ->assertJsonPath('result.structuredContent.goal', 'visibility')->json('result.structuredContent');
+        $id = $reply['investigation_uuid'];
+        $this->assertNotEmpty($reply['recommendations']);
+        $this->assertSame('partial', $reply['status']);
+        $run = AgentInvestigation::where('uuid', $id)->sole();
+        $this->assertStringNotContainsString('confidential', $run->getRawOriginal('objective'));
+        $this->assertSame($args['question'], $run->objective);
+        $this->assertSame($portal->uuid, $this->read($read)['uuid']);
+        $this->assertSame($portal->uuid, $this->read($other)['uuid']);
+        $this->mcp($token, $ask, ['question' => $args['question']])->assertJsonPath('result.structuredContent.investigation_uuid', $id);
+        $this->mcp($other, $get, ['investigation_uuid' => $id])->assertJsonPath('result.isError', true);
+        $this->mcp($token, $get, ['investigation_uuid' => $portal->uuid])->assertJsonPath('result.isError', true);
+        $this->mcp($token, $get, ['investigation_uuid' => $id])->assertJsonPath('result.structuredContent', $reply);
+        $this->travel(6)->minutes();
+        $this->mcp($token, $ask, $args)->assertJsonPath('result.structuredContent.investigation_uuid', $id);
+        $this->mcp($token, $ask, ['question' => 'Why is SEO traffic up?'] + $args)->assertJsonPath('result.isError', true);
+        $this->mcp($other, $ask, $args)->assertJsonPath('result.isError', true);
+        $this->assertDatabaseCount('agent_investigations', 2);
+        Queue::assertNothingPushed();
+        $this->seo->increment('scope_version');
+        $this->mcp($token, $get, ['investigation_uuid' => $id])->assertJsonPath('result.structuredContent.status', 'unavailable')
+            ->assertJsonPath('result.structuredContent.recommendations', [])->assertJsonMissingPath('result.structuredContent.tasks.0.metrics');
+        $this->seo->forceFill(['status' => 'cancelled'])->save();
+        $this->mcp($token, $get, ['investigation_uuid' => $id])->assertJsonPath('result.isError', true);
+    }
+
+    public function test_distinct_request_ids_can_reuse_checks_and_retries_do_not_consume_the_hourly_limit(): void
+    {
+        $token = $this->issue([$this->seo->uuid], true);
+        $args = ['question' => 'Why is organic traffic down?'];
+        $ask = 'ask_marketing_manager';
+        $ids = [];
+        for ($i = 0; $i < 12; $i++) {
+            $args['request_id'] = (string) Str::uuid();
+            $ids[] = $this->mcp($token, $ask, $args)->assertJsonPath('result.isError', false)
+                ->json('result.structuredContent.investigation_uuid');
+        }
+        $this->assertCount(12, array_unique($ids));
+        $this->travel(6)->minutes();
+        $this->mcp($token, $ask, $args)->assertJsonPath('result.structuredContent.investigation_uuid', end($ids));
+        $this->mcp($token, $ask, ['question' => 'What is wrong with SEO?'])->assertJsonPath('result.isError', true);
+        $this->assertDatabaseCount('agent_investigations', 12);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_mcp_polling_stops_at_owner_approval_and_never_approves_a_request(): void
+    {
+        $token = $this->issue([$this->tags->uuid], true);
+        $this->finish($this->tags);
+        $this->travel(6)->minutes();
+        $this->tags->rules()->where('action', 'inspect')->update(['mode' => 'approval']);
+        $asked = $this->mcp($token, 'ask_marketing_manager', ['question' => 'Check my GTM tracking'])
+            ->assertJsonPath('result.structuredContent.status', 'waiting')
+            ->assertJsonMissingPath('result.structuredContent.next_call')->json('result.structuredContent');
+        $args = ['investigation_uuid' => $asked['investigation_uuid']];
+        $this->mcp($token, 'get_marketing_investigation', $args)
+            ->assertJsonPath('result.structuredContent.tasks.0.status', 'awaiting_approval');
+        $this->assertDatabaseHas('agent_work_items', ['uuid' => $asked['tasks'][0]['work_uuid'], 'action' => 'inspect', 'status' => 'awaiting_approval']);
+        $this->assertDatabaseMissing('agent_work_items', ['action' => 'publish_tag']);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_mcp_revalidates_connection_during_an_in_flight_read(): void
+    {
+        $token = $this->issue([$this->tags->uuid], true);
+        $start = $this->mcp($token, 'ask_marketing_manager', ['question' => 'Are my tags firing?'])
+            ->assertJsonPath('result.structuredContent.status', 'running')->json('result.structuredContent');
+        Sleep::fake();
+        try {
+            Sleep::whenFakingSleep(fn () => AgentConnection::query()->update(['revoked_at' => now()]));
+            $this->mcp($token, 'get_marketing_investigation', $start['next_call']['arguments'])
+                ->assertJsonPath('result.isError', true)->assertJsonMissingPath('result.structuredContent');
+            $this->mcp($token, 'get_marketing_investigation', $start['next_call']['arguments'])->assertUnauthorized();
+        } finally {
+            Sleep::fake(false);
+        }
+        Queue::assertNothingPushed();
     }
 
     public function test_only_full_grants_see_explicitly_shared_brief_and_revocation_survives_retry(): void

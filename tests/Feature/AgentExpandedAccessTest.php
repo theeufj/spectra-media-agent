@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Marketing\InvestigationGoals;
 use App\Services\AgentWork\Mcp\AgentReader;
 use App\Services\AgentWork\Mcp\Connections;
 use App\Services\AgentWork\WorkspaceInvitations;
@@ -110,6 +111,81 @@ final class AgentExpandedAccessTest extends TestCase
         $grant = AgentToolGrant::forCustomer($this->business)->where('tool', 'clarity')->sole();
         $this->assertSame($hires->pluck('id')->all(), $grant->hire_ids);
         $this->assertArrayNotHasKey('insightIds', $grant->credentials);
+    }
+
+    public function test_mcp_question_dispatches_all_seven_workers_and_returns_their_recommendations_and_evidence(): void
+    {
+        $this->setupAllSeven();
+        config(['passport.private_key' => 'unused', 'passport.public_key' => 'unused']);
+        $hires = app(Connections::class)->hires($this->business);
+        $owner = auth()->user();
+        $token = $this->postJson(route('agents.connections.tokens.store', $this->business), [
+            'name' => 'Ask Marketing', 'days' => 7, 'agents' => $hires->keys()->all(), 'can_investigate' => true,
+        ])->assertCreated()->json('token');
+        // Complete onboarding checks so this investigation must actually dispatch new jobs.
+        foreach ($hires as $hire) {
+            $this->runAndRead($hire);
+        }
+        $this->travel(6)->minutes();
+        Queue::fake();
+        auth()->forgetGuards();
+        $call = fn ($name, $arguments) => $this->postJson('/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => compact('name', 'arguments'),
+        ], ['Authorization' => 'Bearer '.$token])->assertOk()->assertDontSee('hidden-')
+            ->assertDontSee('private objective')->assertJsonPath('result.isError', false)->json('result.structuredContent');
+
+        $question = 'What are our marketing priorities? My private objective is more requests.';
+        $start = $call('ask_marketing_manager', ['question' => $question]);
+        $this->assertSame('overview', $start['goal']);
+        $this->assertSame('running', $start['status']);
+        $this->assertCount(7, $start['tasks']);
+        $this->assertSame([false], array_unique(array_column($start['tasks'], 'reused')));
+        $this->assertSame([], $start['recommendations']);
+        Queue::assertPushed(RunAgentWork::class, 7);
+        $reports = [];
+        foreach ($hires as $hire) {
+            $reports[$hire->role] = $this->runAndRead($hire);
+        }
+        $answer = $call($start['next_call']['name'], $start['next_call']['arguments']);
+        $this->assertSame('completed', $answer['status']);
+        $this->assertSame($start['investigation_uuid'], $answer['investigation_uuid']);
+        $this->assertArrayNotHasKey('next_call', $answer);
+        $this->assertNotEmpty($answer['findings']);
+        $this->assertCount(7, $answer['tasks']);
+        $this->assertNotEmpty($answer['recommendations']);
+        // An unchanged competitor page may have no outstanding action. Never invent one.
+        foreach ($reports as $role => $report) {
+            $expected = collect($report['next_steps'] ?? [])->whereIn('status', ['proposed', 'approved', 'implemented']);
+            $actual = collect($answer['recommendations'])->where('role', $role);
+            $this->assertEqualsCanonicalizing($expected->pluck('title')->all(), $actual->pluck('title')->all(), $role);
+        }
+        foreach ($answer['tasks'] as $task) {
+            $this->assertSame($reports[$task['role']]['metrics'], $task['metrics']);
+            $report = $call('get_report', ['agent_uuid' => $task['agent_uuid'], 'work_uuid' => $task['work_uuid']]);
+            $this->assertSame($task['metrics'], $report['report']['metrics']);
+        }
+        foreach ([
+            'Where are users dropping out of the funnel?' => 'conversion',
+            'Which channels are bringing leads?' => 'acquisition',
+            'Why are competitors outranking us?' => 'visibility',
+            'Which ad copy should we test?' => 'creative',
+        ] as $prompt => $goal) {
+            $reply = $call('ask_marketing_manager', ['question' => $prompt]);
+            $this->assertSame($goal, $reply['goal']);
+            $this->assertSame(InvestigationGoals::roles($goal), array_column($reply['tasks'], 'role'));
+            $this->assertSame('completed', $reply['status']);
+            $this->assertNotEmpty($reply['recommendations']);
+            $this->assertSame([true], array_unique(array_column($reply['tasks'], 'reused')));
+        }
+        Queue::assertPushed(RunAgentWork::class, 7);
+        $manager = $this->actingAs($owner)->get(route('agents.workspace', $this->business))->assertOk()->viewData('page')['props']['manager'];
+        $overview = collect($manager['investigations'])->sole('goal', 'overview');
+        $this->assertTrue($overview['via_mcp']);
+        $this->assertSame($question, $overview['objective']);
+        $this->assertFalse($overview['share_with_ai']);
+        $this->assertSame($answer['summary'], $overview['summary']);
+        $this->assertDatabaseMissing('agent_work_items', ['customer_id' => $this->business->id, 'action' => 'publish_tag']);
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
     }
 
     public function test_manager_delegates_all_seven_and_compares_the_same_reports_the_owner_reviews(): void

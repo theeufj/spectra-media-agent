@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
-import { EyeIcon } from '@heroicons/react/24/outline';
+import InvestigationPermission, { ConnectionAccess } from '@/Components/AgentConnections/InvestigationPermission';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { FIELD, SUBMIT } from '@/Components/Forms';
 import AgentSelection from '@/Components/AgentConnections/AgentSelection';
 import { BUTTON, Errors } from '@/Components/CreativeStudio/StudioControls';
 
-function Consent({ client, redirectUri, businesses, action, requestId }) {
+function Consent({ client, redirectUri, businesses, action, requestId, investigationRequested = false }) {
     const { auth, errors = {} } = usePage().props;
     const provider = client === 'Claude' ? 'Anthropic' : client === 'ChatGPT' ? 'OpenAI' : null;
     const [businessId, setBusinessId] = useState(businesses.length === 1 ? businesses[0].uuid : '');
     const [selected, setSelected] = useState([]);
+    const [allowRuns, setAllowRuns] = useState(false);
+    const canInvestigate = investigationRequested && allowRuns;
     const [pending, setPending] = useState(false);
     const business = businesses.find(({ uuid }) => uuid === businessId);
     const available = business?.agents.map(({ uuid }) => uuid) ?? [];
@@ -22,13 +24,12 @@ function Consent({ client, redirectUri, businesses, action, requestId }) {
         router.post(action, {
             request_id: requestId, decision,
             ...(decision === 'allow' && { business: business.uuid, agents }),
+            ...(decision === 'allow' && investigationRequested && { can_investigate: canInvestigate }),
         }, { onFinish: () => setPending(false) });
     }
 
     return <section className="mx-auto w-full max-w-2xl rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-8">
-        <div className="flex items-center gap-2 text-sm font-semibold text-brand-darker">
-            <EyeIcon className="h-5 w-5" />Read-only access
-        </div>
+        <ConnectionAccess canInvestigate={canInvestigate} />
         <h1 className="mt-2 break-words text-3xl font-semibold tracking-tight">Connect {client} to SiteToSpend?</h1>
         {auth?.user?.email && <p className="mt-2 break-all text-sm text-slate-600">Signed in as {auth.user.email}</p>}
 
@@ -45,20 +46,23 @@ function Consent({ client, redirectUri, businesses, action, requestId }) {
                 <p className="break-words font-semibold">{businesses[0].name}</p>
             </div> : <label className="block text-sm font-semibold">Business
                 <select className={FIELD + ' mt-1.5 font-normal'} value={businessId} disabled={pending}
-                    onChange={(event) => { setBusinessId(event.target.value); setSelected([]); }}>
+                    onChange={(event) => { setBusinessId(event.target.value); setSelected([]); setAllowRuns(false); }}>
                     <option value="">Choose a business</option>
                     {businesses.map((entry) => <option key={entry.uuid} value={entry.uuid}>{entry.name}</option>)}
                 </select>
             </label>}
 
-            {business && <AgentSelection options={business.agents} selected={agents} setSelected={setSelected} pending={pending} />}
+            {business && <AgentSelection options={business.agents} selected={agents} pending={pending}
+                setSelected={(ids) => { setSelected(ids); if (!ids.length) setAllowRuns(false); }} />}
+            {business && investigationRequested && <InvestigationPermission checked={canInvestigate}
+                onChange={setAllowRuns} disabled={pending || !agents.length} />}
 
             <div className="space-y-2 break-words text-sm leading-6 text-slate-700">
                 <p>For up to 90 days, {provider && provider + '’s '}{client} can read the business name and the selected agents’ names, roles,
                     status, work history and completed reports, including future reports.</p>
                 <p>Reports may include totals from Google Analytics, Search Console, Tag Manager and other connected tools.
                     Generated text may reflect your Business Knowledge. Only share reports you’re authorised to send to {provider || 'this app'}.</p>
-                <p>This connection can’t read credentials, open source files, see private guidance, run agents, approve work or change your accounts.</p>
+                <p>This connection can’t read credentials, open source files, see private guidance, {canInvestigate ? '' : 'run agents, '}approve work or change your accounts.</p>
                 <p>You can revoke access in Connect your AI at any time. The app may keep information it has already received.</p>
             </div>
             <Errors errors={errors} />
@@ -66,7 +70,9 @@ function Consent({ client, redirectUri, businesses, action, requestId }) {
 
         <div className="grid gap-3 border-t border-stone-200 pt-5 sm:grid-cols-[1fr_2fr]">
             <button type="button" className={BUTTON} disabled={pending} onClick={() => decide('deny')}>Deny access</button>
-            <button type="button" className={SUBMIT} disabled={pending || !agents.length} onClick={() => decide('allow')}>Allow read-only access</button>
+            <button type="button" className={SUBMIT} disabled={pending || !agents.length} onClick={() => decide('allow')}>
+                {canInvestigate ? 'Allow reports and investigations' : 'Allow read-only access'}
+            </button>
         </div>
     </section>;
 }

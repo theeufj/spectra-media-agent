@@ -9,7 +9,7 @@ const STATUS = {
     running: 'Investigating', waiting: 'Waiting', completed: 'Completed', unavailable: 'Unavailable',
     partial: 'Partial results', awaiting_approval: 'Needs approval', waiting_for_data: 'Waiting for data',
     queued: 'Queued', failed: 'Failed', cancelled: 'Cancelled', paused: 'Paused', pending: 'Needs setup',
-    stale: 'Outdated', blocked: 'Blocked', not_assigned: 'Not assigned', expired: 'Expired',
+    stale: 'Outdated', blocked: 'Blocked', not_assigned: 'Not assigned', outside_connection: 'Outside this connection', expired: 'Expired',
 };
 const STAGE = { proposed: 'Needs review', approved: 'Approved', implemented: 'Done', closed: 'Closed', dismissed: 'Dismissed' };
 const OUTCOME = {
@@ -78,7 +78,7 @@ function InvestigationForm({ business, goals, suggestion, onStarted, onConnect }
                 aria-labelledby="share-brief" aria-describedby="share-brief-info" className="mt-1 rounded border-stone-300 text-brand-dark focus:ring-brand-dark" />
             <span>
                 <span id="share-brief" className="font-semibold">Share this brief with connected AI apps</span>
-                <span id="share-brief-info" className="mt-1 block leading-5 text-slate-600">Only apps with access to all participating agents can read this brief. Only business owners see your note. Tool access stays the same. Starting an investigation stops sharing the previous brief.</span>
+                <span id="share-brief-info" className="mt-1 block leading-5 text-slate-600">Only apps with access to all participating agents can read this brief. Only business owners see your note. Tool access stays the same. Starting an investigation here stops sharing the previous brief.</span>
             </span>
         </label>
         {Object.entries(errors).filter(([key]) => key !== 'objective').map(([key, error]) =>
@@ -125,9 +125,11 @@ function Brief({ brief, business, onOpen, formatTime }) {
                 <time dateTime={brief.created_at} className="text-xs text-slate-500">{formatTime(brief.created_at)}</time>
             </div>
             <h3 className="mt-2 text-xl font-semibold tracking-tight">{brief.label}</h3>
-            {brief.objective && <p className="mt-2 text-sm text-slate-600">Private goal · {brief.objective}</p>}
+            {brief.objective && <p className="mt-2 text-sm text-slate-600">{brief.via_mcp ? 'Asked via MCP' : 'Private goal'} · {brief.objective}</p>}
             <p className="mt-3 leading-6">{brief.summary}</p>
-            <Sharing key={brief.uuid} business={business} brief={brief} />
+            {brief.via_mcp
+                ? <p className="mt-3 text-xs text-slate-600">Only the AI connection that asked can retrieve this investigation. Owners can also see it here.</p>
+                : <Sharing key={brief.uuid} business={business} brief={brief} />}
         </div>
 
         <ul aria-label="Specialist checks" className="mt-4 divide-y divide-stone-100 border-y border-stone-200">
@@ -212,7 +214,7 @@ export default function MarketingManager({ business, manager, selected, onSelect
             {investigations.length > 1 && <div className="mt-4">
                 <label htmlFor="manager-history" className="text-sm font-medium">Recent investigations</label>
                 <select id="manager-history" value={brief.uuid} className={FIELD + ' mt-1.5'} onChange={(event) => onSelect(event.target.value)}>
-                    {investigations.map((item) => <option value={item.uuid} key={item.uuid}>{item.label} · {formatTime(item.created_at)} · {STATUS[item.status]}</option>)}
+                    {investigations.map((item) => <option value={item.uuid} key={item.uuid}>{item.via_mcp ? 'MCP · ' : ''}{item.label} · {formatTime(item.created_at)} · {STATUS[item.status]}</option>)}
                 </select>
             </div>}
             <Brief key={brief.uuid} brief={brief} business={business} formatTime={formatTime}

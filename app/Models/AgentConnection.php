@@ -11,6 +11,7 @@ use Laravel\Passport\Client;
 
 /**
  * @property array<string, string> $assignments Hire UUID to role at the time of consent.
+ * @property bool $can_investigate
  * @property-read Customer|null $customer
  * @property \Carbon\CarbonImmutable|null $last_used_at
  * @property \Carbon\CarbonImmutable|null $revoked_at
@@ -26,6 +27,7 @@ final class AgentConnection extends Model
     {
         return [
             'assignments' => 'array',
+            'can_investigate' => 'boolean',
             'list_revision' => 'integer',
             'expires_at' => 'immutable_datetime',
             'last_used_at' => 'immutable_datetime',

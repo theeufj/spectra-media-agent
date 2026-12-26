@@ -9,7 +9,7 @@ SiteToSpend is an invite-only workspace for businesses that use AI agents. Staff
 3. The owner follows the emailed link using the same verified Google address. Tool access is requested separately from sign-in.
 4. Review the assignment and its inputs. Owners can view work, respond to requests, manage shared knowledge and revoke access. Staff can run or pause individual assignments.
 
-Invoicing is handled separately. The portal has no checkout, public registration or campaign launch flow. Owners can grant read-only access to selected agents, work history and reports through **Connect your AI**. MCP clients cannot start work or approve changes.
+Invoicing is handled separately. The portal has no checkout, public registration or campaign launch flow. Owners can grant read-only access to selected agents, work history and reports through **Connect your AI**. Owners can separately allow an app to ask the Marketing Manager to coordinate reports and drafts. Approvals stay in the workspace.
 
 ## Product guide
 
@@ -18,7 +18,7 @@ Invoicing is handled separately. The portal has no checkout, public registration
 | All seven agents, business knowledge, Creative Studio and invitations | [Agent workspaces](docs/agent-work.md) |
 | SEO Auditor and Tag Manager | [Site monitoring and approvals](docs/agent-monitoring.md) |
 | Reporting Analyst, Conversion Manager, Paid Media Manager and connected data | [Data sources](docs/agent-sources.md) |
-| Claude, ChatGPT and other MCP clients | [Read-only MCP connections](docs/agent-mcp.md) |
+| Claude, ChatGPT and other MCP clients | [MCP reports and optional investigations](docs/agent-mcp.md) |
 | Release, queue transition and verification | [Deployment](DEPLOYMENT.md) |
 
 ## Development
