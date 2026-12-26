@@ -220,7 +220,7 @@ final class AgentTools
     private static function matchesResource(AgentToolGrant $grant, Customer $business): bool
     {
         if (isset($grant->credentials['direct'])) {
-            return DirectAdAccess::matches($grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id, $grant->google_authorization_id);
+            return DirectAdAccess::matches($business, $grant->tool, $grant->resource_id, $grant->credentials, $grant->user_id, $grant->google_authorization_id);
         }
 
         return match ($grant->tool) {
@@ -328,7 +328,7 @@ final class AgentTools
         }
         unset($credentials['insightIds'], $credentials['recipientIds']);
         if (isset($credentials['direct'])) {
-            abort_unless($business->website && DirectAdAccess::matches($tool, $resourceId, $credentials, $user->id, $googleAuthorizationId), 404);
+            abort_unless($business->website && DirectAdAccess::matches($business, $tool, $resourceId, $credentials, $user->id, $googleAuthorizationId), 404);
         } else {
             abort_if($tool === 'google_ads' && $resourceId !== self::managedAccount($business), 404);
             abort_if($tool === 'microsoft_ads' && $resourceId !== self::managedMicrosoftAccount($business), 404);

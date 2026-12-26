@@ -15,8 +15,15 @@ final class DirectAdReporting
 
     private const PAGE_SIZE = 1000;
 
-    /** @return list<array{id: string, name: string}> */
-    public function discover(#[\SensitiveParameter] string $accessToken): array
+    public static function allowsSetupReports(?Customer $business): bool
+    {
+        $uuid = config('services.agent_ads.microsoft_ads.setup_workspace_uuid');
+
+        return is_string($uuid) && Str::isUuid($uuid) && $business?->uuid === $uuid;
+    }
+
+    /** @return list<array{id: string, name: string, setup_status?: string}> */
+    public function discover(#[\SensitiveParameter] string $accessToken, ?Customer $business = null): array
     {
         try {
             $developerToken = $this->developerToken($accessToken);
@@ -30,6 +37,7 @@ final class DirectAdReporting
             }
 
             $choices = [];
+            $allowSetup = self::allowsSetupReports($business);
             for ($page = 0; $page < 5; $page++) {
                 $response = $client->post(self::DISCOVERY.'Accounts/Search', [
                     'Predicates' => [['Field' => 'UserId', 'Operator' => 'Equals', 'Value' => $userId]],
@@ -44,12 +52,18 @@ final class DirectAdReporting
                 foreach ($accounts as $account) {
                     $customerId = $this->id($account['ParentCustomerId'] ?? null);
                     $accountId = $this->id($account['Id'] ?? null);
-                    if (! $customerId || ! $accountId || ! in_array($account['AccountLifeCycleStatus'] ?? null, ['Active', 'Pause'], true)) {
+                    $status = $account['AccountLifeCycleStatus'] ?? null;
+                    $setup = $allowSetup && in_array($status, ['Draft', 'Pending'], true);
+                    if (! $customerId || ! $accountId || (! $setup && ! in_array($status, ['Active', 'Pause'], true))) {
                         continue;
                     }
                     $id = $customerId.':'.$accountId;
                     $name = is_string($account['Name'] ?? null) ? Str::squish($account['Name']) : '';
                     $choices[$id] = ['id' => $id, 'name' => Str::limit($name ?: 'Microsoft Advertising', 150).' · '.$accountId];
+                    if ($setup) {
+                        $choices[$id]['name'] .= ' · '.$status.' (test)';
+                        $choices[$id]['setup_status'] = $status;
+                    }
                 }
                 if (count($accounts) < self::PAGE_SIZE) {
                     return array_values($choices);
@@ -68,6 +82,7 @@ final class DirectAdReporting
     {
         $ids = explode(':', (string) $grant->resource_id);
         if (! $business->id || $grant->customer_id !== $business->id || $grant->tool !== 'microsoft_ads'
+            || (isset($grant->credentials['setup_status']) && ! self::allowsSetupReports($business))
             || ($grant->credentials['direct'] ?? false) !== true || count($ids) !== 2 || ! $this->id($ids[0]) || ! $this->id($ids[1])) {
             throw new WorkUnavailable('microsoft_ads_access', 'Review the Microsoft Advertising account connected to this business.');
         }
