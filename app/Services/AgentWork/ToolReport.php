@@ -30,7 +30,9 @@ final class ToolReport
         $end = $today->subDay()->toDateString();
         $findings = $metrics = [];
         $inputs = [];
-        $bothAccounts = isset($grants['google_ads'], $grants['microsoft_ads']);
+        $adSources = array_intersect_key(['google_ads' => 'Google Ads', 'microsoft_ads' => 'Microsoft Advertising'], $grants);
+        $bothAccounts = count($adSources) === 2;
+        $inactive = [];
         $spendRole = in_array($hire->role, ['reporting_analyst', 'paid_media_manager'], true);
         $hasSpend = $hasClarity = false;
         // Read the role's primary source first on a cold cache. Preserve the
@@ -149,6 +151,17 @@ final class ToolReport
                         break;
                 }
             } catch (WorkUnavailable $e) {
+                // Only a successful provider response with no daily rows confirms inactivity.
+                if (isset($adSources[$tool]) && $e->issueCode === $tool.'_empty') {
+                    $provider = $adSources[$tool];
+                    $inactive[] = $provider;
+                    $metric($provider.' activity', 'No recorded activity');
+                    $findings[] = ['severity' => 'warning', 'title' => $provider.' · No recorded activity',
+                        'detail' => $provider.' returned no daily totals for the last 14 completed days.',
+                        'recommendation' => 'Confirm the selected account and dates. If you expected ads to run, check campaign status, ad eligibility and billing.'];
+
+                    continue;
+                }
                 $findings[] = ['severity' => 'warning', 'title' => 'Could not read '.$grant->resource_name,
                     'detail' => $e->getMessage(), 'recommendation' => 'Check the selected resource and renew access if needed.'];
             }
@@ -163,10 +176,13 @@ final class ToolReport
             'conversion_manager' => ! isset($inputs['events_csv']),
             default => false,
         };
-        if ($hire->role === 'paid_media_manager' && ! $hasSpend && ! isset($inputs['performance_csv'])) {
+        if ($spendRole && $inactive && count($inactive) === count($adSources)) {
+            $report = ['title' => $hire->role === 'paid_media_manager' ? 'Paid media performance review' : 'Weekly performance report',
+                'summary' => 'No recorded activity in '.implode(' or ', $inactive).' for the last 14 completed days. Without daily figures, we can’t calculate spend, budget pacing or cost per conversion.',
+                'metrics' => [], 'findings' => []];
+        } elseif ($hire->role === 'paid_media_manager' && ! $hasSpend && ! isset($inputs['performance_csv'])) {
             throw new WorkUnavailable('missing_spend', 'Ad performance is unavailable. Check the linked account and refresh the import.');
-        }
-        if ($bothAccounts && $spendRole && $hasSpend) {
+        } elseif ($bothAccounts && $spendRole && $hasSpend) {
             $report = ['title' => $hire->role === 'paid_media_manager' ? 'Paid media performance review' : 'Weekly performance report',
                 'summary' => 'Ad accounts are shown separately. Currencies and reporting days may differ, and both providers can claim the same conversion. A single budget cannot measure pacing across two accounts.',
                 'metrics' => [], 'findings' => []];

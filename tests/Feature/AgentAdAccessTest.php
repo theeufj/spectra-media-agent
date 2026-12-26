@@ -118,7 +118,7 @@ final class AgentAdAccessTest extends TestCase
         return ['selection' => $choices['selection'], 'resource_id' => $choices['resources'][0]['id']];
     }
 
-    private function google(): array
+    private function google(string $result = 'active'): array
     {
         $account = ['id' => '1234567890', 'manager' => false, 'testAccount' => false, 'status' => 'ENABLED', 'descriptiveName' => 'Example'];
         $token = ['scope' => self::GOOGLE, 'access_token' => 'private-access'];
@@ -128,11 +128,16 @@ final class AgentAdAccessTest extends TestCase
             self::GOOGLE_API.':listAccessibleCustomers' => Http::response(['resourceNames' => ['customers/1234567890']]),
             self::GOOGLE_API.'/1234567890/googleAds:search' => Http::sequence()
                 ->push(['results' => [['customer' => $account]]])
-                ->push(['results' => [[
-                    'customer' => $account + ['currencyCode' => 'AUD', 'timeZone' => 'UTC'],
-                    'segments' => ['date' => '2026-12-22'],
-                    'metrics' => ['costMicros' => '9850000', 'clicks' => '31', 'conversions' => 2],
-                ]]]),
+                ->push(match ($result) {
+                    'empty' => ['results' => []],
+                    'denied' => ['error' => ['status' => 'PERMISSION_DENIED']],
+                    'active' => ['results' => [[
+                        'customer' => $account + ['currencyCode' => 'AUD', 'timeZone' => 'UTC'],
+                        'segments' => ['date' => '2026-12-22'],
+                        'metrics' => ['costMicros' => '9850000', 'clicks' => '31', 'conversions' => 2],
+                    ]]],
+                    default => throw new \InvalidArgumentException('Unknown Google Ads test response'),
+                }, $result === 'denied' ? 403 : 200),
         ];
     }
 
@@ -226,6 +231,53 @@ final class AgentAdAccessTest extends TestCase
         $this->assertStringContainsString('8.75', $report);
         $this->assertStringNotContainsString('18.60', $report);
         $this->assertStringNotContainsString('private-', $report);
+    }
+
+    #[TestWith([null])]
+    #[TestWith(['active'])]
+    #[TestWith(['empty'])]
+    #[TestWith(['denied'])]
+    public function test_empty_microsoft_report_preserves_other_ad_totals_and_does_not_hide_a_failed_read(?string $google): void
+    {
+        $responses = $this->microsoft();
+        $responses[self::MS_REPORT.'Poll'] = Http::response(['ReportRequestStatus' => [
+            'Status' => 'Success', 'ReportDownloadUrl' => null,
+        ]]);
+        $withGoogle = $google !== null;
+        Http::fake($responses + ($withGoogle ? $this->google($google) : []));
+        $hire = $this->business->agentHires()->sole();
+        $tools = $withGoogle ? ['google_ads', 'microsoft_ads'] : ['microsoft_ads'];
+        $sharing = $withGoogle ? ['insights' => true, 'insightIds' => [$hire->uuid]] : [];
+        foreach ($tools as $tool) {
+            $this->post(route('agents.ads.select', [$this->business, $tool]), $this->discover($tool, $sharing))
+                ->assertSessionHasNoErrors();
+        }
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        Http::assertNotSent(fn (Request $r) => $r->url() === 'https://8.8.8.8/report.zip');
+        if ($google === 'denied') {
+            $this->assertSame('failed', $item->refresh()->status);
+            $this->assertSame('missing_spend', $item->failure['code']);
+
+            return;
+        }
+        $this->assertSame('completed', $item->refresh()->status);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $text = json_encode($report, JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('Microsoft Advertising', $text);
+        $this->assertStringContainsStringIgnoringCase('No recorded activity', $text);
+        $this->assertStringContainsString('14 completed days', $text);
+        $this->assertStringNotContainsString('Could not read', $text);
+        $metrics = array_column($report['metrics'], 'value', 'label');
+        $this->assertArrayNotHasKey('Microsoft Advertising spend', $metrics);
+        $this->assertArrayNotHasKey('Recorded spend', $metrics);
+        $this->assertArrayNotHasKey('Budget used', $metrics);
+        if ($google === 'active') {
+            $this->assertSame('9.85', $metrics['Google Ads spend']);
+        } elseif ($google === 'empty') {
+            $this->assertSame('No recorded activity', $metrics['Google Ads activity']);
+            $this->assertArrayNotHasKey('Google Ads spend', $metrics);
+        }
     }
 
     public function test_unassigned_workspace_can_save_then_explicitly_share_a_direct_connection(): void

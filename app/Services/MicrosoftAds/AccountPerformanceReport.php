@@ -111,11 +111,16 @@ final class AccountPerformanceReport
             if (($report['Status'] ?? null) !== 'Success') {
                 throw new \UnexpectedValueException;
             }
-            if (blank($report['ReportDownloadUrl'] ?? null)) {
+            $url = $report['ReportDownloadUrl'] ?? null;
+            if ($url === null || $url === '') {
                 throw new WorkUnavailable('microsoft_ads_empty', 'Microsoft Advertising returned no recorded activity for the last 14 completed days.');
             }
 
-            return $report['ReportDownloadUrl'];
+            if (! is_string($url)) {
+                throw new \UnexpectedValueException;
+            }
+
+            return $url;
         }
 
         throw new WorkUnavailable('microsoft_ads_pending', 'Microsoft Advertising is still preparing the report. Retry in a few minutes.');

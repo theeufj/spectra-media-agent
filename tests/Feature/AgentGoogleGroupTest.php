@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentGoogleAuthorization;
 use App\Models\AgentToolGrant;
+use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
@@ -52,6 +53,8 @@ final class AgentGoogleGroupTest extends TestCase
     private const CONTAINERS = 'https://tagmanager.googleapis.com/tagmanager/v2/accounts';
 
     private const ADS = 'https://googleads.googleapis.com/v26/customers';
+
+    private const ADVERTISER = ['id' => '1234567890', 'manager' => false, 'testAccount' => false, 'status' => 'ENABLED', 'descriptiveName' => 'Shop'];
 
     private User $owner;
 
@@ -154,7 +157,6 @@ final class AgentGoogleGroupTest extends TestCase
     private function google(array $approved, array $overrides = []): void
     {
         $scopes = array_intersect_key(self::SCOPES, array_flip($approved));
-        $account = ['id' => '1234567890', 'manager' => false, 'testAccount' => false, 'status' => 'ENABLED', 'descriptiveName' => 'Shop'];
         Http::fake($overrides + [
             self::TOKEN => Http::sequence()->push([
                 'refresh_token' => 'private-refresh', 'access_token' => 'private-access', 'scope' => implode(' ', array_reverse($scopes)),
@@ -174,9 +176,9 @@ final class AgentGoogleGroupTest extends TestCase
                 'container' => ['path' => 'accounts/1/containers/2'], 'containerVersionId' => '9', 'tag' => [['paused' => false]],
             ]),
             self::ADS.':listAccessibleCustomers' => Http::response(['resourceNames' => ['customers/1234567890']]),
-            self::ADS.'/1234567890/googleAds:search' => Http::sequence()->push(['results' => [['customer' => $account]]])
+            self::ADS.'/1234567890/googleAds:search' => Http::sequence()->push(['results' => [['customer' => self::ADVERTISER]]])
                 ->push(['results' => [[
-                    'customer' => $account + ['currencyCode' => 'AUD', 'timeZone' => 'UTC'],
+                    'customer' => self::ADVERTISER + ['currencyCode' => 'AUD', 'timeZone' => 'UTC'],
                     'segments' => ['date' => '2026-12-22'], 'metrics' => ['costMicros' => '9850000', 'clicks' => '31', 'conversions' => 2],
                 ]]]),
         ]);
@@ -244,6 +246,53 @@ final class AgentGoogleGroupTest extends TestCase
         $this->assertStringNotContainsString('private-', $report);
         $this->assertStringNotContainsString('rotated-refresh', $report);
         Http::assertNotSent(fn (Request $r) => $r->hasHeader('login-customer-id') || str_contains($r->url(), 'mutate'));
+    }
+
+    private function runPaidMediaWithoutAdsRows(int $status): AgentWorkItem
+    {
+        $tools = app(AgentTools::class);
+        $tools->grant($this->owner, $this->business, 'budget', 'budget', 'Daily budget', ['daily_budget' => '100.00']);
+        $tools->grant($this->owner, $this->business, 'performance', 'export', 'Prior export',
+            ['performance_csv' => "date,spend,clicks,conversions\n2026-12-22,789.23,12,1"]);
+        $this->google(['ga4', 'google_ads'], [
+            self::ADS.'/1234567890/googleAds:search' => Http::sequence()
+                ->push(['results' => [['customer' => self::ADVERTISER]]])
+                ->push($status === 200 ? ['results' => []] : ['error' => ['status' => 'PERMISSION_DENIED']], $status),
+        ]);
+        $choices = $this->discover($this->permissions('ga4', 'google_ads'));
+        $this->select($choices, ['ga4' => self::RESOURCES['ga4'], 'google_ads' => self::RESOURCES['google_ads']])
+            ->assertSessionHasNoErrors();
+        $hire = $this->business->agentHires()->where('role', 'paid_media_manager')->sole();
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+
+        return $item->refresh();
+    }
+
+    public function test_no_google_ads_activity_preserves_analytics_without_using_saved_spend_or_budget_pacing(): void
+    {
+        $item = $this->runPaidMediaWithoutAdsRows(200);
+        $this->assertSame('completed', $item->status);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $metrics = array_column($report['metrics'], 'value', 'label');
+        $this->assertSame('42', $metrics['GA4 sessions']);
+        foreach (['Recorded spend', 'Google Ads spend', 'Budget used', 'Cost per conversion'] as $label) {
+            $this->assertArrayNotHasKey($label, $metrics);
+        }
+        $text = json_encode($report, JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('Google Ads', $text);
+        $this->assertStringContainsStringIgnoringCase('No recorded activity', $text);
+        $this->assertStringContainsString('14 completed days', $text);
+        $this->assertStringNotContainsString('Could not read', $text);
+        $this->assertStringNotContainsString('789.23', $text);
+    }
+
+    public function test_denied_google_ads_read_still_fails_even_with_analytics_and_a_saved_export(): void
+    {
+        $item = $this->runPaidMediaWithoutAdsRows(403);
+        $this->assertSame('failed', $item->status);
+        $this->assertSame('missing_spend', $item->failure['code']);
+        $this->assertFalse($item->events()->where('event', 'completed')->exists());
     }
 
     public function test_a_narrowed_refresh_cannot_read_the_removed_tool_or_invalidate_a_sibling(): void

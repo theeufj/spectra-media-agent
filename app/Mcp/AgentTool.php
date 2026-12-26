@@ -24,8 +24,8 @@ final class AgentTool extends Tool
         'list_agents' => 'List shared agent assignments and their current status in this business.',
         'get_agent_capabilities' => 'Describe one agent and the types of reports it produces. This connector only reads existing work.',
         'get_work_history' => 'List recent work for one agent, newest first, including status, dates, revisions and work UUIDs. Pass next_before as before for older work.',
-        'get_latest_report' => 'Read the latest completed report or creative draft for one agent, even if a more recent attempt failed.',
-        'get_report' => 'Read a particular completed report or creative draft by its work UUID from get_work_history.',
+        'get_latest_report' => 'Read the latest completed report or creative draft for one agent. Check work.outdated for a newer failed run or stale revision.',
+        'get_report' => 'Read a completed report or creative draft by its work UUID from get_work_history. Check work.outdated before using it.',
     ];
 
     public function __construct(string $name, string $description)
