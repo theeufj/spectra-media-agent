@@ -13,6 +13,7 @@ use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
+use App\Services\AgentWork\Marketing\MarketingManager;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\Creative\StudioWorkspace;
 use App\Services\Reporting\ReportPdfService;
@@ -26,7 +27,7 @@ final class AgentOnboardingController extends Controller
 {
     public function __construct(private readonly AgentCatalogue $catalogue, private readonly ActionPlans $plans) {}
 
-    public function workspace(Request $request, Customer $customer): Response
+    public function workspace(Request $request, Customer $customer, MarketingManager $manager): Response
     {
         // The operator view, including raw inputs, always passes the separate
         // admin group. A client cannot request it via props.
@@ -74,6 +75,8 @@ final class AgentOnboardingController extends Controller
         $knowledge = isset($access['knowledgeUrl']) && $user->hasVerifiedEmail() && ! $user->banned_at
             ? app(BusinessKnowledge::class) : null;
 
+        $agents = $hires->map(fn (AgentHire $hire) => $this->present($hire, $operator, $requested, $knowledge));
+
         return Inertia::render('Agents/Workspace', [
             ...$access,
             ...($operator ? [
@@ -86,7 +89,8 @@ final class AgentOnboardingController extends Controller
             'operator' => $operator,
             'enabled' => $enabled,
             'canApprove' => $owner,
-            'hires' => $hires->map(fn (AgentHire $hire) => $this->present($hire, $operator, $requested, $knowledge)),
+            'hires' => $agents,
+            'manager' => fn () => $knowledge ? $manager->workspace($user, $customer, $hires, $agents->all()) : null,
             'roles' => $operator ? $this->catalogue->options() : [],
             'contacts' => $operator ? $customer->users()->pluck('users.email') : [],
             'invitations' => $operator ? Invitation::where('role', 'agent_owner')->where('customer_id', $customer->id)

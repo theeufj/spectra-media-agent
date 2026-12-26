@@ -1,0 +1,262 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\RunAgentWork;
+use App\Models\AgentHire;
+use App\Models\AgentInvestigation;
+use App\Models\AgentWorkItem;
+use App\Models\Customer;
+use App\Models\User;
+use App\Services\Agents\AgentIssue;
+use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Outcomes\ActionPlans;
+use App\Services\AgentWork\WorkspaceInvitations;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class MarketingManagerTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private Customer $business;
+
+    private User $owner;
+
+    private AgentHire $seo;
+
+    private AgentHire $tags;
+
+    private string $store;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+        config(['agent_work.enabled' => true, 'passport.private_key' => 'unused', 'passport.public_key' => 'unused']);
+        Mail::fake();
+        $this->owner = User::factory()->create();
+        $this->business = app(WorkspaceInvitations::class)->create($this->owner->email, ['seo_auditor', 'tag_manager', 'conversion_manager']);
+        $this->business->users()->attach($this->owner, ['role' => 'owner']);
+        $this->actingAs($this->owner)->post(route('agents.setup', $this->business), [
+            'website' => '1.1.1.1/shop', 'timezone' => 'Australia/Sydney',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $this->business->refresh();
+        $this->seo = $this->business->agentHires()->where('role', 'seo_auditor')->sole();
+        $this->tags = $this->business->agentHires()->where('role', 'tag_manager')->sole();
+        $this->store = route('agents.investigations.store', $this->business);
+        Queue::fake();
+    }
+
+    private function manager(): array
+    {
+        return $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page')['props']['manager'];
+    }
+
+    private function input(string $goal = 'overview', bool $share = false): array
+    {
+        $preview = collect($this->manager()['goals'])->sole('key', $goal);
+
+        return ['goal' => $goal, 'team' => $preview['team'], 'objective' => 'Restricted goal note',
+            'request_id' => (string) Str::uuid(), 'share_with_ai' => $share];
+    }
+
+    private function finish(AgentHire $hire, array $findings = [], bool $failed = false): AgentWorkItem
+    {
+        $work = app(AgentWork::class);
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        $claimed = $work->claim($this->business->id, $hire->id, $item->id);
+        $this->assertNotNull($claimed);
+        if ($failed) {
+            $this->assertTrue($work->fail($claimed, new AgentIssue('run_failed', 'Private failure message')));
+        } else {
+            $this->assertTrue($work->complete($claimed, fn () => [
+                'title' => 'Check', 'summary' => 'Private report summary', 'metrics' => [], 'findings' => $findings,
+            ]));
+        }
+
+        return $item->refresh();
+    }
+
+    private function issue(array $ids): string
+    {
+        return $this->actingAs($this->owner)->postJson(route('agents.connections.tokens.store', $this->business),
+            ['name' => 'Marketing test', 'days' => 30, 'agents' => $ids])->assertCreated()->json('token');
+    }
+
+    private function read(string $token): ?array
+    {
+        auth()->forgetGuards();
+        $response = $this->postJson('/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'list_agents'],
+        ], ['Authorization' => 'Bearer '.$token])->assertOk()->assertJsonStructure(['result' => ['structuredContent' => ['agents']]])
+            ->assertDontSee('Restricted goal')->assertDontSee('Private ')->assertDontSee('secret.example')->assertDontSee('GTM-ABC123');
+        $this->actingAs($this->owner);
+
+        return $response->json('result.structuredContent.marketing_manager');
+    }
+
+    public function test_only_full_grants_see_explicitly_shared_brief_and_revocation_survives_retry(): void
+    {
+        $all = $this->issue([$this->seo->uuid, $this->tags->uuid]);
+        $partial = $this->issue([$this->seo->uuid]);
+        $input = $this->input(share: true);
+        $this->post($this->store, $input)->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertNull($this->read($all));
+        $this->finish($this->tags);
+        $item = $this->finish($this->seo, [['title' => 'Search description', 'severity' => 'warning']]);
+        $plan = ActionPlans::snapshot($item);
+        $this->assertNotEmpty($plan['actions']);
+        $plan['actions'][0]['title'] = 'Check https://secret.example/entry?key=1 GTM-ABC123';
+        $item->record('plan_reviewed', $this->owner, $plan);
+        $run = AgentInvestigation::sole();
+        $this->assertSame($input['objective'], $run->objective);
+        $this->assertStringNotContainsString($input['objective'], $run->getRawOriginal('objective'));
+        $this->assertSame($run->objective, $this->manager()['investigations'][0]['objective']);
+        $this->assertNull($this->read($partial));
+        $brief = $this->read($all);
+        $this->assertSame($run->uuid, $brief['uuid']);
+        $this->assertSame('partial', $brief['status']);
+        $this->assertStringContainsString('2 of 7', $brief['summary']);
+        $this->assertCount(2, $brief['tasks']);
+        $this->assertStringNotContainsString('conversion_manager', json_encode($brief));
+        $this->assertStringContainsString('[URL]', json_encode($brief));
+        $this->assertArrayNotHasKey('objective', $brief);
+        $this->assertArrayNotHasKey('decisions', $brief['priorities'][0]);
+        $this->delete(route('agents.investigations.sharing.destroy', [$this->business, $run]))->assertRedirect();
+        $this->post($this->store, $input)->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertFalse($run->refresh()->share_with_ai);
+        $this->assertNull($this->read($all));
+        $this->assertDatabaseCount('agent_investigations', 1);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_plan_review_is_live_and_a_new_private_investigation_replaces_sharing(): void
+    {
+        $token = $this->issue([$this->seo->uuid]);
+        $this->post($this->store, $this->input('visibility', true))->assertSessionHasNoErrors();
+        $item = $this->finish($this->seo, [['title' => 'Search description', 'severity' => 'warning']]);
+        $this->assertFalse($this->read($token)['priorities'][0]['focused']);
+        $this->post(route('agents.plan.decide', [$this->business, $item]), [
+            'revision' => 1, 'decision' => 'focus', 'key' => 'search_snippet',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertTrue($this->manager()['investigations'][0]['priorities'][0]['focused']);
+        $this->assertTrue($this->read($token)['priorities'][0]['focused']);
+        $this->post($this->store, $this->input('visibility'))->assertSessionHasNoErrors();
+        $this->assertNull($this->read($token));
+        $this->assertSame(0, AgentInvestigation::where('share_with_ai', true)->count());
+        Queue::assertNothingPushed();
+    }
+
+    public function test_changing_assignment_or_permissions_rejects_stale_teams_and_hides_old_evidence(): void
+    {
+        $token = $this->issue([$this->tags->uuid, $this->seo->uuid]);
+        $before = $this->input();
+        $this->post($this->store, $this->input(share: true))->assertSessionHasNoErrors();
+        $this->finish($this->seo);
+        $this->finish($this->tags);
+        $this->assertNotNull($this->read($token));
+        $this->tags->status = 'paused';
+        $this->tags->save();
+        $this->assertNull($this->read($token));
+        $this->post($this->store, $before)->assertSessionHasErrors('team');
+        $this->seo->increment('scope_version');
+        $this->assertSame('unavailable', $this->manager()['investigations'][0]['status']);
+        $this->seo->rules()->update(['mode' => 'blocked']);
+        $input = $this->input();
+        $this->assertSame([], $input['team']);
+        $this->post($this->store, $input)->assertSessionHasErrors('investigation');
+        $this->assertDatabaseCount('agent_investigations', 1);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_failed_follow_up_or_a_week_old_report_withdraws_the_brief_without_reading_older_work(): void
+    {
+        $token = $this->issue([$this->seo->uuid]);
+        $this->post($this->store, $this->input('visibility', true))->assertSessionHasNoErrors();
+        $this->finish($this->seo);
+        $this->assertNotNull($this->read($token));
+        $this->travel(8)->days();
+        $this->assertNull($this->read($token));
+        $this->assertSame('unavailable', $this->manager()['investigations'][0]['status']);
+        $this->post($this->store, $this->input('visibility', true))->assertSessionHasNoErrors();
+        $this->finish($this->seo);
+        $this->assertNotNull($this->read($token));
+        $this->assertTrue(app(AgentWork::class)->refreshInvitation($this->seo, $this->owner));
+        $this->finish($this->seo, failed: true);
+        $this->assertNull($this->read($token));
+        $this->assertSame('unavailable', $this->manager()['investigations'][0]['status']);
+    }
+
+    public function test_a_preview_cannot_be_extended_to_include_different_roles_or_backdated_consent(): void
+    {
+        $input = $this->input('visibility');
+        $this->post($this->store, ['team' => $this->input()['team']] + $input)->assertSessionHasErrors('team');
+        $this->post($this->store, ['goal' => 'publish_tag'] + $input)->assertSessionHasErrors('goal');
+        $this->post($this->store, ['objective' => str_repeat('X', 241)] + $input)->assertSessionHasErrors('objective');
+        $this->post($this->store, $input)->assertSessionHasNoErrors();
+        $this->post($this->store, ['share_with_ai' => true] + $input)->assertSessionHasNoErrors();
+        $this->assertFalse(AgentInvestigation::sole()->share_with_ai);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_failed_or_partial_runs_do_not_count_as_evidence_or_block_a_retry(): void
+    {
+        $this->post($this->store, $this->input())->assertSessionHasNoErrors();
+        $this->finish($this->seo, [['title' => 'Could not read Private account', 'severity' => 'warning']]);
+        $this->finish($this->tags, failed: true);
+        $brief = $this->manager()['investigations'][0];
+        $this->assertSame('unavailable', $brief['status']);
+        $this->assertEmpty($brief['priorities']);
+        $this->assertStringNotContainsString('Private ', json_encode($brief));
+        $statuses = array_column($brief['tasks'], 'status', 'role');
+        $this->assertSame('failed', $statuses['tag_manager']);
+        $this->assertSame('partial', $statuses['seo_auditor']);
+        $retry = $this->input();
+        $this->post($this->store, $retry)->assertSessionHasNoErrors();
+        $this->post($this->store, $retry)->assertSessionHasNoErrors();
+        $this->post($this->store, $this->input('conversion'))->assertSessionHasNoErrors();
+        Queue::assertPushed(RunAgentWork::class, 2);
+        $this->assertDatabaseCount('agent_investigations', 3);
+        $this->assertDatabaseMissing('agent_work_items', ['action' => 'publish_tag']);
+    }
+
+    public function test_approval_and_expiry_apply_to_delegated_work_and_no_client_supplied_action_is_used(): void
+    {
+        $this->finish($this->tags);
+        $this->travel(6)->minutes();
+        $this->tags->rules()->where('action', 'inspect')->update(['mode' => 'approval']);
+        $this->post($this->store, $this->input('conversion') + ['action' => 'publish_tag', 'target' => 'secret.example'])->assertSessionHasNoErrors();
+        $brief = $this->manager()['investigations'][0];
+        $this->assertSame('waiting', $brief['status']);
+        $task = collect($brief['tasks'])->sole('role', 'tag_manager');
+        $this->assertSame('awaiting_approval', $task['status']);
+        $this->assertDatabaseHas('agent_work_items', ['uuid' => $task['work_uuid'], 'action' => 'inspect', 'target' => $this->business->website]);
+        $this->assertDatabaseMissing('agent_work_items', ['action' => 'publish_tag']);
+        $this->travel(8)->days();
+        $this->assertSame('expired', collect($this->manager()['investigations'][0]['tasks'])->sole('role', 'tag_manager')['status']);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_only_the_real_owner_can_delegate_or_stop_sharing_in_their_own_business(): void
+    {
+        $input = $this->input(share: true);
+        $this->post($this->store, $input)->assertSessionHasNoErrors();
+        $run = AgentInvestigation::sole();
+        $other = app(WorkspaceInvitations::class)->create($this->owner->email, ['seo_auditor']);
+        $other->users()->attach($this->owner, ['role' => 'owner']);
+        $this->delete(route('agents.investigations.sharing.destroy', [$other, $run]))->assertNotFound();
+        $member = User::factory()->create();
+        $this->business->users()->attach($member, ['role' => 'member']);
+        $this->actingAs($member)->post($this->store, $input)->assertNotFound();
+        $this->assertNull($this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page')['props']['manager']);
+        $this->delete(route('agents.investigations.sharing.destroy', [$this->business, $run]))->assertNotFound();
+        $this->actingAs(User::factory()->create())->post($this->store, $input)->assertNotFound();
+        $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $this->owner->id])->post($this->store, $input)->assertForbidden();
+        $this->assertTrue($run->refresh()->share_with_ai);
+        Queue::assertNothingPushed();
+    }
+}

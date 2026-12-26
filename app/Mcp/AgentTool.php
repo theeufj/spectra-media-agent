@@ -3,6 +3,7 @@
 namespace App\Mcp;
 
 use App\Models\AgentConnection;
+use App\Services\AgentWork\Marketing\MarketingManager;
 use App\Services\AgentWork\Mcp\AgentReader;
 use App\Services\AgentWork\Mcp\Connections;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -21,7 +22,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 final class AgentTool extends Tool
 {
     public const DESCRIPTIONS = [
-        'list_agents' => 'List shared agent assignments and their current status in this business.',
+        'list_agents' => 'List shared agents, their current status and the latest Marketing Manager brief when explicitly shared with this connection.',
         'get_agent_capabilities' => 'Describe one agent and the types of reports it produces. This connector only reads existing work.',
         'get_work_history' => 'List recent work for one agent, newest first, including status, dates, revisions and work UUIDs. Pass next_before as before for older work.',
         'get_latest_report' => 'Read the latest completed report or creative draft, including prioritised next steps and outcomes where available. Check work.outdated and next_steps_current. Observed changes do not prove causation.',
@@ -105,7 +106,12 @@ final class AgentTool extends Tool
         $args = $request->validate($rules);
         $hires = $connections->hires($grant->customer, $grant);
         if ($this->name === 'list_agents') {
-            $result = Response::structured(['business' => $grant->customer->name] + $reader->agents($hires));
+            $brief = $hires->isNotEmpty() && $grant->exists
+                ? app(MarketingManager::class)->shared($grant->customer, $hires) : null;
+            $result = Response::structured([
+                'business' => $grant->customer->name,
+                ...($brief ? ['marketing_manager' => $brief] : []),
+            ] + $reader->agents($hires));
             // Discovery, failures and empty results never satisfy a connection test.
             if ($hires->isNotEmpty() && $grant->exists) {
                 $grant->increment('list_revision');
