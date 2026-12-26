@@ -29,7 +29,7 @@ final class AgentConnectionController extends Controller
             'endpoint' => route('mcp.agents'),
             'connections' => AgentConnection::forCustomer($customer)->active()
                 ->with('client:id,name')->latest('id')->get()->map(fn (AgentConnection $connection) => [
-                    ...$connection->only(['uuid', 'created_at', 'last_used_at', 'expires_at']),
+                    ...$connection->only(['uuid', 'created_at', 'last_used_at', 'expires_at', 'can_investigate']),
                     'client' => $connection->token_name ?? $connection->client->name ?? 'MCP client',
                     'type' => $connection->client_id === null ? 'token' : 'oauth',
                     'testUrl' => $request->user()->id === $connection->user_id
@@ -51,12 +51,17 @@ final class AgentConnectionController extends Controller
             'agents' => 'required|array|list|min:1|max:7',
             'agents.*' => 'required|uuid|distinct:strict',
             'scope' => 'prohibited',
+            'can_investigate' => 'sometimes|boolean',
         ]);
-        $issued = $connections->issueToken($request->user(), $customer, $input['agents'], $input['name'], (int) $input['days']);
+        $issued = $connections->issueToken(
+            $request->user(), $customer, $input['agents'], $input['name'], (int) $input['days'],
+            (bool) ($input['can_investigate'] ?? false),
+        );
 
         return response()->json([
             'token' => $issued['token'],
             'uuid' => $issued['connection']->uuid,
+            'can_investigate' => $issued['connection']->can_investigate,
             'expires_at' => $issued['connection']->expires_at,
             'testUrl' => route('agents.connections.test', [$customer, $issued['connection']]),
         ], 201);

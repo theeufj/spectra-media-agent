@@ -62,6 +62,8 @@ final class AgentMcpPersonalTokenTest extends TestCase
         $issued = $this->issue();
         $grant = AgentConnection::sole();
         $this->assertNull($grant->client_id);
+        $this->assertFalse($grant->can_investigate);
+        $this->assertFalse($issued['can_investigate']);
         $this->assertSame(hash('sha256', $issued['token']), $grant->token_hash);
         $this->assertArrayNotHasKey('token_hash', $grant->toArray());
         $this->assertTrue($grant->expires_at->equalTo(now()->addDays(7)));
@@ -71,6 +73,24 @@ final class AgentMcpPersonalTokenTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('tokenUrl', $this->store)->has('business.agents', 2)
                 ->where('connections.0.type', 'token')->where('connections.0.client', 'My assistant')
                 ->where('connections.0.testUrl', $issued['testUrl'])->where('connections.0.agents', ['SEO Auditor']));
+    }
+
+    public function test_investigations_are_opt_in_for_one_token_and_only_its_selected_agents(): void
+    {
+        $this->actingAs($this->owner);
+        $this->postJson($this->store, ['scope' => 'agents:read agents:investigate'] + $this->input)->assertUnprocessable();
+        $this->postJson($this->store, ['can_investigate' => 'yes'] + $this->input)->assertUnprocessable();
+        $first = $this->issue();
+        $this->input['can_investigate'] = true;
+        $second = $this->issue();
+        $this->assertTrue($second['can_investigate']);
+        $this->get(route('agents.connections.index', $this->business))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('connections.0.can_investigate', true)
+                ->where('connections.0.agents', ['SEO Auditor'])->where('connections.1.can_investigate', false));
+        auth()->forgetGuards();
+        $this->rpc($second['token'], 'tools/list', [])->assertOk()->assertJsonCount(7, 'result.tools');
+        $this->rpc($first['token'], 'tools/list', [])->assertOk()->assertJsonCount(5, 'result.tools');
+        Queue::assertNothingPushed();
     }
 
     public function test_only_fresh_successful_agent_lists_advance_the_test_for_that_token(): void

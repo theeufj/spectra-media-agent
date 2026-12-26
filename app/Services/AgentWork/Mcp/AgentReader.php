@@ -162,14 +162,22 @@ final readonly class AgentReader
         ];
     }
 
-    private function evidence(array $report): array
+    public function metrics(array $rows): array
     {
-        $metrics = $findings = [];
-        foreach (is_array($report['metrics'] ?? null) ? $report['metrics'] : [] as $row) {
+        $metrics = [];
+        foreach ($rows as $row) {
             if (is_array($row) && is_string($row['label'] ?? null) && is_scalar($row['value'] ?? null)) {
                 $metrics[] = ['label' => $this->text($row['label']), 'value' => $this->text($row['value'])];
             }
         }
+
+        return $metrics;
+    }
+
+    private function evidence(array $report): array
+    {
+        $metrics = $this->metrics(is_array($report['metrics'] ?? null) ? $report['metrics'] : []);
+        $findings = [];
         foreach (is_array($report['findings'] ?? null) ? $report['findings'] : [] as $row) {
             if (! is_array($row) || ! is_string($row['title'] ?? null)) {
                 continue;

@@ -25,12 +25,14 @@ final class AgentMcpOAuthController extends Controller
 {
     private const AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'];
 
+    private const INVESTIGATION_SCOPES = Connections::SCOPE.' '.Connections::INVESTIGATE_SCOPE;
+
     public function resource(): JsonResponse
     {
         return response()->json([
             'resource' => route('mcp.agents'),
             'authorization_servers' => [url('/')],
-            'scopes_supported' => [Connections::SCOPE],
+            'scopes_supported' => Connections::SCOPES,
             'bearer_methods_supported' => ['header'],
         ]);
     }
@@ -47,7 +49,7 @@ final class AgentMcpOAuthController extends Controller
             'response_types_supported' => ['code'],
             'grant_types_supported' => ['authorization_code', 'refresh_token'],
             'code_challenge_methods_supported' => ['S256'],
-            'scopes_supported' => [Connections::SCOPE],
+            'scopes_supported' => Connections::SCOPES,
         ]);
     }
 
@@ -61,7 +63,8 @@ final class AgentMcpOAuthController extends Controller
         }
         $method = $request->json('token_endpoint_auth_method', 'none');
         $grants = $request->json('grant_types', ['authorization_code']);
-        if (! in_array($method, self::AUTH_METHODS, true) || ! $this->validScope($request->json('scope'))
+        $scope = $this->normaliseScope($request->json('scope'));
+        if (! in_array($method, self::AUTH_METHODS, true) || $scope === null
             || $request->json('response_types', ['code']) !== ['code']
             || ! is_array($grants) || ! in_array('authorization_code', $grants, true)
             || ! collect($grants)->every(fn ($grant) => in_array($grant, ['authorization_code', 'refresh_token'], true))) {
@@ -75,7 +78,7 @@ final class AgentMcpOAuthController extends Controller
             'client_id' => $client->id, 'client_name' => $name,
             'token_endpoint_auth_method' => $method, 'grant_types' => $client->grant_types,
             'response_types' => ['code'], 'redirect_uris' => $uris,
-            'scope' => Connections::SCOPE,
+            'scope' => $scope,
             ...($client->plainSecret ? ['client_secret' => $client->plainSecret, 'client_secret_expires_at' => 0] : []),
         ], 201);
     }
@@ -87,7 +90,8 @@ final class AgentMcpOAuthController extends Controller
         if (! $this->validResource($params['resource'] ?? null)) {
             return $this->error('invalid_target');
         }
-        if (! $this->validScope($params['scope'] ?? null)) {
+        $params['scope'] = $this->normaliseScope($params['scope'] ?? null);
+        if ($params['scope'] === null) {
             return $this->error('invalid_scope');
         }
         $name = ClientRedirect::name($params['redirect_uri'] ?? null);
@@ -98,7 +102,6 @@ final class AgentMcpOAuthController extends Controller
             || ! is_string($params['state'] ?? null) || strlen($params['state']) > 2048) {
             return $this->error('invalid_request');
         }
-        $params['scope'] = Connections::SCOPE;
         try {
             $server->validateAuthorizationRequest($psr->withQueryParams($params));
         } catch (OAuthServerException $e) {
@@ -113,6 +116,7 @@ final class AgentMcpOAuthController extends Controller
         return Inertia::render('Agents/AuthorizeConnection', [
             'requestId' => $id, 'action' => route('agents.mcp.decide'), 'client' => $name,
             'redirectUri' => $params['redirect_uri'],
+            'investigationRequested' => $params['scope'] === self::INVESTIGATION_SCOPES,
             'businesses' => $connections->businesses($request->user()),
         ]);
     }
@@ -132,22 +136,29 @@ final class AgentMcpOAuthController extends Controller
             ]));
         }
 
+        $requested = $params['scope'] === self::INVESTIGATION_SCOPES;
         $input = $request->validate([
             'decision' => 'required|in:allow', 'business' => 'required|uuid',
             'agents' => 'required|array|list|min:1|max:7', 'agents.*' => 'required|uuid|distinct:strict',
+            'can_investigate' => $requested ? 'sometimes|boolean' : 'prohibited',
         ]);
+        // The client can request investigations, but only explicit consent can enable them.
+        $canInvestigate = $requested && ($input['can_investigate'] ?? false);
+        if (! $canInvestigate) {
+            $params['scope'] = Connections::SCOPE;
+        }
 
         // Only the server-side, session-bound request determines the client,
         // callback, state and PKCE challenge. Revalidate it on approval.
         try {
             $auth = $server->validateAuthorizationRequest($psr->withMethod('GET')->withQueryParams($params)->withParsedBody([]));
-            $redirect = DB::transaction(function () use ($auth, $owner, $input, $connections, $server, $response) {
+            $redirect = DB::transaction(function () use ($auth, $owner, $input, $connections, $server, $response, $canInvestigate) {
                 $business = Customer::where('uuid', $input['business'])->firstOrFail();
-                $grant = $connections->grant($owner, $business, $auth->getClient()->getIdentifier(), $input['agents']);
+                $grant = $connections->grant($owner, $business, $auth->getClient()->getIdentifier(), $input['agents'], $canInvestigate);
                 $auth->setUser(new Subject($grant->uuid));
                 $auth->setAuthorizationApproved(true);
                 $location = $server->completeAuthorizationRequest($auth, $response)->getHeaderLine('Location');
-                Log::info('Agent connection approved', ['connection' => $grant->uuid, 'count' => count($grant->assignments)]);
+                Log::info('Agent connection approved', ['connection' => $grant->uuid, 'count' => count($grant->assignments), 'can_investigate' => $canInvestigate]);
 
                 // RFC 9207 binds the callback to the issuer advertised at discovery.
                 return $location.'&'.http_build_query(['iss' => url('/')]);
@@ -168,8 +179,14 @@ final class AgentMcpOAuthController extends Controller
         if (! $this->validResource($data['resource'] ?? null)) {
             return $this->error('invalid_target');
         }
-        if (! $this->validScope($data['scope'] ?? null)) {
-            return $this->error('invalid_scope');
+        // Omitted refresh scopes retain the existing grant. Normalize the order
+        // of explicitly supplied scopes before the OAuth server validates them.
+        if (isset($data['scope'])) {
+            $data['scope'] = $this->normaliseScope($data['scope']);
+            if ($data['scope'] === null) {
+                return $this->error('invalid_scope');
+            }
+            $psr = $psr->withParsedBody($data);
         }
 
         $clientId = $data['client_id'] ?? $request->getUser();
@@ -187,20 +204,26 @@ final class AgentMcpOAuthController extends Controller
                 $body = json_decode((string) $issued->getBody(), true, flags: JSON_THROW_ON_ERROR);
                 // Ownership and revocation can change between consent and exchange,
                 // or during the lifetime of a rotating refresh token.
-                if (! $connections->authenticate($psr->withHeader('Authorization', 'Bearer '.$body['access_token']))) {
+                $grant = $connections->authenticate($psr->withHeader('Authorization', 'Bearer '.$body['access_token']));
+                if (! $grant) {
                     throw OAuthServerException::invalidGrant();
                 }
+                $body['scope'] = $grant->can_investigate ? self::INVESTIGATION_SCOPES : Connections::SCOPE;
 
-                return response()->json($body + ['scope' => Connections::SCOPE])->header('Pragma', 'no-cache');
+                return response()->json($body)->header('Pragma', 'no-cache');
             });
         } catch (OAuthServerException $e) {
             return $this->error($e->getErrorType());
         }
     }
 
-    private function validScope(mixed $scope): bool
+    private function normaliseScope(mixed $scope): ?string
     {
-        return $scope === null || $scope === Connections::SCOPE;
+        return match ($scope) {
+            null, Connections::SCOPE => Connections::SCOPE,
+            self::INVESTIGATION_SCOPES, Connections::INVESTIGATE_SCOPE.' '.Connections::SCOPE => self::INVESTIGATION_SCOPES,
+            default => null,
+        };
     }
 
     private function validResource(mixed $target): bool

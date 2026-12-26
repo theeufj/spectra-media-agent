@@ -4,6 +4,7 @@ import { ArrowLeftIcon, LinkIcon } from '@heroicons/react/24/outline';
 import ConnectionWizard from '@/Components/AgentConnections/ConnectionWizard';
 import ReportPrompt from '@/Components/AgentConnections/ReportPrompt';
 import ConnectionTest from '@/Components/AgentConnections/ConnectionTest';
+import { ConnectionAccess } from '@/Components/AgentConnections/InvestigationPermission';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { BUTTON, Errors, LINK, StudioDialog } from '@/Components/CreativeStudio/StudioControls';
 
@@ -63,7 +64,7 @@ function BusinessConnections({ business, workspaceUrl, endpoint, tokenUrl, conne
                     <ArrowLeftIcon className="h-4 w-4 shrink-0" /><span className="truncate">{business.name}</span>
                 </Link>
                 <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Connect your AI</h1>
-                <p className="mt-2 text-sm leading-6 text-slate-600">Give your AI app read-only access to selected agents, reports and work history.</p>
+                <p className="mt-2 text-sm leading-6 text-slate-600">Share agent reports and work history. You can also let your AI app ask the Marketing Manager to investigate.</p>
             </header>
             {flash.success && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{flash.success}</p>}
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
@@ -91,13 +92,14 @@ function BusinessConnections({ business, workspaceUrl, endpoint, tokenUrl, conne
                                     <button type="button" className="min-h-10 font-semibold text-red-700 hover:underline" onClick={() => setSelected(entry.uuid)}>Revoke</button>
                                 </div>
                             </div>
-                            <p className="leading-6 text-slate-700">{entry.agents.join(' · ') || 'No eligible agents'}</p>
+                            <ConnectionAccess canInvestigate={entry.can_investigate} />
+                            <p className="mt-2 leading-6 text-slate-700">{entry.agents.join(' · ') || 'No eligible agents'}</p>
                             <div className="mt-3 space-y-1 text-xs leading-5 text-slate-600">
                                 <p>{entry.type === 'token' ? 'Personal token' : 'OAuth'} · Approved {date(entry.created_at)}</p>
                                 <p>{entry.last_used_at ? 'Last used ' + date(entry.last_used_at) : 'Not used yet'}</p>
                                 {entry.expires_at && <p>Expires {date(entry.expires_at)}</p>}
                             </div>
-                            <ReportPrompt key={entry.agents.join(',')} agents={entry.agents} />
+                            <ReportPrompt key={entry.agents.join(',')} agents={entry.agents} canInvestigate={entry.can_investigate} />
                         </li>)}
                     </ul>}
                 </section>

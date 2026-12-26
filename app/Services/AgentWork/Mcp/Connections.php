@@ -23,6 +23,10 @@ final readonly class Connections
 {
     public const SCOPE = 'agents:read';
 
+    public const INVESTIGATE_SCOPE = 'agents:investigate';
+
+    public const SCOPES = [self::SCOPE, self::INVESTIGATE_SCOPE];
+
     public function __construct(private AgentCatalogue $catalogue, private AgentTools $tools) {}
 
     public function businesses(User $user): array
@@ -55,39 +59,50 @@ final readonly class Connections
         }
     }
 
-    /** Pausing a schedule keeps past reports readable. A replacement hire needs new consent.
+    /**
+     * Pausing a schedule keeps past reports readable. A replacement hire needs new consent.
+     * For delegation, verify the exact assignment and role under the same lock used to start work.
+     *
      * @return Collection<string, AgentHire>
      */
-    public function hires(Customer $business, ?AgentConnection $grant = null): Collection
+    public function hires(Customer $business, ?AgentConnection $grant = null, ?array $lockRoles = null): Collection
     {
-        $hires = $business->agentHires()->where('operator_managed', true)
+        $query = $business->agentHires()->where('operator_managed', true)
             ->whereIn('status', ['pending', 'active', 'paused'])
-            ->whereIn('role', array_keys(config('agent_work.roles')))
-            ->orderBy('id')->get(['id', 'customer_id', 'uuid', 'role', 'status'])->toBase()->keyBy('uuid');
+            ->whereIn('role', array_keys(config('agent_work.roles')))->orderBy('id');
+        if ($grant) {
+            $query->whereIn('uuid', array_keys($grant->assignments));
+        }
+        if ($lockRoles !== null) {
+            $query->whereIn('role', $lockRoles)->lockForUpdate();
+        } else {
+            $query->select(['id', 'customer_id', 'uuid', 'role', 'status']);
+        }
+        $hires = $query->get()->toBase()->keyBy('uuid');
 
         return $grant ? $hires->filter(fn (AgentHire $hire) => ($grant->assignments[$hire->uuid] ?? null) === $hire->role) : $hires;
     }
 
-    public function grant(User $user, Customer $business, string $clientId, array $selection): AgentConnection
+    public function grant(User $user, Customer $business, string $clientId, array $selection, bool $canInvestigate = false): AgentConnection
     {
-        $connection = $this->newConnection($user, $business, $selection, 90);
+        $connection = $this->newConnection($user, $business, $selection, 90, $canInvestigate);
         $connection->forceFill(['client_id' => $clientId])->save();
 
         return $connection;
     }
 
     /** @return array{connection: AgentConnection, token: string} */
-    public function issueToken(User $user, Customer $business, array $selection, string $name, int $days): array
+    public function issueToken(User $user, Customer $business, array $selection, string $name, int $days, bool $canInvestigate = false): array
     {
-        $connection = $this->newConnection($user, $business, $selection, $days);
+        $connection = $this->newConnection($user, $business, $selection, $days, $canInvestigate);
         $token = 'sts_mcp_'.Str::random(64);
         $connection->forceFill(['token_name' => $name, 'token_hash' => hash('sha256', $token)])->save();
-        Log::info('Personal agent connection approved', ['connection' => $connection->uuid, 'count' => count($selection)]);
+        Log::info('Personal agent connection approved', ['connection' => $connection->uuid, 'count' => count($selection), 'can_investigate' => $canInvestigate]);
 
         return ['connection' => $connection, 'token' => $token];
     }
 
-    private function newConnection(User $user, Customer $business, array $selection, int $days): AgentConnection
+    private function newConnection(User $user, Customer $business, array $selection, int $days, bool $canInvestigate): AgentConnection
     {
         $this->tools->requireOwner($user, $business);
         $selected = $this->hires($business)->only($selection);
@@ -95,6 +110,7 @@ final readonly class Connections
 
         return (new AgentConnection)->forceFill([
             'customer_id' => $business->id, 'user_id' => $user->id,
+            'can_investigate' => $canInvestigate,
             'assignments' => $selected->pluck('role', 'uuid')->all(), 'expires_at' => now()->addDays($days),
         ]);
     }
@@ -112,11 +128,12 @@ final readonly class Connections
             } catch (OAuthServerException) {
                 return null;
             }
-            if ($verified->getAttribute('oauth_scopes') !== [self::SCOPE]) {
-                return null;
-            }
             $grant = $query->whereNotNull('client_id')->where('uuid', $verified->getAttribute('oauth_user_id'))
                 ->where('client_id', $verified->getAttribute('oauth_client_id'))->first();
+            // Both the signed token and the owner's grant must allow the same operations.
+            if (! $grant || $verified->getAttribute('oauth_scopes') !== ($grant->can_investigate ? self::SCOPES : [self::SCOPE])) {
+                return null;
+            }
         }
 
         if (! $grant || ! $grant->customer || ! $grant->owner || ! $this->canConnect($grant->owner, $grant->customer)) {

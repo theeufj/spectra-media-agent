@@ -11,9 +11,9 @@ final class AgentInvestigation extends Model
 {
     use BelongsToCustomer, HasPublicUuid;
 
-    protected $fillable = ['customer_id', 'requested_by', 'request_id', 'goal', 'objective', 'delegations', 'share_with_ai'];
+    protected $fillable = ['customer_id', 'requested_by', 'agent_connection_id', 'request_id', 'goal', 'objective', 'delegations', 'share_with_ai'];
 
-    protected $hidden = ['customer_id', 'requested_by', 'request_id', 'objective', 'delegations'];
+    protected $hidden = ['customer_id', 'requested_by', 'agent_connection_id', 'request_id', 'objective', 'delegations'];
 
     protected function casts(): array
     {

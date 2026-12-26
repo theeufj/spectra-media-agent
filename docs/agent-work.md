@@ -26,6 +26,8 @@ The brief uses rules to compare evidence for matching page and date windows. It 
 
 Brief sharing is optional and off by default. See [reading a brief through MCP](agent-mcp.md#marketing-manager-briefs).
 
+Owners can also [allow an AI app to ask questions](agent-mcp.md#ask-the-marketing-manager). The Marketing Manager uses the same five teams and the same checks, limited to the assignments the owner selected. The workspace identifies these questions with **Asked via MCP** and keeps a shared portal brief accessible even if it falls outside the five most recent investigations.
+
 ## Next steps and follow-up
 
 After a successful check, open an agent in the business workspace. **Next steps** appears when there is something to investigate or follow up. A clean report can have no steps. Reports from before this feature keep their original contents. The next successful check can compare against the previous report for the same assignment, scope and target.
@@ -116,7 +118,7 @@ In **Manage tool access**, the owner can opt in separately for Analytics, Search
 - **Analytics** compares the last seven completed days with the previous seven. Optionally select a [GA4 ordered funnel](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1alpha/properties/runFunnelReport) for leads (session start → form start → submission), shopping (view item → add to cart → checkout → purchase) or registration (session start → sign up). Ensure the corresponding events are instrumented. A missing or inconsistent sequence yields a warning. Key events can repeat. Ordered funnels count active users and may span sessions.
 - **Clarity** adds project-wide engagement, device mix, scroll depth, click friction and error metrics where available. Its rolling 72-hour window cannot be matched to individual GA4 users. Review heatmaps and recordings in Clarity to test a hypothesis about the step. Microsoft also offers a [separate Clarity MCP server](https://learn.microsoft.com/en-us/clarity/third-party-integrations/clarity-mcp-server) for authorised recording searches. SiteToSpend never imports replay links, recordings or heatmaps.
 - Each run checks the grant and its assignment. Agents can reuse a Clarity summary for 30 minutes and other aggregate reads for five minutes. Reconnecting creates a new grant. Reports contain totals and recommended tests. Tool credentials and raw responses stay out of reports and creative prompts.
-- Existing AI connections can read new reports for already shared agents. Try “Use SiteToSpend’s latest Conversion Manager report. Which step lost the most users, how did it change from the previous week, what data is missing, and what should we test first? Separate evidence from hypotheses.” MCP reads stored reports. Use **Refresh now** in the portal for a new run.
+- Existing AI connections can read new reports for already shared agents. Try “Use SiteToSpend’s latest Conversion Manager report. Which step lost the most users, how did it change from the previous week, what data is missing, and what should we test first? Separate evidence from hypotheses.” The report tools read stored results. Use **Refresh now** in the portal for a new run or ask the Marketing Manager through an investigation-enabled connection.
 
 ### Business Knowledge
 

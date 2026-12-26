@@ -22,7 +22,7 @@ export default function Discover() {
                 <h1 className="mt-6 text-5xl font-semibold leading-tight tracking-tight sm:text-6xl">Your agent workspace</h1>
                 {!user && <p className="mx-auto mt-5 max-w-xl text-lg leading-8 text-slate-600">
                     SiteToSpend’s AI agents help businesses find SEO issues, check conversion tracking and review ad spend.
-                    Read their reports in your private workspace or connect your AI app through MCP for read-only access.
+                    Read reports in your workspace or connect an AI app through MCP. Access is read-only by default. You can also allow the Marketing Manager to investigate questions.
                 </p>}
                 <p className={user ? 'mx-auto mt-5 max-w-lg text-lg leading-8 text-slate-600' : 'mt-4 text-sm text-slate-600'}>
                     {hasAccess ? 'Review findings, check progress and respond to requests.' :

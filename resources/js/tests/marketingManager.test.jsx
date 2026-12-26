@@ -44,6 +44,16 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe('Marketing Manager', () => {
+    it('shows the owner which question came from an AI app without a portal share toggle', () => {
+        const direct = { ...brief, via_mcp: true, share_with_ai: false, objective: 'Why are bookings down?' };
+        render(page({ manager: { ...manager, investigations: [direct] } }));
+        open();
+        expect(panel().getByText('Asked via MCP · Why are bookings down?')).toBeVisible();
+        expect(panel().getByText(/Only the AI connection that asked/)).toBeVisible();
+        expect(panel().queryByText('Brief sharing is off')).not.toBeInTheDocument();
+        expect(panel().queryByRole('button', { name: 'Stop sharing' })).not.toBeInTheDocument();
+    });
+
     it('previews the suggested team without starting work and submits only an explicit, retry-safe request', () => {
         render(page());
         expect(screen.getByRole('heading', { name: 'current report' })).toBeVisible();

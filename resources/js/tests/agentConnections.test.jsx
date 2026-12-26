@@ -26,6 +26,7 @@ const setup = { business, tokenUrl: '/tokens', workspaceUrl: '/workspace', endpo
 const button = (name) => screen.getByRole('button', { name });
 const click = (name) => fireEvent.click(button(name));
 const allow = 'Allow read-only access';
+const investigations = () => screen.getByRole('checkbox', { name: 'Allow Marketing Manager investigations' });
 
 beforeEach(() => {
     vi.spyOn(router, 'post').mockImplementation(() => {});
@@ -58,6 +59,32 @@ describe('Agent connections', () => {
         expect(fetchJson).not.toHaveBeenCalled();
     });
 
+    it('offers investigation prompts only for the approved connection and keeps saved report prompts available', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        const entry = { uuid: 'one', agents: ['Conversion Manager'], client: 'Claude', created_at: '2026-01-01' };
+        const connections = [entry, { ...entry, uuid: 'two', can_investigate: true, client: 'ChatGPT' }];
+        render(<Connections {...setup} connections={connections} />);
+        const readOnly = within(screen.getByRole('heading', { name: entry.client }).closest('li'));
+        const enabled = within(screen.getByRole('heading', { name: 'ChatGPT' }).closest('li'));
+        expect(readOnly.getByText('Read-only access')).toBeVisible();
+        expect(enabled.getByText('Reports & investigations')).toBeVisible();
+        fireEvent.click(readOnly.getByText('Questions to ask your AI'));
+        fireEvent.click(enabled.getByText('Questions to ask your AI'));
+        expect(readOnly.queryByLabelText('Investigation question')).toBeNull();
+        expect(readOnly.getByLabelText('Report question').value).toContain('latest completed');
+        const prompt = enabled.getByLabelText('Investigation question').value;
+        expect(prompt).toContain('ask_marketing_manager');
+        expect(prompt).toContain('get_marketing_investigation');
+        expect(prompt).toContain('investigation_uuid');
+        fireEvent.click(enabled.getByRole('button', { name: 'Copy question' }));
+        expect(await enabled.findByText('Prompt copied.')).toBeVisible();
+        expect(writeText).toHaveBeenCalledWith(prompt);
+        fireEvent.change(enabled.getByLabelText('Agent to ask about'), { target: { value: 'Conversion Manager' } });
+        expect(enabled.getByLabelText('Report question').value).not.toContain('ask_marketing_manager');
+        expect(fetchJson).not.toHaveBeenCalled();
+    });
+
     it('keeps the workspace link behind the owner controls and server-provided URL', () => {
         const props = { business, enabled: true, canApprove: true, hires: [{ ...agents[0], role: 'seo_auditor', items: [] }] };
         const link = () => screen.queryByRole('link', { name: 'Connect your AI' });
@@ -81,6 +108,7 @@ describe('Agent connections', () => {
         click('Claude');
         expect(screen.getByRole('link', { name: 'Claude Connectors' })).toHaveAttribute('href', 'https://claude.ai/customize/connectors');
         expect(screen.getByText('Automatic registration (DCR)')).toBeVisible();
+        expect(screen.getByText('agents:read agents:investigate')).toBeVisible();
         expect(screen.getByText(/No connections to show/)).toBeVisible();
         click('Copy URL');
         expect(await screen.findByRole('status')).toHaveTextContent('Server URL copied');
@@ -117,7 +145,7 @@ describe('Agent connections', () => {
         const field = await screen.findByLabelText('Personal access token');
         expect(field).toHaveAttribute('type', 'password');
         expect(fetchJson).toHaveBeenCalledWith('/tokens', {
-            method: 'POST', json: { name: 'My app', agents: ['hire-1'], days: 7 },
+            method: 'POST', json: { name: 'My app', agents: ['hire-1'], days: 7, can_investigate: false },
         });
         expect(router.post).not.toHaveBeenCalled();
         expect(JSON.stringify(router.reload.mock.calls)).not.toContain(token);
@@ -135,6 +163,27 @@ describe('Agent connections', () => {
         click('Test connection');
         await screen.findByLabelText('Test prompt');
         expect(fetchJson).toHaveBeenLastCalledWith('/mine', expect.any(Object));
+    });
+
+    it('enables investigations on a personal token only after explicit consent and warns on the receipt', async () => {
+        fetchJson.mockResolvedValueOnce({ uuid: 'private', token: 'secret', can_investigate: true, expires_at: '2027-01-31T00:00:00Z' });
+        render(<Connections {...setup} />);
+        click('Other apps');
+        click('Personal token');
+        fireEvent.change(screen.getByLabelText('Connection name'), { target: { value: 'Work' } });
+        expect(investigations()).toBeDisabled();
+        click('Select all');
+        expect(investigations()).not.toBeChecked();
+        fireEvent.click(investigations());
+        click('Clear selection');
+        expect(investigations()).not.toBeChecked();
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Conversion Manager' }));
+        fireEvent.click(investigations());
+        click('Create token with investigations');
+        expect(await screen.findByText(/and start Marketing Manager investigations/)).toBeVisible();
+        expect(fetchJson).toHaveBeenCalledWith('/tokens', {
+            method: 'POST', json: { name: 'Work', agents: ['hire-2'], days: 30, can_investigate: true },
+        });
     });
 
     it('discards token state when switching businesses and handles issuance errors', async () => {
@@ -232,6 +281,35 @@ describe('MCP consent', () => {
             decision: 'allow', request_id: consent.requestId, business: 'one', agents: agents.map((agent) => agent.uuid),
         }, expect.any(Object));
         expect(button(allow)).toBeDisabled();
+    });
+
+    it('allows a read-only grant even when investigations are requested', () => {
+        render(<AuthorizeConnection {...consent} investigationRequested />);
+        click('Select all');
+        expect(investigations()).not.toBeChecked();
+        expect(screen.getByText(/use credits and create drafts/)).toBeVisible();
+        click(allow);
+        expect(router.post).toHaveBeenCalledWith('/authorize', expect.objectContaining({
+            decision: 'allow', can_investigate: false,
+        }), expect.any(Object));
+    });
+
+    it('resets investigation consent on business change and sends the explicit opt-in for this business only', () => {
+        render(<AuthorizeConnection {...consent} businesses={[business, second]} investigationRequested />);
+        const choose = (value) => fireEvent.change(screen.getByRole('combobox', { name: 'Business' }), { target: { value } });
+        choose('one');
+        click('Select all');
+        fireEvent.click(investigations());
+        expect(screen.getByText('Reports & investigations')).toBeVisible();
+        choose('two');
+        click('Select all');
+        expect(investigations()).not.toBeChecked();
+        fireEvent.click(investigations());
+        click('Allow reports and investigations');
+        expect(router.post).toHaveBeenCalledWith('/authorize', {
+            decision: 'allow', request_id: consent.requestId, business: 'two', agents: ['river-tag'], can_investigate: true,
+        }, expect.any(Object));
+        expect(investigations()).toBeDisabled();
     });
 
     it('clears prior selections on business switch and submits only checked hires', () => {

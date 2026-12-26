@@ -102,7 +102,10 @@ class AppServiceProvider extends ServiceProvider
         // Only the connector issues Passport tokens. No general API guard,
         // cookie authentication, password grant or implicit approval routes.
         \Laravel\Passport\Passport::ignoreRoutes();
-        \Laravel\Passport\Passport::tokensCan([\App\Services\AgentWork\Mcp\Connections::SCOPE => 'Read selected agents, reports and history']);
+        \Laravel\Passport\Passport::tokensCan([
+            \App\Services\AgentWork\Mcp\Connections::SCOPE => 'Read selected agents, reports and history',
+            \App\Services\AgentWork\Mcp\Connections::INVESTIGATE_SCOPE => 'Start Marketing Manager investigations with selected agents',
+        ]);
         \Laravel\Passport\Passport::defaultScopes([\App\Services\AgentWork\Mcp\Connections::SCOPE]);
         \Laravel\Passport\Passport::tokensExpireIn(new \DateInterval('PT1H'));
         \Laravel\Passport\Passport::refreshTokensExpireIn(new \DateInterval('P30D'));
