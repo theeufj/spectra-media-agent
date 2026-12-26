@@ -9,6 +9,7 @@ use App\Services\MicrosoftAds\DirectAdReporting;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 use ZipArchive;
@@ -20,6 +21,8 @@ class AgentDirectMicrosoftAdsTest extends TestCase
     private const REPORT = 'https://reporting.api.bingads.microsoft.com/Reporting/v13/GenerateReport/';
 
     private const DOWNLOAD = 'https://8.8.8.8/performance.zip?sig=test-signature';
+
+    private const INCOMPLETE = ['Code' => 2004, 'ErrorCode' => 'NoCompleteDataAvaliable'];
 
     private DirectAdReporting $reader;
 
@@ -111,6 +114,66 @@ class AgentDirectMicrosoftAdsTest extends TestCase
         $this->assertSame('3333', $this->business->microsoft_ads_account_id);
     }
 
+    #[TestWith(['Draft'])]
+    #[TestWith(['Pending'])]
+    public function test_setup_account_retries_incomplete_data_with_the_previous_fourteen_complete_days(string $status): void
+    {
+        $this->setupAccount($status);
+        $this->fakeReport('1234,5678,AUD', '2026-12-08', incompleteFirst: true);
+        $csv = $this->reader->export($this->business, $this->grant, 'owner-access', fn () => $this->business);
+
+        $this->assertSame("date,spend,clicks,conversions\n2026-12-08,9.96,30,1.25", $csv);
+        Http::assertSentCount(4);
+        $submits = Http::recorded(fn (Request $r) => $r->url() === self::REPORT.'Submit');
+        $this->assertCount(2, $submits);
+        foreach ([[9, 22], [8, 21]] as $index => [$start, $end]) {
+            $request = $submits[$index][0];
+            $this->assertTrue($request->hasHeader('Authorization', 'Bearer owner-access'));
+            $report = $request['ReportRequest'];
+            $this->assertSame(['AccountIds' => ['5678']], $report['Scope']);
+            $this->assertTrue($report['ReturnOnlyCompleteData']);
+            $this->assertEquals(['Year' => 2026, 'Month' => 12, 'Day' => $start], $report['Time']['CustomDateRangeStart']);
+            $this->assertEquals(['Year' => 2026, 'Month' => 12, 'Day' => $end], $report['Time']['CustomDateRangeEnd']);
+        }
+    }
+
+    public function test_revocation_after_an_incomplete_submit_stops_the_retry(): void
+    {
+        $this->setupAccount('Pending');
+        Http::fake([self::REPORT.'Submit' => Http::response(['OperationErrors' => [self::INCOMPLETE], 'BatchErrors' => null], 400)]);
+        try {
+            $this->reader->export($this->business, $this->grant, 'owner-access', function () {
+                if (Http::recorded()->isNotEmpty()) {
+                    throw new WorkUnavailable('microsoft_ads_access', 'Access revoked.');
+                }
+
+                return $this->business;
+            });
+            $this->fail('Revocation must prevent a second submit.');
+        } catch (WorkUnavailable $e) {
+            $this->assertSame('microsoft_ads_access', $e->issueCode);
+        }
+        Http::assertSentCount(1);
+    }
+
+    #[TestWith([null, [self::INCOMPLETE], 1])]
+    #[TestWith(['Draft', [['Code' => 105]], 1])]
+    #[TestWith(['Pending', [self::INCOMPLETE, ['Code' => 105]], 1])]
+    #[TestWith(['Pending', [self::INCOMPLETE], 1, [['Code' => 105]]])]
+    #[TestWith(['Draft', [self::INCOMPLETE], 2])]
+    public function test_failed_submits_never_count_as_inactivity(?string $status, array $errors, int $attempts, ?array $batch = null): void
+    {
+        $this->setupAccount($status);
+        Http::fake([self::REPORT.'Submit' => Http::response(['OperationErrors' => $errors, 'BatchErrors' => $batch], 400)]);
+        try {
+            $this->reader->export($this->business, $this->grant, 'owner-access', fn () => $this->business);
+            $this->fail('An unsuccessful submit cannot produce a report.');
+        } catch (WorkUnavailable $e) {
+            $this->assertNotSame('microsoft_ads_empty', $e->issueCode);
+        }
+        Http::assertSentCount($attempts);
+    }
+
     #[TestWith(['2222,3333,AUD'])]
     #[TestWith(['1234,5678,USD'])]
     #[TestWith(['1234,5679,AUD'])]
@@ -124,6 +187,7 @@ class AgentDirectMicrosoftAdsTest extends TestCase
     #[TestWith(['customer_id', 43])]
     #[TestWith(['tool', 'google_ads'])]
     #[TestWith(['credentials', []])]
+    #[TestWith(['credentials', ['direct' => true, 'setup_status' => 'Draft']])]
     #[TestWith(['resource_id', '1234:5678:1234'])]
     #[TestWith(['resource_id', '1234:+5678'])]
     #[TestWith(['resource_id', '0:5678'])]
@@ -154,15 +218,28 @@ class AgentDirectMicrosoftAdsTest extends TestCase
         }
     }
 
-    private function fakeReport(string $account): void
+    private function setupAccount(?string $status): void
+    {
+        $this->business->uuid = (string) Str::uuid();
+        config(['services.agent_ads.microsoft_ads.setup_workspace_uuid' => $this->business->uuid]);
+        if ($status !== null) {
+            $this->grant->credentials = ['direct' => true, 'setup_status' => $status];
+        }
+    }
+
+    private function fakeReport(string $account, string $date = '2026-12-22', bool $incompleteFirst = false): void
     {
         $file = tmpfile();
         $zip = new ZipArchive;
         $zip->open(stream_get_meta_data($file)['uri'], ZipArchive::OVERWRITE);
-        $zip->addFromString('report.csv', "TimePeriod,CustomerId,AccountId,CurrencyCode,Spend,Clicks,ConversionsQualified\n2026-12-22,{$account},9.955,30,1.2500");
+        $zip->addFromString('report.csv', "TimePeriod,CustomerId,AccountId,CurrencyCode,Spend,Clicks,ConversionsQualified\n{$date},{$account},9.955,30,1.2500");
         $zip->close();
+        $submit = Http::sequence();
+        if ($incompleteFirst) {
+            $submit->push(['OperationErrors' => [self::INCOMPLETE], 'BatchErrors' => null], 400);
+        }
         Http::fake([
-            self::REPORT.'Submit' => Http::response(['ReportRequestId' => 'job-1']),
+            self::REPORT.'Submit' => $submit->push(['ReportRequestId' => 'job-1']),
             self::REPORT.'Poll' => Http::response(['ReportRequestStatus' => ['Status' => 'Success', 'ReportDownloadUrl' => self::DOWNLOAD]]),
             self::DOWNLOAD => Http::response(file_get_contents(stream_get_meta_data($file)['uri']), 200, ['Content-Type' => 'application/zip']),
         ]);

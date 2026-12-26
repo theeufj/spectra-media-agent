@@ -39,10 +39,20 @@ final class AccountPerformanceReport
                     'CustomerId' => $managerId ?? $customerId,
                     'CustomerAccountId' => $accountId,
                 ])->withoutRedirecting()->connectTimeout(2)->timeout(5);
-            $request = static function (string $operation, array $body) use ($currentBusiness, $client): array {
+            $setup = $managerId === null && ($grant->credentials['direct'] ?? false) === true
+                && in_array($grant->credentials['setup_status'] ?? null, ['Draft', 'Pending'], true)
+                && DirectAdReporting::allowsSetupReports($business);
+            $request = static function (string $operation, array $body) use ($currentBusiness, $client, $setup): array {
                 $currentBusiness();
                 $response = $client->post($operation, $body);
                 if (! $response->ok()) {
+                    if ($setup && $operation === 'Submit' && $response->status() === 400) {
+                        $errors = $response->json('OperationErrors');
+                        if (is_array($errors) && count($errors) === 1 && in_array($errors[0]['Code'] ?? null, [2004, '2004'], true)
+                            && ($response->json('BatchErrors') ?? []) === [] && ($response->json('Errors') ?? []) === []) {
+                            throw new WorkUnavailable('microsoft_ads_incomplete', 'Microsoft Advertising is still processing the requested dates. Try again later.');
+                        }
+                    }
                     throw new \RuntimeException;
                 }
 
@@ -57,8 +67,27 @@ final class AccountPerformanceReport
             // Never reuse a pending report between a direct sign-in and the platform manager.
             $source = $managerId === null ? 'direct' : 'managed';
             $key = "agent-ms-report:{$source}:{$grant->customer_id}:{$grant->id}:{$grant->resource_id}:".$today->toDateString();
-            $url = $this->reportUrl($request, $key, $accountId, $today);
+            try {
+                $url = $this->reportUrl($request, $key, $accountId, $today);
+            } catch (WorkUnavailable $e) {
+                if (! $setup || $e->issueCode !== 'microsoft_ads_incomplete') {
+                    throw $e;
+                }
+                // Retry once with the previous 14-day window. Never accept partial data
+                // or poll the original request ID for a different set of dates.
+                $today = $today->subDay();
+                $omitted = $today->toDateString();
+                $url = $this->reportUrl($request, $key.':previous', $accountId, $today);
+            }
             $currentBusiness();
+            if ($url === null) {
+                if (isset($omitted)) {
+                    $from = $today->subDays(14)->toDateString();
+                    $to = $today->subDay()->toDateString();
+                    throw new WorkUnavailable('microsoft_ads_empty_prior', "Microsoft Advertising returned no recorded activity from {$from} to {$to} UTC. Microsoft is still processing {$omitted}.");
+                }
+                throw new WorkUnavailable('microsoft_ads_empty', 'Microsoft Advertising returned no recorded activity for the last 14 completed days.');
+            }
             $csv = $this->download($url);
             $business = $currentBusiness();
 
@@ -71,7 +100,7 @@ final class AccountPerformanceReport
         }
     }
 
-    private function reportUrl(\Closure $request, string $key, string $accountId, CarbonImmutable $today): string
+    private function reportUrl(\Closure $request, string $key, string $accountId, CarbonImmutable $today): ?string
     {
         // Share a short-lived request ID between retries. Limit total polling time.
         $id = Cache::get($key);
@@ -113,7 +142,7 @@ final class AccountPerformanceReport
             }
             $url = $report['ReportDownloadUrl'] ?? null;
             if ($url === null || $url === '') {
-                throw new WorkUnavailable('microsoft_ads_empty', 'Microsoft Advertising returned no recorded activity for the last 14 completed days.');
+                return null;
             }
 
             if (! is_string($url)) {

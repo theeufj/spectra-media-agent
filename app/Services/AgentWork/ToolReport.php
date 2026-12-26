@@ -152,12 +152,16 @@ final class ToolReport
                 }
             } catch (WorkUnavailable $e) {
                 // Only a successful provider response with no daily rows confirms inactivity.
-                if (isset($adSources[$tool]) && $e->issueCode === $tool.'_empty') {
+                $priorWindow = $tool === 'microsoft_ads' && $e->issueCode === 'microsoft_ads_empty_prior';
+                if (isset($adSources[$tool]) && ($priorWindow || $e->issueCode === $tool.'_empty')) {
                     $provider = $adSources[$tool];
+                    if ($priorWindow) {
+                        $earlierMicrosoft = $e->getMessage();
+                    }
                     $inactive[] = $provider;
                     $metric($provider.' activity', 'No recorded activity');
                     $findings[] = ['severity' => 'warning', 'title' => $provider.' · No recorded activity',
-                        'detail' => $provider.' returned no daily totals for the last 14 completed days.',
+                        'detail' => $priorWindow ? $e->getMessage() : $provider.' returned no daily totals for the last 14 completed days.',
                         'recommendation' => 'Confirm the selected account and dates. If you expected ads to run, check campaign status, ad eligibility and billing.'];
 
                     continue;
@@ -177,8 +181,11 @@ final class ToolReport
             default => false,
         };
         if ($spendRole && $inactive && count($inactive) === count($adSources)) {
+            $activity = isset($earlierMicrosoft)
+                ? ($bothAccounts ? 'No recorded activity in Google Ads for the last 14 completed days. ' : '').$earlierMicrosoft
+                : 'No recorded activity in '.implode(' or ', $inactive).' for the last 14 completed days.';
             $report = ['title' => $hire->role === 'paid_media_manager' ? 'Paid media performance review' : 'Weekly performance report',
-                'summary' => 'No recorded activity in '.implode(' or ', $inactive).' for the last 14 completed days. Without daily figures, we can’t calculate spend, budget pacing or cost per conversion.',
+                'summary' => $activity.' Without daily figures, we can’t calculate spend, budget pacing or cost per conversion.',
                 'metrics' => [], 'findings' => []];
         } elseif ($hire->role === 'paid_media_manager' && ! $hasSpend && ! isset($inputs['performance_csv'])) {
             throw new WorkUnavailable('missing_spend', 'Ad performance is unavailable. Check the linked account and refresh the import.');

@@ -250,6 +250,61 @@ final class AgentAdAccessTest extends TestCase
         app(DirectAdAccess::class)->export($this->business, $hire, $grant->refresh(), 'current');
     }
 
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_pending_microsoft_account_requires_a_successful_prior_window_before_claiming_inactivity(bool $priorWindowReady): void
+    {
+        config(['services.agent_ads.microsoft_ads.setup_workspace_uuid' => $this->business->uuid]);
+        $responses = $this->microsoft('Pending');
+        $unavailable = ['OperationErrors' => [['Code' => 2004, 'ErrorCode' => 'NoCompleteDataAvaliable']]];
+        $responses[self::MS_REPORT.'Submit'] = Http::sequence()->push($unavailable, 400)
+            ->push($priorWindowReady ? ['ReportRequestId' => 'previous'] : $unavailable, $priorWindowReady ? 200 : 400);
+        $responses[self::MS_REPORT.'Poll'] = Http::response(['ReportRequestStatus' => [
+            'Status' => 'Success', 'ReportDownloadUrl' => null,
+        ]]);
+        Http::fake($this->google('empty') + $responses);
+        $hire = $this->business->agentHires()->sole();
+        $sharing = ['insights' => true, 'insightIds' => [$hire->uuid]];
+        foreach (['google_ads', 'microsoft_ads'] as $tool) {
+            $this->post(route('agents.ads.select', [$this->business, $tool]), $this->discover($tool, $sharing))
+                ->assertSessionHasNoErrors();
+        }
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+
+        $requests = Http::recorded(fn (Request $r) => $r->url() === self::MS_REPORT.'Submit')->values();
+        $this->assertCount(2, $requests);
+        foreach ([[9, 22], [8, 21]] as $index => [$start, $end]) {
+            $request = $requests[$index][0]['ReportRequest'];
+            $this->assertTrue($request['ReturnOnlyCompleteData']);
+            $this->assertSame(['Year' => 2026, 'Month' => 12, 'Day' => $start], $request['Time']['CustomDateRangeStart']);
+            $this->assertSame(['Year' => 2026, 'Month' => 12, 'Day' => $end], $request['Time']['CustomDateRangeEnd']);
+        }
+        Http::assertNotSent(fn (Request $r) => $r->url() === 'https://8.8.8.8/report.zip');
+        if (! $priorWindowReady) {
+            Http::assertNotSent(fn (Request $r) => $r->url() === self::MS_REPORT.'Poll');
+            $this->assertSame('failed', $item->refresh()->status);
+            $this->assertSame('missing_spend', $item->failure['code']);
+            $this->assertFalse($item->events()->where('event', 'completed')->exists());
+
+            return;
+        }
+
+        Http::assertSent(fn (Request $r) => $r->url() === self::MS_REPORT.'Poll' && $r['ReportRequestId'] === 'previous');
+        $this->assertSame('completed', $item->refresh()->status);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $metrics = array_column($report['metrics'], 'value', 'label');
+        $this->assertSame('No recorded activity', $metrics['Google Ads activity']);
+        $this->assertSame('No recorded activity', $metrics['Microsoft Advertising activity']);
+        $this->assertArrayNotHasKey('Microsoft Advertising spend', $metrics);
+        $finding = collect($report['findings'])->sole('title', 'Microsoft Advertising · No recorded activity');
+        foreach (['2026-12-08', '2026-12-21'] as $date) {
+            $this->assertStringContainsString($date, $report['summary']);
+            $this->assertStringContainsString($date, $finding['detail']);
+        }
+        $this->assertStringContainsString('2026-12-22', $report['summary']);
+    }
+
     public function test_disabling_setup_reporting_invalidates_a_pending_microsoft_selection(): void
     {
         $key = 'services.agent_ads.microsoft_ads.setup_workspace_uuid';
