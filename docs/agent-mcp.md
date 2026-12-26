@@ -36,6 +36,8 @@ An owner can use **Revoke** under **Approved connections**. Revocation prevents 
 
 Each agent-specific tool takes the `agent_uuid` returned by `list_agents`. The server determines the business from the approved connection. The same tools serve SEO Auditor, Tag Manager, Conversion Manager, Reporting Analyst, Paid Media Manager, Competitor Analyst and Ad Creative Producer.
 
+Check `work.outdated` before using a report. If a newer report run failed for that assignment, the earlier report keeps its original dates and completed status. Its metadata includes `outdated: true`, `outdated_reason: "newer_run_failed"`, the most recent failed attempt’s `failed_work_uuid` and its UTC `failed_at` time when available. Both report tools and the corresponding history item show the same warning. A successful retry becomes the latest report and the warning stays on older reports. Replaced revisions and reports that need a refresh can also be outdated.
+
 Reports include the title, summary, metrics and findings. These can contain connected tool totals and generated copy informed by business materials. Raw tool credentials, source documents, private recommendations, change plans, file downloads and operator notes stay out of the connector. There is no action to start work, change settings, approve, spend, generate or publish. Tool reads use the existing report records and do not call an ad network or AI service.
 
 ## Deployment

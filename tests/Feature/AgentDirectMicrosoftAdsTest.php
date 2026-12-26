@@ -140,6 +140,20 @@ class AgentDirectMicrosoftAdsTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_malformed_download_url_is_not_a_successful_empty_report(): void
+    {
+        Http::fake([
+            self::REPORT.'Submit' => Http::response(['ReportRequestId' => 'job-1']),
+            self::REPORT.'Poll' => Http::response(['ReportRequestStatus' => ['Status' => 'Success', 'ReportDownloadUrl' => []]]),
+        ]);
+        try {
+            $this->reader->export($this->business, $this->grant, 'owner-access', fn () => $this->business);
+            $this->fail('Expected an invalid report.');
+        } catch (WorkUnavailable $error) {
+            $this->assertSame('microsoft_ads_unavailable', $error->issueCode);
+        }
+    }
+
     private function fakeReport(string $account): void
     {
         $file = tmpfile();

@@ -134,6 +134,8 @@ class AgentMcpReaderTest extends TestCase
         $v2 = $this->work($hire, 'report');
         $v2->forceFill($period + ['revision' => 2, 'is_current' => true, 'needs_refresh' => true])->save();
         $v2->record('completed', null, ['title' => 'Updated']);
+        $this->assertSame([true, true], array_column($this->reader->history($hire)['items'], 'outdated'));
+        $this->assertArrayNotHasKey('failed_work_uuid', $this->reader->report($hire)['work']);
         $pending = $this->work($hire, 'report', 'awaiting_approval');
         $pending->forceFill(['request_key' => 'replace:'.$v2->id])->save();
         $this->work($hire, 'report', 'failed');
@@ -152,6 +154,37 @@ class AgentMcpReaderTest extends TestCase
         $this->assertTrue($original['work']['outdated']);
         $this->assertSame($v1->periodLabel(), $original['work']['period']);
         $this->assertSame('Original', $original['report']['title']);
+    }
+
+    public function test_only_failed_reporting_runs_for_the_same_assignment_mark_earlier_reports_outdated(): void
+    {
+        $hire = $this->hire('seo_auditor');
+        $report = $this->work($hire, 'audit');
+        $report->record('completed', null, ['title' => 'Audit']);
+        $this->work($this->otherBusinessHire(), 'audit', 'failed');
+        $this->work($this->hire('tag_manager'), 'inspect', 'failed');
+        $this->work($hire, 'audit', 'cancelled');
+        $this->assertFalse($this->reader->report($hire)['work']['outdated']);
+
+        $this->work($hire, 'audit', 'failed');
+        $latest = $this->work($hire, 'recheck', 'failed');
+        $this->work($hire, 'recheck', 'running');
+        $work = $this->reader->report($hire)['work'];
+        $this->assertTrue($work['outdated']);
+        $this->assertSame($latest->uuid, $work['failed_work_uuid']);
+        $history = array_column($this->reader->history($hire)['items'], null, 'work_uuid');
+        $this->assertSame($work, $history[$report->uuid]);
+
+        $tags = $this->hire('tag_manager');
+        $this->assertNull($this->reader->report($tags)['work']);
+    }
+
+    public function test_failed_tag_publication_does_not_mark_an_inspection_outdated(): void
+    {
+        $tags = $this->hire('tag_manager');
+        $this->work($tags, 'inspect')->record('completed', null, ['title' => 'Inspection']);
+        $this->work($tags, 'publish_tag', 'failed');
+        $this->assertFalse($this->reader->report($tags)['work']['outdated']);
     }
 
     #[TestWith(['report', 'foreign'])]

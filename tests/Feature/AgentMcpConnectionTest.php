@@ -201,6 +201,52 @@ final class AgentMcpConnectionTest extends TestCase
         }
     }
 
+    public function test_failed_paid_media_run_flags_the_previous_report_until_a_new_success(): void
+    {
+        $this->register();
+        $hire = $this->business->agentHires()->where('role', 'paid_media_manager')->sole();
+        $run = fn (string $status) => $hire->workItems()->create([
+            'customer_id' => $hire->customer_id, 'action' => 'review', 'status' => $status,
+            'trigger' => 'manual', 'request_key' => (string) Str::uuid(), 'scope_version' => 1,
+            'target' => 'https://example.com', 'deadline_at' => now()->addDay(),
+        ]);
+        $original = $run('completed');
+        $original->record('completed', null, ['title' => 'Previous review']);
+        $failed = $run('failed');
+        $when = now()->startOfSecond();
+        $failed->forceFill(['finished_at' => $when, 'failure' => ['message' => 'private-error']])->save();
+
+        $token = $this->exchange($this->code([$hire->uuid]))->assertOk()->json('access_token');
+        auth()->forgetGuards();
+        $args = ['agent_uuid' => $hire->uuid];
+        $work = $this->tool($token, 'get_latest_report', $args)->assertOk()->assertDontSee('private-error')
+            ->assertJsonPath('result.structuredContent.report.title', 'Previous review')
+            ->assertJsonPath('result.structuredContent.work.work_uuid', $original->uuid)
+            ->assertJsonPath('result.structuredContent.work.status', 'completed')
+            ->assertJsonPath('result.structuredContent.work.outdated', true)
+            ->assertJsonPath('result.structuredContent.work.outdated_reason', 'newer_run_failed')
+            ->assertJsonPath('result.structuredContent.work.failed_work_uuid', $failed->uuid)
+            ->assertJsonPath('result.structuredContent.work.failed_at', $when->toIso8601ZuluString())
+            ->json('result.structuredContent.work');
+        $this->tool($token, 'get_report', $args + ['work_uuid' => $original->uuid])->assertOk()
+            ->assertJsonPath('result.structuredContent.work', $work);
+        $this->tool($token, 'get_work_history', $args + ['before' => $failed->uuid])->assertOk()
+            ->assertJsonPath('result.structuredContent.items.0', $work);
+
+        $fresh = $run('completed');
+        $fresh->record('completed', null, ['title' => 'No ad activity']);
+        $this->tool($token, 'get_latest_report', $args)->assertOk()
+            ->assertJsonPath('result.structuredContent.work.work_uuid', $fresh->uuid)
+            ->assertJsonPath('result.structuredContent.work.outdated', false)
+            ->assertJsonMissingPath('result.structuredContent.work.failed_work_uuid')
+            ->assertJsonMissingPath('result.structuredContent.work.outdated_reason');
+        $this->tool($token, 'get_work_history', $args)->assertOk()->assertDontSee('private-error')
+            ->assertJsonPath('result.structuredContent.items.0.outdated', false)
+            ->assertJsonPath('result.structuredContent.items.1.status', 'failed')
+            ->assertJsonPath('result.structuredContent.items.1.outdated', false)
+            ->assertJsonPath('result.structuredContent.items.2', $work);
+    }
+
     public function test_chatgpt_reads_only_selected_agents_history_and_public_reports_without_a_session(): void
     {
         $this->callback = 'https://chatgpt.com/connector_platform_oauth_redirect';

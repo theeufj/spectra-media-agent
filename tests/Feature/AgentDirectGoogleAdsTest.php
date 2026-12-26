@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class AgentDirectGoogleAdsTest extends TestCase
@@ -180,6 +181,25 @@ final class AgentDirectGoogleAdsTest extends TestCase
         Http::fake([self::SEARCH => Http::response(['results' => [array_replace_recursive($this->row(), $change)]] + $metadata)]);
         $this->expectException(WorkUnavailable::class);
         $this->reader->export($this->business, $this->grant, 'owner-token');
+    }
+
+    #[TestWith(['{"fieldMask":"customer.id,metrics.clicks","queryResourceConsumption":"324"}', 'google_ads_empty'])]
+    #[TestWith(['{"results":[]}', 'google_ads_empty'])]
+    #[TestWith(['{"results":null}', 'google_ads_unavailable'])]
+    #[TestWith(['{"results":{}}', 'google_ads_unavailable'])]
+    #[TestWith(['{"error":{},"results":[]}', 'google_ads_unavailable'])]
+    #[TestWith(['{"fieldMask":"customer.id","nextPageToken":"more"}', 'google_ads_unavailable'])]
+    #[TestWith(['[]', 'google_ads_unavailable'])]
+    #[TestWith(['{}', 'google_ads_unavailable'])]
+    public function test_only_a_complete_search_can_signal_no_activity(string $body, string $expected): void
+    {
+        Http::fake([self::SEARCH => Http::response($body)]);
+        try {
+            $this->reader->export($this->business, $this->grant, 'owner-token');
+            $this->fail('Expected a response without daily figures.');
+        } catch (WorkUnavailable $error) {
+            $this->assertSame($expected, $error->issueCode);
+        }
     }
 
     public function test_redirects_and_errors_never_expose_credentials(): void

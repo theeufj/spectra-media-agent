@@ -152,14 +152,23 @@ final class DirectAdReporting
 
     private function results(Response $response): array
     {
-        $data = $response->json();
-        $rows = $data['results'] ?? [];
-        // Search pages contain up to 10,000 rows. Here we expect at most 14 daily totals.
-        if (! $response->ok() || ! is_array($data) || isset($data['nextPageToken']) || ! is_array($rows)
-            || ! array_is_list($rows) || count($rows) > 14) {
+        // An empty search can omit results. Keep JSON objects distinct from arrays
+        // so a malformed or incomplete response cannot become a no-activity report.
+        $data = $response->object();
+        if (! $response->ok() || ! is_object($data) || property_exists($data, 'error') || property_exists($data, 'nextPageToken')) {
+            throw new \UnexpectedValueException;
+        }
+        if (! property_exists($data, 'results')) {
+            if (! is_string($data->fieldMask ?? null) || blank($data->fieldMask)) {
+                throw new \UnexpectedValueException;
+            }
+
+            return [];
+        }
+        if (! is_array($data->results) || count($data->results) > 14) {
             throw new \UnexpectedValueException;
         }
 
-        return $rows;
+        return $response->json('results');
     }
 }

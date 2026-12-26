@@ -54,10 +54,15 @@ final readonly class AgentReader
         $items = $query->latest('id')->limit($limit + 1)->get(self::WORK_FIELDS);
         $more = $items->count() > $limit;
         $items = $items->take($limit);
+        $actions = $this->catalogue->role($hire->role)->actions();
+        // A failure may be on a newer page. Look it up once, outside the cursor.
+        $failure = $items->isEmpty() ? null : $this->latestFailure($hire, $actions, $items->last()->id);
 
         return [
             'agent' => $this->identity($hire),
-            'items' => $items->map($this->metadata(...))->all(),
+            'items' => $items->map(fn (AgentWorkItem $item) => $this->metadata(
+                $item, in_array($item->action, $actions, true) ? $failure : null
+            ))->all(),
             'next_before' => $more ? $items->last()->uuid : null,
         ];
     }
@@ -66,8 +71,9 @@ final readonly class AgentReader
     {
         // The historical publish_tag action records a change plan. Only expose the
         // role's report types, even when a newer non-report action has completed.
+        $actions = $this->catalogue->role($hire->role)->actions();
         $query = $hire->workItems()->forCustomer($hire->customer_id)
-            ->whereIn('action', $this->catalogue->role($hire->role)->actions())
+            ->whereIn('action', $actions)
             ->where('status', 'completed')
             ->select(self::WORK_FIELDS)
             ->withWhereHas('events', fn ($q) => $q->where('customer_id', $hire->customer_id)
@@ -80,9 +86,18 @@ final readonly class AgentReader
 
         return [
             'agent' => $this->identity($hire),
-            'work' => $item ? $this->metadata($item) : null,
+            'work' => $item ? $this->metadata($item, $this->latestFailure($hire, $actions, $item->id)) : null,
             'report' => $evidence ? $this->evidence(ReportKnowledge::publicReport($evidence)) : null,
         ];
+    }
+
+    private function latestFailure(AgentHire $hire, array $actions, int $after): ?AgentWorkItem
+    {
+        // Use the same request order as reports and history. A retry in progress
+        // cannot make an older report fresh, even if the retry finishes out of order.
+        return $hire->workItems()->forCustomer($hire->customer_id)
+            ->whereIn('action', $actions)->where('status', 'failed')->where('id', '>', $after)
+            ->latest('id')->first(['id', 'uuid', 'finished_at']);
     }
 
     private function workUuid(string $uuid): string
@@ -102,14 +117,21 @@ final readonly class AgentReader
         ];
     }
 
-    private function metadata(AgentWorkItem $item): array
+    private function metadata(AgentWorkItem $item, ?AgentWorkItem $failure): array
     {
+        $newerFailure = $item->status === 'completed' && $failure && $failure->id > $item->id;
+
         return [
             'work_uuid' => $item->uuid, 'action' => $item->action, 'status' => $item->status,
             'trigger' => $item->trigger, 'requested_at' => $item->created_at?->toIso8601ZuluString(),
             'finished_at' => $item->getAttribute('finished_at')?->toIso8601ZuluString(),
             'period' => $item->periodLabel(), 'revision' => $item->revision,
-            'outdated' => $item->revision && (! $item->is_current || $item->needs_refresh),
+            'outdated' => $newerFailure || ($item->revision && (! $item->is_current || $item->needs_refresh)),
+            ...($newerFailure ? [
+                'outdated_reason' => 'newer_run_failed',
+                'failed_work_uuid' => $failure->uuid,
+                'failed_at' => $failure->getAttribute('finished_at')?->toIso8601ZuluString(),
+            ] : []),
             'replaced' => $item->status === 'awaiting_approval' && str_starts_with($item->request_key, 'replace:'),
         ];
     }
