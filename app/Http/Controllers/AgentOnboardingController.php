@@ -13,6 +13,7 @@ use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
+use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\Creative\StudioWorkspace;
 use App\Services\Reporting\ReportPdfService;
 use Illuminate\Http\RedirectResponse;
@@ -23,7 +24,7 @@ use Inertia\Response;
 
 final class AgentOnboardingController extends Controller
 {
-    public function __construct(private readonly AgentCatalogue $catalogue) {}
+    public function __construct(private readonly AgentCatalogue $catalogue, private readonly ActionPlans $plans) {}
 
     public function workspace(Request $request, Customer $customer): Response
     {
@@ -92,6 +93,18 @@ final class AgentOnboardingController extends Controller
                 ->get()->map(fn (Invitation $invite) => ['id' => $invite->id, 'email' => $invite->email,
                     'expired' => InvitationController::hasExpired($invite)]) : [],
         ]);
+    }
+
+    public function reviewPlan(Request $request, Customer $customer, AgentWorkItem $item): RedirectResponse
+    {
+        $data = $request->validate([
+            'revision' => ['required', 'integer', 'min:1'],
+            'key' => ['required', 'string', 'max:100'],
+            'decision' => ['required', 'string', 'in:approve,dismiss,implement,confirm,no_improvement,reopen,focus,unfocus'],
+        ]);
+        $this->plans->decide($request->user(), $customer, $item, (int) $data['revision'], $data['key'], $data['decision']);
+
+        return redirect()->route('agents.workspace', $customer);
     }
 
     public function decide(Request $request, Customer $customer, AgentWorkItem $item, AgentWork $work): RedirectResponse
@@ -164,6 +177,7 @@ final class AgentOnboardingController extends Controller
             ->whereIn('request_key', $items->map(fn ($entry) => 'gtm:'.$entry->uuid))->pluck('request_key')->all() : [];
 
         return [
+            'plan' => $this->plans->current($hire),
             'monitored' => $hire->monitored(),
             'monitorScope' => $hire->monitored() ? array_intersect_key($hire->settings, array_flip([
                 'page_limit', 'paths', 'event_name', 'destination', 'search_console', 'rendered', 'managed_gtm', 'container_id',

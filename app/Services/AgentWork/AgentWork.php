@@ -8,6 +8,7 @@ use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\Agents\AgentIssue;
+use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -19,6 +20,7 @@ final class AgentWork
         private readonly AgentHires $hires,
         private readonly AgentCatalogue $catalogue,
         private readonly PeriodWork $periods,
+        private readonly ActionPlans $plans,
     ) {}
 
     public function request(User $owner, Customer $business, AgentHire $snapshot, string $action, string $key, ?string $periodEnd = null): AgentWorkItem
@@ -300,19 +302,20 @@ final class AgentWork
                 return false;
             }
 
+            $item->finished_at = now();
             if ($result instanceof AgentIssue) {
                 $item->failure = $result->toArray();
                 $item->status = 'failed';
                 $evidence = ['code' => $result->code];
             } else {
                 $evidence = $result($item);
+                $hire = AgentHire::forCustomer($item->customer_id)->findOrFail($item->agent_hire_id);
                 if ($item->period_end) {
-                    $hire = AgentHire::forCustomer($item->customer_id)->findOrFail($item->agent_hire_id);
                     $evidence = $this->periods->publish($hire, $item, $evidence);
                 }
                 $item->status = 'completed';
+                $this->plans->record($hire, $item, $evidence);
             }
-            $item->finished_at = now();
             $item->save();
             $item->record($item->status, null, $evidence);
             if ($item->is_current || ($item->scan_state['complete'] ?? false)) {

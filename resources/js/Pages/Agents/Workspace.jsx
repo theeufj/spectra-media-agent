@@ -13,6 +13,7 @@ import { Citation } from '@/Components/Agents/KnowledgeSources';
 import AssignmentForm from './AssignmentForm';
 import DataSources from './DataSources';
 import AgentAccess from './AgentAccess';
+import ActionPlan, { PlanSummary } from './ActionPlan';
 
 const ICONS = {
     seo_auditor: MagnifyingGlassIcon, paid_media_manager: ArrowTrendingUpIcon, tag_manager: TagIcon,
@@ -257,6 +258,8 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
         router.post(route(name, [business.uuid, id]), payload, {
             preserveScroll: true, onFinish: () => setBusy(false),
             onSuccess: (page) => {
+                // A decision updates the current plan even while reading an earlier report.
+                if (name === 'agents.plan.decide') return;
                 // An unchanged backfill reuses the previous release, even outside the ten most recent runs.
                 select(page.props.requestedWork ?? null);
                 setConfirm(false);
@@ -324,6 +327,11 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
                 <p className="font-semibold">The latest request failed</p><p className="mt-2">{current.failure}</p>
                 {report && <p className="mt-2">The report below is from an earlier run.</p>}
             </div>}
+            {hire.plan && <ActionPlan plan={hire.plan} busy={busy}
+                formatTime={(value) => timestamp(value, hire.timezone)}
+                otherReport={report && report.uuid !== hire.plan.work_uuid}
+                canDecide={enabled && !operator && canApprove && hire.status === 'active' && !revoked}
+                onDecide={(key, decision) => post('agents.plan.decide', hire.plan.work_uuid, { revision: hire.plan.revision, key, decision })} />}
             {operator && canRun && !changing && report?.proposal && <ChangeReview plan={report.proposal}>
                 <button className={BUTTON} disabled={busy} onClick={() => post('admin.agents.change', report.uuid, { version: hire.version })}>
                     Request owner approval
@@ -395,6 +403,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                 <span className={'text-xs ' + (['awaiting_approval', 'failed', 'waiting_for_data'].includes(status) ? 'font-semibold text-amber-800' : 'text-slate-500')}>
                     {hire.status === 'active' && status ? LABELS[status] : LABELS[hire.status]}
                 </span>
+                {hire.status === 'active' && <PlanSummary plan={hire.plan} />}
             </span>
             <ChevronRightIcon className="h-4 w-4 text-slate-400" />
         </button>;

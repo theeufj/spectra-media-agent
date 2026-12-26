@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -288,6 +289,9 @@ final class AgentHires
             }
             if ($hire->status === 'active' && $hire->operator_managed && $hire->recurrence !== 'manual') {
                 $hire->next_run_at = WorkPeriod::nextRun($hire);
+            }
+            if ($next === 'paused') {
+                ActionPlans::pause($hire);
             }
             if ($next !== 'active') {
                 $this->invalidate($hire, $owner, $next);

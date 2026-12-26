@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
+use App\Services\AgentWork\Outcomes\ActionPlans;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -14,7 +15,7 @@ use Illuminate\Support\Str;
 final readonly class AgentReader
 {
     private const WORK_FIELDS = [
-        'id', 'uuid', 'action', 'status', 'trigger', 'created_at', 'finished_at', 'request_key',
+        'id', 'customer_id', 'scope_version', 'uuid', 'action', 'status', 'trigger', 'created_at', 'finished_at', 'request_key',
         'period_start', 'period_end', 'revision', 'is_current', 'needs_refresh',
     ];
 
@@ -83,12 +84,37 @@ final readonly class AgentReader
             ? $query->latest('id')->first()
             : $query->where('uuid', $this->workUuid($workUuid))->firstOrFail();
         $evidence = $item?->events->first()?->evidence;
+        $report = $evidence ? $this->evidence(ReportKnowledge::publicReport($evidence)) : null;
+        if ($item && $report && ($snapshot = ActionPlans::snapshot($item))) {
+            // A historical lookup is a snapshot, never the current plan from another work ID.
+            $assignment = AgentHire::forCustomer($hire->customer_id)->where('scope_version', $item->scope_version)->find($hire->id);
+            if ($assignment) {
+                $current = app(ActionPlans::class)->current($assignment);
+                $report['next_steps_current'] = $current && $current['work_uuid'] === $item->uuid && ! $current['stale'];
+                $report['next_steps'] = array_map($this->step(...), $snapshot['actions']);
+            }
+        }
 
         return [
             'agent' => $this->identity($hire),
             'work' => $item ? $this->metadata($item, $this->latestFailure($hire, $actions, $item->id)) : null,
-            'report' => $evidence ? $this->evidence(ReportKnowledge::publicReport($evidence)) : null,
+            'report' => $report,
         ];
+    }
+
+    /** Review history, identities and approval controls stay in the workspace. */
+    private function step(array $row): array
+    {
+        $fields = ['title', 'evidence', 'action', 'impact', 'confidence', 'effort', 'status', 'last_seen',
+            'due_at', 'metric', 'baseline', 'current', 'outcome'];
+        $result = ['focused' => (bool) $row['focused'], 'manual' => (bool) $row['manual'], 'priority' => (int) $row['priority'], 'observations' => (int) $row['observations']];
+        foreach ($fields as $field) {
+            if (isset($row[$field])) {
+                $result[$field] = $this->text($row[$field]);
+            }
+        }
+
+        return $result;
     }
 
     private function latestFailure(AgentHire $hire, array $actions, int $after): ?AgentWorkItem
