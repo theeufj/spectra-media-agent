@@ -184,8 +184,11 @@ final class ToolReport
             $activity = isset($earlierMicrosoft)
                 ? ($bothAccounts ? 'No recorded activity in Google Ads for the last 14 completed days. ' : '').$earlierMicrosoft
                 : 'No recorded activity in '.implode(' or ', $inactive).' for the last 14 completed days.';
-            $report = ['title' => $hire->role === 'paid_media_manager' ? 'Paid media performance review' : 'Weekly performance report',
-                'summary' => $activity.' Without daily figures, we can’t calculate spend, budget pacing or cost per conversion.',
+            $paid = $hire->role === 'paid_media_manager';
+            $report = ['title' => $paid ? 'Paid media performance review' : 'Weekly performance report',
+                'summary' => $activity.($paid
+                    ? ' Check whether delivery was expected. Without daily figures, we can’t calculate spend, budget pacing or cost per conversion.'
+                    : ' Ad totals are unavailable. Keep other business results separate and check the reporting dates before attributing any traffic to ads.'),
                 'metrics' => [], 'findings' => []];
         } elseif ($hire->role === 'paid_media_manager' && ! $hasSpend && ! isset($inputs['performance_csv'])) {
             throw new WorkUnavailable('missing_spend', 'Ad performance is unavailable. Check the linked account and refresh the import.');

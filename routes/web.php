@@ -110,6 +110,8 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
         Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
     });
+    Route::post('/businesses/{customer}/agents/reports/{item}/plan', [AgentOnboardingController::class, 'reviewPlan'])
+        ->middleware('throttle:30,1,agent-plan')->name('agents.plan.decide');
     Route::get('/businesses/{customer}/agents', [AgentOnboardingController::class, 'workspace'])->name('agents.workspace');
     Route::get('/businesses/{customer}/agents/reports/{item}/pdf', [AgentOnboardingController::class, 'pdf'])->middleware('throttle:10,1')->name('agents.pdf');
     Route::post('/businesses/{customer}/agents/requests/{item}', [AgentOnboardingController::class, 'decide'])->name('agents.decide');

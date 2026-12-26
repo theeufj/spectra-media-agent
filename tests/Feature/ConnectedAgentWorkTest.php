@@ -15,6 +15,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\AgentWork\AgentHires;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\SourceLedger;
 use App\Services\Reporting\ReportPdfService;
 use Carbon\CarbonImmutable;
@@ -269,6 +270,27 @@ class ConnectedAgentWorkTest extends TestCase
         $this->assertSame(2, $corrected->refresh()->revision);
         $this->assertStringContainsString('AUD 100.00 to AUD 0.00', $this->report($corrected)['findings'][1]['detail']);
         $this->assertSame(0, $this->report($corrected)['totals']['net_cents']);
+    }
+
+    public function test_backfill_keeps_the_current_plan_and_revocation_disables_its_decisions(): void
+    {
+        $hire = $this->assign();
+        foreach ([self::DAY, '2026-09-22'] as $day) {
+            $this->ledger->ingest($this->provider, $day, 1, [['reference' => 'TX-'.$day] + self::SALE]);
+            $this->ledger->ingest($this->site, $day, 1, []);
+            $this->runItem($this->request($hire, $day));
+        }
+        $plans = app(ActionPlans::class);
+        $current = $plans->current($hire);
+        $this->assertNotNull($current);
+        $this->assertSame($hire->workItems()->where('period_end', self::DAY)->sole()->uuid, $current['work_uuid']);
+        $this->assertSame('missing_website_confirmation', $current['actions'][0]['key']);
+        $this->assertFalse($current['stale']);
+        $this->delete(route('admin.agents.sources.revoke', [$this->business, $this->provider]))->assertRedirect();
+        $this->assertTrue($plans->current($hire)['stale']);
+        $this->actingAs($this->owner)->postJson(route('agents.plan.decide', [$this->business, $current['work_uuid']]), [
+            'key' => 'missing_website_confirmation', 'revision' => 1, 'decision' => 'approve',
+        ])->assertJsonValidationErrors('decision');
     }
 
     public function test_revocation_after_claim_keeps_the_original_release_and_stops_the_pending_correction(): void

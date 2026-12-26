@@ -108,6 +108,7 @@ final class AgentExpandedAccessTest extends TestCase
         $grant = AgentToolGrant::forCustomer($this->business)->where('tool', 'clarity')->sole();
         $this->assertSame($hires->pluck('id')->all(), $grant->hire_ids);
         $this->assertArrayNotHasKey('insightIds', $grant->credentials);
+        $steps = [];
         foreach (app(Connections::class)->hires($this->business) as $hire) {
             $this->assertSame('active', $hire->status, $hire->role);
             $report = $this->runAndRead($hire);
@@ -115,11 +116,47 @@ final class AgentExpandedAccessTest extends TestCase
             $this->assertSame('125', $metrics['Clarity sessions (72h)'] ?? null, $hire->role);
             $this->assertSame('27', $metrics['Clarity dead clicks (72h)'] ?? null, $hire->role);
             $this->assertStringContainsString('click heatmap', implode(' ', array_column($report['findings'], 'recommendation')), $hire->role);
+            $this->assertNotEmpty($report['next_steps'] ?? [], $hire->role);
+            $steps[$hire->role] = $report['next_steps'];
         }
+
+        $this->assertWorkspacePlansMatchMcp($steps);
         // One validation, then one cached aggregate response for all seven jobs.
         $this->assertCount(2, Http::recorded(fn ($request) => $request->url() === self::CLARITY));
         $this->assertDatabaseMissing('agent_work_items', ['customer_id' => $this->business->id, 'action' => 'publish_tag']);
         $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
+    }
+
+    private function assertWorkspacePlansMatchMcp(array $steps): void
+    {
+        $props = $this->get(route('agents.workspace', $this->business))->assertOk()->assertDontSee('hidden-')->viewData('page')['props'];
+        $this->assertTrue($props['canApprove']);
+        $this->assertCount(7, $props['hires']);
+        $public = array_flip(['title', 'action', 'priority', 'confidence', 'effort', 'impact', 'evidence', 'observations',
+            'status', 'last_seen', 'due_at', 'metric', 'current', 'focused', 'manual']);
+        foreach ($props['hires'] as $hire) {
+            $role = $hire['role'];
+            $plan = $hire['plan'];
+            $this->assertFalse($plan['stale'], $role);
+            $this->assertSame($hire['items'][0]['uuid'], $plan['work_uuid'], $role);
+            $this->assertContains(match ($role) {
+                'seo_auditor' => 'search_snippet', 'tag_manager' => 'check_installation',
+                'conversion_manager' => 'clarity_dead_clicks', 'reporting_analyst' => 'refresh_ad_period',
+                'paid_media_manager' => 'refresh_spend', 'competitor_analyst' => 'competitor_baseline',
+                'ad_creative_producer' => 'review_draft',
+                default => $this->fail("Unexpected agent {$role}"),
+            }, array_column($plan['actions'], 'key'), $role);
+
+            // The owner sees review controls. MCP receives only the ordered, public observations.
+            $this->assertCount(count($plan['actions']), $steps[$role], $role);
+            foreach ($plan['actions'] as $index => $action) {
+                $this->assertSame('proposed', $action['status'], $role);
+                $this->assertContains($action['effort'], ['low', 'medium', 'high'], $role);
+                $this->assertSame(['approve', 'dismiss', 'focus'], $action['decisions'], $role);
+                $expected = array_filter(array_intersect_key($action, $public), fn ($value) => $value !== null);
+                $this->assertEquals($expected, $steps[$role][$index], $role);
+            }
+        }
     }
 
     public function test_expanded_scope_requires_the_exact_list_and_owner_consent_before_validating_a_token(): void

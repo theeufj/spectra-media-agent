@@ -6,6 +6,31 @@ Staff handle invoicing separately. Assigning an agent stores operator-managed ac
 
 Owners can also [connect ChatGPT, Claude or another compatible MCP client to read selected agents, reports and history](agent-mcp.md).
 
+## Next steps and follow-up
+
+After a successful check, open an agent in the business workspace. **Next steps** appears when there is something to investigate or follow up. A clean report can have no steps. Reports from before this feature keep their original contents. The next successful check can compare against the previous report for the same assignment, scope and target.
+
+- **Make priority** keeps one step at the top of the agent’s list until the owner changes it or closes the step. Each suggestion shows its evidence, confidence, expected benefit, estimated effort and a follow-up date. Low effort means a short review, medium involves investigation and high usually involves running an experiment. High priority suggestions are due in one day and others in a week.
+- **Approve step** records the owner's decision. The team makes the change separately and selects **Mark done**. Existing controls for running work and approving a live tag change remain separate. A new creative draft always needs a fresh claim check.
+- **Review the result** after another scheduled or manual run. The agent compares its baseline with a later eligible measurement. The owner can confirm an improvement, record no improvement, dismiss a step, or reopen a closed step. A decline takes priority over other routine checks. The agent list shows open and overdue work. Follow-ups happen in the workspace and on existing runs. No reminders are emailed.
+- A paused assignment preserves commitments for its first fresh check after resuming. A change to tool access or assignment scope starts a new plan. A failed newer check, revoked access or outdated period blocks further decisions. An earlier period arriving late cannot replace the latest plan.
+
+| Agent | Evidence used when shared | Follow-up |
+|---|---|---|
+| Conversion Manager | GA4 events and funnel steps, GTM inventory, Clarity friction, provider and website records | Check measurement and retest the affected step. Compare completion, friction or reconciliation counts. |
+| Reporting Analyst | Traffic, key events, confirmed sales, channel coverage and attribution | Check discrepancies and compare confirmed outcomes. |
+| Ad Creative Producer | Draft inventory and approved aggregate performance signals | Review claims on each draft. A person checks variant-level performance. |
+| SEO Auditor | Indexing directives, HTML, search visibility and monitored issues | Recheck affected pages and issue counts. |
+| Tag Manager | Public scripts, container inventory and consent checks | Verify event delivery and recheck duplicate installations. |
+| Paid Media Manager | Per-account activity, budget pacing, attributed conversions and reporting gaps | Check delivery and attribution before changing spend. |
+| Competitor Analyst | Headline, offer, call to action and description on the selected pages | Validate changes and assess a response with the owner. |
+
+### Interpreting outcomes
+
+Measured changes are observations. They do not establish the reason for a change. GA4 and CRM totals need seven complete business days following implementation. Clarity needs a full 72-hour window plus the existing 30-minute cache allowance. Calendar reports require a later period. A missing source, ambiguous metric, partial import or early rerun cannot prove improvement. A saved export, a draft count or an unmeasurable recommendation needs owner assessment.
+
+Plan snapshots and reviews are append-only events on the existing work item. They contain fixed recommendations and aggregate observations. Business Knowledge guidance stays behind its existing owner and citation checks. The plan contains no private notes, raw provider errors or credentials. MCP exposes the report’s read-only `next_steps` when available. Check `report.next_steps_current` and `work.outdated` before acting. A historical result never receives a newer report’s decisions.
+
 ## Enable the portal
 
 Apply migrations, build the frontend and configure mail for invitations. Keep the scheduler and a Horizon worker listening on the Redis `agents` queue. See [deployment](../DEPLOYMENT.md) for the queue transition.
