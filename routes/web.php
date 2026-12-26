@@ -98,6 +98,9 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/hubspot/start', [AgentHubSpotController::class, 'start'])->name('hubspot.start');
         Route::post('/tools/{tool}/refresh', [AgentToolsController::class, 'refresh'])->middleware('throttle:6,1,agent-refresh')->name('tools.refresh');
         Route::post('/tools/{tool}/authorize', [AgentToolsController::class, 'authorizeConnection'])->name('tools.authorize');
+        Route::post('/google/group/start', [AgentToolAccessController::class, 'startGroup'])->name('google.group.start');
+        Route::post('/google/group/select', [AgentToolAccessController::class, 'selectGroup'])->name('google.group.select');
+        Route::post('/google/group/cancel', [AgentToolAccessController::class, 'cancelGroup'])->name('google.group.cancel');
         Route::post('/google/{tool}/start', [AgentToolAccessController::class, 'start'])->whereIn('tool', ['ga4', 'gtm', 'search_console'])->name('google.start');
         Route::post('/google/{tool}/select', [AgentToolAccessController::class, 'select'])->whereIn('tool', ['ga4', 'gtm', 'search_console'])->name('google.select');
         Route::post('/ads/{tool}/start', [AgentToolAccessController::class, 'start'])->whereIn('tool', ['google_ads', 'microsoft_ads'])->name('ads.start');

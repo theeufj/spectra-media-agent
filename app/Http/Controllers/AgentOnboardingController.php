@@ -64,6 +64,7 @@ final class AgentOnboardingController extends Controller
                 'knowledgeUrl' => route('agents.knowledge.index', $customer),
                 'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer, $user),
+                'googleGroupAvailable' => \App\Services\AgentWork\GoogleReportingAccess::enabled(),
                 'choices' => app(AgentToolAccessController::class)->choices($request, $customer),
             ];
             Inertia::encryptHistory();

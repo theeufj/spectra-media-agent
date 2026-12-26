@@ -359,14 +359,15 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, studioUrl, knowledgeUrl, connectionsUrl, ownerWorkspaceUrl }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, connectionsUrl, ownerWorkspaceUrl }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
         if (operator && enabled && sourceToken) return 'sources';
         if (showTools && (!business.website || choices || !tools.some((tool) => tool.current)
             || !hires.some((hire) => hire.status === 'active') || hires.some((hire) => hire.status === 'pending')
-            || errors.google_access || errors.hubspot_access || errors.ads_access || errors.recipientIds || errors.connection || errors.insights)) return 'tools';
+            || errors.google_access || errors.hubspot_access || errors.ads_access || errors.recipientIds || errors.connection || errors.insights
+            || errors.resources || errors.tools || errors.account || errors.selection)) return 'tools';
         return 'work';
     });
     const [chosen, setChosen] = useState(() => hires.find((hire) =>
@@ -432,7 +433,8 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
             {showTools && (view === 'tools' || !business.website) ? <div className="mx-auto max-w-3xl">
-                <AgentAccess key={business.uuid} tools={tools} choices={choices} hires={active} business={business} studioUrl={studioUrl} onDone={hires.length ? () => setView('work') : null} />
+                <AgentAccess key={business.uuid} tools={tools} choices={choices}
+                    googleGroupAvailable={googleGroupAvailable} hires={active} business={business} studioUrl={studioUrl} onDone={hires.length ? () => setView('work') : null} />
             </div> : <div className="grid min-w-0 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10">
                 <nav aria-label="Assigned agents" className="min-w-0 space-y-1">
                     <h2 className="mb-3 px-3 text-sm font-semibold text-slate-600">Assigned agents · {active.length}</h2>

@@ -16,28 +16,16 @@ final class GoogleToolReader
     private const SITES = 'https://www.googleapis.com/webmasters/v3/sites';
 
     private const SCOPES = [
-        'ga4' => 'https://www.googleapis.com/auth/analytics.readonly',
-        'gtm' => 'https://www.googleapis.com/auth/tagmanager.readonly',
-        'search_console' => 'https://www.googleapis.com/auth/webmasters.readonly',
+        'ga4' => GoogleReportingAccess::SCOPES['ga4'],
+        'gtm' => GoogleReportingAccess::SCOPES['gtm'],
+        'search_console' => GoogleReportingAccess::SCOPES['search_console'],
     ];
 
     public function consentUrl(string $tool, string $state, #[\SensitiveParameter] string $verifier): string
     {
         abort_unless(isset(self::SCOPES[$tool]), 404);
-        $app = AgentGoogleClient::tools();
 
-        return 'https://accounts.google.com/o/oauth2/v2/auth?'.http_build_query([
-            'client_id' => $app['client_id'],
-            'redirect_uri' => route('google.callback'),
-            'response_type' => 'code',
-            'scope' => self::SCOPES[$tool],
-            'access_type' => 'offline',
-            'prompt' => 'consent select_account',
-            'include_granted_scopes' => 'false',
-            'state' => $state,
-            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
-            'code_challenge_method' => 'S256',
-        ], '', '&', PHP_QUERY_RFC3986);
+        return GoogleReportingAccess::url(AgentGoogleClient::tools()['client_id'], route('google.callback'), [self::SCOPES[$tool]], $state, $verifier);
     }
 
     /** The refresh token is kept only if the owner chooses a listed resource. */
@@ -66,27 +54,21 @@ final class GoogleToolReader
 
     public static function currentClient(AgentToolGrant $grant): bool
     {
+        if ($grant->google_authorization_id !== null) {
+            $credentials = $grant->credentials;
+
+            return isset(GoogleReportingAccess::SCOPES[$grant->tool]) && is_bool($credentials['ads_client'] ?? null)
+                && GoogleReportingAccess::matches($credentials['ads_client'], $grant->user_id, $credentials['client_id'] ?? null);
+        }
+
         return ! isset(self::SCOPES[$grant->tool]) || AgentGoogleClient::matches($grant->credentials['portal_id'] ?? null);
     }
 
     private function token(string $tool, #[\SensitiveParameter] array $parameters, int $seconds = 7): array
     {
-        try {
-            $response = Http::asForm()->withoutRedirecting()->connectTimeout(3)->timeout($seconds)
-                ->post('https://oauth2.googleapis.com/token', AgentGoogleClient::tools() + $parameters);
-        } catch (ConnectionException) {
-            throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.');
-        }
+        abort_unless(isset(self::SCOPES[$tool]), 404);
 
-        $token = $response->json();
-        // Never persist or use a token covering additional capabilities, even
-        // if this Google account previously authorised another client scope.
-        if (! $response->successful() || ! isset(self::SCOPES[$tool]) || ($token['scope'] ?? null) !== self::SCOPES[$tool]
-            || ! is_string($token['access_token'] ?? null) || $token['access_token'] === '') {
-            throw new WorkUnavailable('google_access', 'Google could not confirm read-only access. Please reconnect this tool.');
-        }
-
-        return $token;
+        return GoogleReportingAccess::exchange(AgentGoogleClient::tools(), [$tool => self::SCOPES[$tool]], $parameters, $seconds);
     }
 
     /** Aggregate counts only. No event-level fields, search queries or GTM definitions enter the report. */
@@ -170,10 +152,12 @@ final class GoogleToolReader
     {
         $this->requireCurrent($grant, $tool);
         $funnel = $tool === 'ga4' && isset($parameters['funnel']);
-        $token = $this->token($tool, [
-            'grant_type' => 'refresh_token',
-            'refresh_token' => $grant->credentials['refresh_token'],
-        ], $funnel ? 4 : 7);
+        $access = $grant->google_authorization_id !== null
+            ? GoogleReportingAccess::refresh($grant, $funnel ? 4 : 7)
+            : $this->token($tool, [
+                'grant_type' => 'refresh_token',
+                'refresh_token' => $grant->credentials['refresh_token'],
+            ], $funnel ? 4 : 7)['access_token'];
         $this->requireCurrent($grant, $tool);
         $resource = $grant->resource_id;
         $url = match ($tool) {
@@ -184,7 +168,7 @@ final class GoogleToolReader
             'search_console' => self::SITES.'/'.rawurlencode($resource).'/searchAnalytics/query',
             default => throw new WorkUnavailable('google_access', 'This Google tool is not supported.'),
         };
-        $data = $this->request($token['access_token'], $url, $tool === 'gtm' ? null : $parameters, $funnel ? 5 : 7);
+        $data = $this->request($access, $url, $tool === 'gtm' ? null : $parameters, $funnel ? 5 : 7);
         $this->requireCurrent($grant, $tool);
 
         return $data;
@@ -196,10 +180,11 @@ final class GoogleToolReader
         $credentials = $grant->credentials;
         if ($grant->tool !== $tool || ! self::currentClient($grant) || ! $this->validId($tool, $grant->resource_id)
             || ($credentials['scope'] ?? null) !== self::SCOPES[$tool]
-            || ! is_string($credentials['refresh_token'] ?? null) || $credentials['refresh_token'] === ''
-            || $grant->isDirty(['customer_id', 'tool', 'resource_id', 'user_id', 'credentials'])
+            || ($grant->google_authorization_id === null && (! is_string($credentials['refresh_token'] ?? null) || $credentials['refresh_token'] === ''))
+            || $grant->isDirty(['customer_id', 'tool', 'resource_id', 'user_id', 'credentials', 'google_authorization_id'])
             || ! AgentToolGrant::forCustomer($grant->customer_id)->whereKey($grant->getKey())
                 ->where('tool', $tool)->where('resource_id', $grant->resource_id)->where('user_id', $grant->user_id)
+                ->where('google_authorization_id', $grant->google_authorization_id)
                 ->where('credentials', $grant->getRawOriginal('credentials'))->exists()
             || ! Customer::whereKey($grant->customer_id)->where('agent_invite_only', true)
                 ->where('advertising_enabled', false)->where('is_sandbox', false)->first()?->users()
@@ -219,7 +204,7 @@ final class GoogleToolReader
     }
 
     /** @return list<array{id:string, name:string}> */
-    private function resources(string $tool, #[\SensitiveParameter] string $access): array
+    public function resources(string $tool, #[\SensitiveParameter] string $access): array
     {
         $resources = [];
         $add = function ($id, $name) use ($tool, &$resources) {
