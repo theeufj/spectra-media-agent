@@ -212,22 +212,29 @@ final class PerformanceInvestigations
             );
         }
 
-        if (array_intersect($titles, ['Incomplete week', 'Today is still in progress', 'Latest figures are historical'])) {
+        $warnings = ['Incomplete week', 'Today is still in progress', 'Latest figures are historical'];
+        $incomplete = array_filter(self::AD_ACCOUNTS, static fn ($name) => array_any(
+            $warnings, static fn ($warning) => in_array($name.' · '.$warning, $titles, true)
+        ));
+        $incompleteReport = array_intersect($titles, $warnings);
+        if ($incompleteReport || $incomplete) {
             $actions[] = new Proposal(
                 key: 'refresh_ad_period', title: 'Complete the ad reporting period',
-                evidence: 'The account figures do not cover the latest seven complete days.',
+                evidence: ($incomplete ? implode(' and ', $incomplete).' figures' : 'The account figures').' do not cover the latest seven complete days.',
                 action: 'Refresh the daily totals in the business time zone. Include zero rows only for confirmed days without delivery.',
                 impact: 'Prevent partial or historical results from distorting weekly comparisons.', confidence: 'high', priority: 1, effort: 'low',
             );
 
-            return $actions;
+            if ($incompleteReport) {
+                return $actions;
+            }
         }
 
         $figures = [];
         if (isset($now['Conversions'])) {
             $figures[] = "The performance report recorded {$now['Conversions']} conversions";
         }
-        foreach (self::AD_ACCOUNTS as $name) {
+        foreach (array_diff(self::AD_ACCOUNTS, $incomplete) as $name) {
             $count = $now[$name.' attributed conversions'] ?? null;
             if ($count !== null) {
                 $figures[] = "{$name} recorded {$count} conversions";

@@ -115,6 +115,19 @@ final class PerformanceInvestigationsTest extends TestCase
         $this->assertSame(1, $sales['sales_reconciliation']->priority);
     }
 
+    public function test_reporting_excludes_only_the_incomplete_account_from_attribution(): void
+    {
+        $report = $this->report(['Google Ads attributed conversions' => 7, 'Microsoft Advertising attributed conversions' => 3.5]);
+        $report['findings'][] = ['title' => 'Google Ads · Incomplete week'];
+        $actions = $this->inspect('reporting_analyst', $report);
+        $this->assertStringContainsString('Google Ads', $actions['refresh_ad_period']->evidence);
+        $this->assertStringNotContainsString('Google Ads', $actions['attribute_outcomes']->evidence);
+        $this->assertStringContainsString('Microsoft Advertising recorded 3.5', $actions['attribute_outcomes']->evidence);
+
+        $report['findings'][] = ['title' => 'Microsoft Advertising · Latest figures are historical'];
+        $this->assertSame(['refresh_ad_period'], array_keys($this->inspect('reporting_analyst', $report)));
+    }
+
     public function test_creative_asks_for_review_and_variant_results_without_exposing_private_copy_or_claiming_a_winner(): void
     {
         $report = $this->report(['Headlines' => 5, 'Descriptions' => 3, 'Visual concepts' => 2, 'Clarity sessions with quick backs (72h)' => '5%',
