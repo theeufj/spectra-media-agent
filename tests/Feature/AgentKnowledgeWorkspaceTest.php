@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AgentKnowledgeWorkspaceTest extends TestCase
@@ -349,15 +350,16 @@ class AgentKnowledgeWorkspaceTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
-    private function fakeProviders(array $draft = self::DRAFT, ?callable $during = null): void
+    private function fakeProviders(array $draft = self::DRAFT, ?callable $during = null, ?array $retry = null): void
     {
-        Http::fake(function ($request) use ($draft, $during) {
+        Http::fake(function ($request) use (&$draft, $during, $retry) {
             if ($during) {
                 $during();
             }
             $part = str_contains($request->body(), 'imageConfig')
                 ? ['inlineData' => ['data' => base64_encode(UploadedFile::fake()->image('generated.png', 480, 480)->getContent()), 'mimeType' => 'image/png']]
                 : ['text' => json_encode($draft)];
+            $draft = $retry ?? $draft;
 
             return Http::response([['candidates' => [['content' => ['parts' => [$part]], 'finishReason' => 'STOP']],
                 'usageMetadata' => ['promptTokenCount' => 100, 'candidatesTokenCount' => 50]]]);
@@ -442,6 +444,47 @@ class AgentKnowledgeWorkspaceTest extends TestCase
         $this->assertSame('completed', $this->draft(self::BRIEF."\nCHF 75.50 Weekdays only. GST 10% included.")->status);
     }
 
+    #[TestWith(['headlines', 'Bike servicing for $99'])]
+    #[TestWith(['descriptions', 'Save 45% on a bicycle service in Sydney.'])]
+    #[TestWith(['directions', 'Show a badge promising a 24 hour turnaround.'])]
+    public function test_unapproved_figures_trigger_one_fresh_draft_without_resending_or_saving_rejected_copy(string $field, string $claim): void
+    {
+        $note = $this->add();
+        $draft = self::DRAFT;
+        $draft[$field][0] = $claim;
+        $this->fakeProviders($draft, retry: self::DRAFT);
+        $item = $this->draft();
+
+        Http::assertSentCount(2);
+        [[$first], [$retry]] = Http::recorded()->all();
+        $this->assertSame($first['contents'], $retry['contents']);
+        $this->assertStringNotContainsString('omit all figures and prices', $first['systemInstruction']['parts'][0]['text']);
+        $this->assertStringContainsString('omit all figures and prices', $retry['systemInstruction']['parts'][0]['text']);
+        $this->assertStringNotContainsString($claim, $retry->body());
+        $this->assertSame('completed', $item->status);
+        $this->assertSame(1, $item->attempts);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $this->assertSame($note->uuid, $report['knowledge_sources'][0]['uuid']);
+        $this->assertContains(self::DRAFT[$field][0], array_column($report['findings'], 'detail'));
+        $this->assertStringNotContainsString($claim, $item->events()->get()->toJson());
+    }
+
+    #[TestWith(['Bicycle servicing for AUD 75.50. Weekdays only.', 1])]
+    #[TestWith(['Bicycle servicing for AUD 75.50. Book today.', 2])]
+    public function test_an_approved_price_requires_its_terms_on_the_same_line(string $description, int $calls): void
+    {
+        $this->add($this->rate());
+        $draft = self::DRAFT;
+        $draft['descriptions'][0] = $description;
+        $this->fakeProviders($draft, retry: self::DRAFT);
+
+        $item = $this->draft(self::BRIEF."\nAUD 75.50 Weekdays only");
+        Http::assertSentCount($calls);
+        $this->assertSame('completed', $item->status);
+        $report = $item->events()->where('event', 'completed')->sole()->evidence;
+        $this->assertContains($calls === 1 ? $description : self::DRAFT['descriptions'][0], array_column($report['findings'], 'detail'));
+    }
+
     public function test_a_price_in_a_document_is_never_approval_for_a_price_in_copy(): void
     {
         $this->add(['body' => 'Sample headline. Only $99 per bike.'] + self::NOTE);
@@ -452,14 +495,31 @@ class AgentKnowledgeWorkspaceTest extends TestCase
         $item = $this->draft();
         $this->assertSame('creative_unapproved_figure', $item->failure['code']);
         $this->assertFalse($item->events()->where('event', 'completed')->exists());
-        Http::assertSentCount(1);
+        $this->assertStringNotContainsString('$99', $item->events()->get()->toJson());
+        Http::assertSentCount(2);
     }
 
-    public function test_an_incomplete_draft_cannot_resend_a_revoked_note(): void
+    public function test_an_unapproved_price_after_an_incomplete_description_cannot_trigger_a_third_draft(): void
+    {
+        $draft = self::DRAFT;
+        $draft['descriptions'][0] = 'See what your Sydney bicycle service includ';
+        $retry = self::DRAFT;
+        $retry['headlines'][0] = 'Bike servicing for $99';
+        $this->fakeProviders($draft, retry: $retry);
+
+        $item = $this->draft();
+        $this->assertSame('creative_unapproved_figure', $item->failure['code']);
+        $this->assertFalse($item->events()->where('event', 'completed')->exists());
+        Http::assertSentCount(2);
+    }
+
+    #[TestWith(['See what your Sydney bicycle service includ'])]
+    #[TestWith(['Get your bicycle serviced for $99 in Sydney.'])]
+    public function test_a_rejected_draft_cannot_resend_a_revoked_note(string $description): void
     {
         $note = $this->add();
         $draft = self::DRAFT;
-        $draft['descriptions'][0] = 'See what your Sydney bicycle service includ';
+        $draft['descriptions'][0] = $description;
         $this->fakeProviders($draft, fn () => $note->forceFill(['enabled' => false])->save());
 
         $item = $this->draft();
