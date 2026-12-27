@@ -167,7 +167,7 @@ final readonly class MarketingActions
                     throw new ExecutionBlocked('The post or publish time changed. Create another draft.');
                 }
                 if ($approver && isset($post->content['asset_uuid'])) {
-                    $image = app(PostImages::class)->snapshot($business, $post->content['asset_uuid']);
+                    $image = app(PostImages::class)->snapshot($business, $post->content['asset_uuid'], $post->channel === 'instagram');
                     if ($image !== ($action->payload['image'] ?? null)) {
                         throw new ExecutionBlocked('The approved image changed. Cancel and create a new preview.');
                     }

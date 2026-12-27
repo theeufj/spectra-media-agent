@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\MarketingActions;
 use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\Creative\StudioImages;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -238,6 +239,55 @@ final class ContentStudioTest extends TestCase
         Http::assertSent(fn (Request $r) => $r->url() === self::GRAPH.'456/media' && str_starts_with($r['image_url'], 'https://portal.example/agent-post-image.jpg?'));
         Http::assertSent(fn (Request $r) => $r->url() === $updates && $r['summary'] === 'Workshop hours');
         Http::assertSent(fn (Request $r) => $r->url() === self::GRAPH.'123/feed' && $r['message'] === self::CAPTION);
+    }
+
+    public function test_instagram_rounding_export_is_identical_in_private_review_and_scheduled_delivery(): void
+    {
+        config(['app.url' => 'https://portal.example']);
+        app(Destinations::class)->bind($this->business, 'instagram', ['page_id' => '123', 'instagram_id' => '456']);
+        $this->post(route('agents.studio.upload', $this->business), [
+            'image' => UploadedFile::fake()->image('portrait.jpg', 895, 1120), 'title' => 'Workshop',
+        ])->assertSessionHasNoErrors();
+        $asset = StudioAsset::forCustomer($this->business)->sole();
+        $original = Storage::disk('content-studio-private')->get($asset->path());
+        $expected = app(StudioImages::class)->export($original, 'portrait', []);
+        $this->post(route('agents.studio.review', [$this->business, $asset]), ['approved' => true])->assertSessionHasNoErrors();
+        $post = $this->draft(self::SCHEDULE, ['channel' => 'instagram', 'message' => 'Workshop photo', 'asset_uuid' => $asset->uuid]);
+        $action = $this->preview($post);
+        $this->assertStringContainsString('1080 × 1350 px · 4:5 portrait export', $action->preview['Creative Studio photo']);
+        $review = route('agents.content.review-image', [$this->business, $post, $action->uuid]);
+        $this->get($this->url('index'))->assertInertia(fn (Assert $page) => $page
+            ->where('posts.0.reviewImageUrl', $review)->missing('posts.0.execution.payload'));
+        $this->get($review)->assertOk()->assertHeader('Content-Type', 'image/jpeg')->assertContent($expected);
+        $this->get(route('agents.content.review-image', [$this->business, $post, Str::uuid()]))->assertNotFound();
+        $this->actingAs(User::factory()->create())->get($review)->assertNotFound();
+        $this->actingAs($this->owner);
+        $this->get(route('agents.studio.image', [$this->business, $asset]))->assertOk()->assertContent($original);
+        $this->decide($post, $action);
+        $this->get($review)->assertNotFound();
+        $this->noWrites();
+
+        Http::fake([
+            self::GRAPH.'456/media' => Http::response(['id' => '789']),
+            self::GRAPH.'789?*' => Http::response(['id' => '789', 'status_code' => 'FINISHED']),
+            self::GRAPH.'456/media_publish' => Http::response(['id' => '999']),
+            self::GRAPH.'999?*' => Http::response(['id' => '999', 'owner' => ['id' => '456'], 'media_type' => 'IMAGE',
+                'media_product_type' => 'FEED', 'caption' => 'Workshop photo']),
+        ]);
+        $this->travelTo(self::DUE);
+        Sleep::fake();
+        try {
+            $this->runJob($action);
+        } finally {
+            Sleep::fake(false);
+        }
+
+        $this->assertSame('succeeded', $action->refresh()->status);
+        $delivery = Http::recorded(fn (Request $request) => $request->url() === self::GRAPH.'456/media')->sole()[0]['image_url'];
+        $this->get($delivery)->assertOk()->assertContent($expected);
+        $this->assertSame($original, Storage::disk('content-studio-private')->get($asset->path()));
+        $this->post(route('agents.studio.review', [$this->business, $asset]), ['approved' => false])->assertSessionHasNoErrors();
+        $this->get($delivery)->assertNotFound();
     }
 
     public function test_an_invalid_channel_rolls_back_the_entire_batch(): void

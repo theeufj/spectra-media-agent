@@ -55,6 +55,19 @@ describe('Publishing calendar', () => {
             execution_uuid:'exec',decision:'approve',confirm:true,
         },expect.anything());
     });
+    it('loads the verified Instagram export before allowing approval and blocks a failed image', () => {
+        const photo = {...post, channel:'instagram', input:{...post.input,asset_uuid:'photo'}, reviewImageUrl:'/review/export'};
+        render(page({focus:'current', posts:[photo], assets:[{uuid:'photo',title:'Studio portrait',imageUrl:'/original'}]}));
+        const image = screen.getByRole('img',{name:'Studio portrait'});
+        expect(image).toHaveAttribute('src','/review/export');
+        fireEvent.click(screen.getByRole('checkbox'));
+        expect(button('Approve and schedule')).toBeDisabled();
+        fireEvent.load(image);
+        expect(button('Approve and schedule')).toBeEnabled();
+        fireEvent.error(image);
+        expect(button('Approve and schedule')).toBeDisabled();
+        expect(router.post).not.toHaveBeenCalled();
+    });
     it('does not offer publication when a reviewed image is unavailable', () => {
         render(page({focus:'current', posts:[{...post,input:{...post.input,asset_uuid:'withdrawn'}}]}));
         fireEvent.click(screen.getByRole('checkbox'));

@@ -137,6 +137,7 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
             Route::put('/{post}', 'update')->whereUuid('post')->name('update');
             Route::delete('/{post}', 'destroy')->whereUuid('post')->name('destroy');
             Route::post('/{post}/preview', 'preview')->whereUuid('post')->middleware('throttle:12,1,content-preview')->name('preview');
+            Route::get('/{post}/review-image/{executionUuid}', 'reviewImage')->whereUuid(['post', 'executionUuid'])->name('review-image');
             Route::post('/{post}/decision', 'decide')->whereUuid('post')->name('decide');
         });
     Route::prefix('/businesses/{customer}/agents/execution')->name('agents.execution.')->middleware('throttle:35,1,marketing-execution')->group(function () {
