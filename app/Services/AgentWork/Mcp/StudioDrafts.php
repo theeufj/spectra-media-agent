@@ -77,6 +77,10 @@ final readonly class StudioDrafts
         $active = StudioAsset::forCustomer($business)->whereIn('status', ['queued', 'running'])
             ->where('updated_at', '>=', now()->subMinutes(15))->count();
         $result = [
+            // The model sees this result separately from the panel and its private preview bytes.
+            'presentation' => 'This result includes an interactive Creative Studio panel. ChatGPT and other MCP Apps hosts render it inline, separately from this text. '
+                .'Briefly summarize the draft status without guessing what is visible. Mention a display problem only if the user or host reports one. '
+                .'Use studio_url as a fallback for text-only clients or when requested.',
             'business' => $business->name, 'studio_url' => route('agents.studio.index', $business),
             'reviews_url' => route('agents.creative-reviews.index', $business),
             'has_logo' => (bool) $this->studio->brand($business)['logo_ref'],

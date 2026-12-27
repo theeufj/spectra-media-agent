@@ -18,6 +18,8 @@ final class CreativeStudioApp extends AppResource
 
     public function handle(): Response
     {
-        return Response::view('mcp.creative-studio');
+        return Response::view('mcp.creative-studio')->withMeta([
+            'openai/widgetDescription' => 'The inline Creative Studio panel shows private previews, draft status and reviewer feedback. Users can request revisions and open SiteToSpend to choose reviewers.',
+        ]);
     }
 }
