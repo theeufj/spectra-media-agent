@@ -53,6 +53,11 @@ final readonly class FollowUpTasks
                 'status' => $expired ? 'expired' : $existing->status,
                 'finished_at' => $existing->finished_at?->toIso8601ZuluString(),
                 'result' => $existing->result,
+                ...($existing->relationLoaded('linkedActions') ? ['live_actions' => $existing->getRelation('linkedActions')
+                    ->where('requested_by', $run->requested_by)->take(10)->map(fn ($row) => [
+                        'channel' => $row->channel, 'status' => $row->status,
+                        'finished_at' => $row->finished_at?->toIso8601ZuluString(),
+                    ])->values()->all()] : []),
             ];
         }
 

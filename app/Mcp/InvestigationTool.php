@@ -135,7 +135,7 @@ final class InvestigationTool extends ConnectorTool
                 }
             }
             $result['follow_up_counts'] = array_count_values(array_column(array_column($brief['priorities'], 'follow_up'), 'status'));
-            $result['follow_up_guidance'] = 'Only the signed-in owner can select and approve tasks at owner_review_url. Share the link when asked to act. After approval, recheck this investigation. Follow-up results are checks or drafts, never live changes. Explain any needs_input results.';
+            $result['follow_up_guidance'] = 'Only the signed-in owner can select and approve tasks at owner_review_url. Share the link when asked to act. After approval, recheck this investigation. Follow-ups are checks or drafts. Only live_actions shows separate owner-approved operations. An unconfirmed operation requires manual verification. Explain any needs_input results.';
         }
         if ($brief['status'] === 'running' || $pending) {
             $result['next_call'] = [

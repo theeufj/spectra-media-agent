@@ -7,6 +7,7 @@ use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Models\MarketingExecution;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Mcp\AgentReader;
 use App\Services\AgentWork\Outcomes\ActionPlan;
@@ -36,6 +37,14 @@ final readonly class InvestigationReports
             ? AgentFollowUp::forCustomer($business)->whereIn('agent_work_item_id', $items->pluck('id'))
                 ->get()->keyBy(fn ($task) => $task->agent_work_item_id.':'.$task->step)
             : collect();
+        // Expose only the outcome of an explicitly linked action, never a preview, audience or account ID.
+        if ($receipts->isNotEmpty()) {
+            $actions = MarketingExecution::forCustomer($business)->whereIn('follow_up_uuid', $receipts->pluck('uuid'))
+                ->whereNotNull('approved_at')->latest('id')->get(['follow_up_uuid', 'requested_by', 'channel', 'status', 'finished_at'])->groupBy('follow_up_uuid');
+            foreach ($receipts as $receipt) {
+                $receipt->setRelation('linkedActions', $actions->get($receipt->uuid, collect()));
+            }
+        }
         $result = [];
         foreach ($investigations as $run) {
             $tasks = $reports = [];

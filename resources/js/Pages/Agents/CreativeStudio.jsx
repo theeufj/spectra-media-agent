@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Head, Link, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
-    ArrowLeftIcon, ArrowUpTrayIcon, BookOpenIcon, DocumentTextIcon, SparklesIcon, XMarkIcon,
+    ArrowLeftIcon, ArrowUpTrayIcon, BookOpenIcon, CalendarDaysIcon, DocumentTextIcon, SparklesIcon, XMarkIcon,
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
@@ -83,7 +83,7 @@ function Composer({ form, submit, reference, formats, brand, modelLabel, quota, 
     </form>;
 }
 
-export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, brand, suggestions, formats, assets, quota, copy, urls, modelLabel }) {
+export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, contentUrl, brand, suggestions, formats, assets, quota, copy, urls, modelLabel }) {
     const { flash = {}, errors = {} } = usePage().props;
     const [dialog, setDialog] = useState(null);
     const [selectedId, setSelected] = useState(assets[0]?.uuid);
@@ -140,6 +140,7 @@ export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, b
                     <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Creative Studio</h1>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {contentUrl && <Link className={BUTTON} href={contentUrl}><CalendarDaysIcon className="h-4 w-4" />Content Studio</Link>}
                     {knowledgeUrl && <Link className={BUTTON} href={knowledgeUrl}><BookOpenIcon className="h-4 w-4" />Business Knowledge</Link>}
                     <button className={BUTTON} onClick={() => setDialog('brand')}>
                         <span className="h-4 w-4 rounded-full border border-black/10" style={{ backgroundColor: brand.colour }} />Brand kit

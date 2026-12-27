@@ -1,0 +1,191 @@
+import { useState } from 'react';
+import { Head, Link, useForm, usePoll } from '@inertiajs/react';
+import { ArrowLeftIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
+import AgentLayout from '@/Layouts/AgentLayout';
+import { BUTTON, Errors, LINK } from '@/Components/CreativeStudio/StudioControls';
+
+const BOX = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7';
+const LABEL = 'block space-y-2 font-semibold text-slate-800';
+const FIELD = 'block w-full rounded-lg border-stone-300 text-base font-normal focus:border-brand-dark focus:ring-brand-dark';
+const PRIMARY = 'rounded-lg bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker disabled:cursor-not-allowed disabled:opacity-50';
+const PROMPTS = {
+    google_ads: 'Only the selected campaign status can change. Enabling it can start spending immediately at its existing budget.',
+    wordpress: 'Enter only the fields you want to change on the published page. The theme controls where the excerpt appears.',
+    facebook: 'The text will appear publicly on the selected Facebook Page. Use plain text without links.',
+    mailchimp: 'Enter an existing regular Mailchimp draft ID. Sending reaches the approved subscribed audience immediately and cannot be undone.',
+};
+const ACTIONS = { google_ads: 'Apply campaign change', wordpress: 'Update published page', facebook: 'Publish post', mailchimp: 'Send email' };
+const STATUS = {
+    review: 'Awaiting your approval', queued: 'Queued', running: 'Verifying provider response', succeeded: 'Verified',
+    cancelled: 'Cancelled', expired: 'Expired before execution', blocked: 'Blocked before execution',
+    unconfirmed: 'Outcome unknown. Check the provider before any further action.',
+    confirmed_applied: 'Confirmed by operator · applied', confirmed_absent: 'Confirmed by operator · no change',
+};
+const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function Updates() {
+    usePoll(5000, { only: ['history', 'channels'] });
+    return null;
+}
+
+// Suggestions are editable starting points. Never fill a recipient, budget or activation choice.
+function DraftOptions({ context, channel, input, choose }) {
+    if (context?.status !== 'completed') return null;
+    const options = [];
+    for (const line of context.result?.evidence || []) {
+        if (channel === 'wordpress' && context.step === 'search_snippet') {
+            const copy = line.match(/^Draft (title|description) — (.+)$/u);
+            if (copy) options.push([copy[1] === 'title' ? 'title' : 'excerpt', copy[2]]);
+        }
+        if (channel === 'facebook' && context.step === 'test_headlines') {
+            const copy = line.match(/^[AB] \(Headline \d+\) “(.+)”$/u);
+            if (copy) options.push(['message', copy[1]]);
+        }
+    }
+    if (!options.length) return null;
+    return <div className="space-y-3 rounded-xl bg-stone-50 p-4">
+        <h3 className="font-semibold">Start with your agent’s draft</h3>
+        {options.map(([key, text], index) => <div key={index} className="space-y-1">
+            <p>{text}</p>
+            <button className={LINK} type="button" disabled={input[key] === text} onClick={() => choose(key, text)}>
+                {key === 'message' ? 'Use as post ' + (index + 1) : key === 'title' ? 'Use as page title' : 'Use as excerpt'}
+            </button>
+        </div>)}
+    </div>;
+}
+
+function Preview({ channels, previewUrl, context }) {
+    const [channel, select] = useState(Object.keys(channels)[0]);
+    const form = useForm({ input: {} });
+    const { input } = form.data;
+    const field = key => ({
+        value: input[key] ?? '',
+        onChange: event => form.setData('input', { ...input, [key]: event.target.value }),
+    });
+    const submit = event => {
+        event.preventDefault();
+        if (form.processing) return;
+        const values = Object.fromEntries(Object.entries(input).filter(([, v]) => v.trim() !== ''));
+        form.transform(() => ({ channel, input: values, task: context?.uuid ?? null }));
+        form.post(previewUrl, {
+            onSuccess: ({ props }) => {
+                form.reset();
+                const review = props.history?.find(item => item.channel === channel && item.status === 'review');
+                if (review) requestAnimationFrame(() => {
+                    const target = document.getElementById('review-' + review.uuid);
+                    target?.focus({ preventScroll: true });
+                    target?.scrollIntoView?.({ block: 'start' });
+                });
+            },
+        });
+    };
+    return <form className={BOX + ' space-y-5'} onSubmit={submit}>
+        <h2 className="text-xl font-semibold">Prepare a change</h2>
+        <fieldset disabled={form.processing} className="space-y-4">
+            <label className={LABEL}>Destination
+                <select className={FIELD} value={channel} onChange={event => {
+                    select(event.target.value);
+                    form.reset();
+                    form.clearErrors();
+                }}>{Object.entries(channels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select>
+            </label>
+            <p className="leading-6 text-slate-600">{PROMPTS[channel]}</p>
+            <DraftOptions context={context} channel={channel} input={input} choose={(key, value) => form.setData('input', { ...input, [key]: value })} />
+            {channel === 'google_ads' && <>
+                <label className={LABEL}>Campaign change
+                    <select className={FIELD} required value={input.status || ''} onChange={event => form.setData('input', { status: event.target.value })}>
+                        <option value="">Select a change</option><option value="PAUSED">Pause</option><option value="ENABLED">Enable</option>
+                    </select>
+                </label>
+                {input.status === 'ENABLED' && <>
+                    <label className={LABEL}>Maximum acceptable average daily budget in the account currency
+                        <input className={FIELD} inputMode="decimal" required {...field('max_daily_budget')} />
+                    </label>
+                    <p className="text-sm text-amber-900">This only checks the current budget setting. Individual days can cost more.</p>
+                </>}
+            </>}
+            {channel === 'facebook' && <label className={LABEL}>Post text
+                <textarea rows={5} className={FIELD} required maxLength={2000} {...field('message')} />
+            </label>}
+            {channel === 'mailchimp' && <label className={LABEL}>Mailchimp campaign ID
+                <input className={FIELD} required maxLength={32} {...field('campaign_id')} />
+            </label>}
+            {channel === 'wordpress' && <>
+                <label className={LABEL}>New page title
+                    <input className={FIELD} required={!input.excerpt} maxLength={160} {...field('title')} />
+                </label>
+                <label className={LABEL}>New excerpt
+                    <textarea rows={3} className={FIELD} required={!input.title} maxLength={500} {...field('excerpt')} />
+                </label>
+            </>}
+        </fieldset>
+        <Errors errors={form.errors} />
+        <button className={BUTTON} disabled={form.processing} type="submit">{form.processing ? 'Checking destination…' : 'Preview only'}</button>
+    </form>;
+}
+
+function Operation({ item }) {
+    const form = useForm({ confirm: false });
+    const review = item.status === 'review';
+    function decide(decision) {
+        if (form.processing || (decision === 'approve' && !form.data.confirm)) return;
+        form.transform(({ confirm }) => ({ decision, confirm }));
+        form.post(item.url, { preserveScroll: true });
+    }
+    return <article tabIndex={-1} id={'review-' + item.uuid} className={BOX + ' scroll-mt-8 space-y-4'}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-lg font-semibold">{item.label}</h3>
+            <p className={'text-sm font-semibold ' + (item.status === 'succeeded' ? 'text-emerald-800' : 'text-amber-900')}>{STATUS[item.status]}</p>
+        </div>
+        <p className="text-sm text-slate-600">{date(item.created_at)}{item.linked && ' · Linked to an investigation'}</p>
+        <details open={review}>
+            <summary className="cursor-pointer font-semibold">Exact change</summary>
+            <dl className="divide-y divide-stone-100">{Object.entries(item.preview).map(([key, value]) =>
+                <div key={key} className="py-3">
+                    <dt className="text-sm font-semibold text-slate-600">{key}</dt>
+                    <dd dir="auto" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words">{value}</dd>
+                </div>)}</dl>
+        </details>
+        {item.receipt && <div className="break-words"><p>{item.receipt.summary}</p><p className="text-sm text-slate-600">{item.receipt.reference}</p></div>}
+        {review && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <p className="mb-3 text-sm">Approval expires {date(item.expires_at)}. Confirm the exact destination, content, permissions and impact above.</p>
+            <label className="flex cursor-pointer items-start gap-3 font-semibold">
+                <input type="checkbox" checked={form.data.confirm} onChange={e => form.setData('confirm', e.target.checked)}
+                    className="mt-1 rounded border-amber-400 text-brand-dark focus:ring-brand-dark" />
+                I authorise this exact live action now.
+            </label>
+        </div>}
+        <Errors errors={form.errors} />
+        {(review || item.status === 'queued') && <div className="flex flex-wrap gap-3">
+            <button type="button" className={BUTTON} disabled={form.processing} onClick={() => decide('cancel')}>Cancel</button>
+            {review && <button type="button" className={PRIMARY} disabled={form.processing || !form.data.confirm} onClick={() => decide('approve')}>{ACTIONS[item.channel]}</button>}
+        </div>}
+    </article>;
+}
+
+export default function Execution({ business, channels, context, previewUrl, workspaceUrl, history }) {
+    return <AgentLayout businessUuid={business.uuid}>
+        <Head title={'Live actions · ' + business.name} />
+        <div className="mx-auto max-w-3xl space-y-6 break-words">
+            <Link href={context?.source || workspaceUrl} className={LINK + ' inline-flex items-center gap-2'}><ArrowLeftIcon className="h-4 w-4" />{context ? 'Investigation' : business.name}</Link>
+            <h1 className="text-4xl font-bold tracking-tight">Live actions</h1>
+            <p className="flex items-start gap-3 leading-7 text-slate-600"><ShieldCheckIcon className="mt-1 h-5 w-5 shrink-0" />
+                Preview changes for {business.name}. Only your separate approval here can send, publish or change a live account.</p>
+            {context && <div className={BOX}>
+                <h2 className="font-semibold">{context.title}</h2>
+                {context.result && <div className="mt-2 space-y-2 leading-6 text-slate-700">
+                    <p>{context.result.summary}</p>
+                    <p>{context.result.next_step}</p>
+                </div>}
+                {context.status === 'needs_input' && <p className="mt-2 text-amber-900">Resolve the missing evidence before making any live decision.</p>}
+                <p className="mt-2 text-sm text-slate-600">After approval, the original AI connection can read this action’s channel and status.</p>
+            </div>}
+            {history.some(item => ['running','queued'].includes(item.status)) && <Updates />}
+            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid])} channels={channels} previewUrl={previewUrl} context={context} />
+                : <p>No eligible destination is connected. Contact SiteToSpend to set up a verified destination.</p>}
+            <h2 className="text-2xl font-semibold">Your reviews and results</h2>
+            {!history.length && <p className="text-slate-600">Preview a change to see its full details here.</p>}
+            {history.map(item => <Operation key={item.uuid} item={item} />)}
+        </div>
+    </AgentLayout>;
+}
