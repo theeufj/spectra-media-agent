@@ -23,7 +23,7 @@ final readonly class CreativeFollowUp
 
     public function __construct(private CreativeKnowledge $knowledge, private AdCopyFeeScopeValidator $fees, private AgentTools $tools) {}
 
-    public function describe(string $role, string $key): ?string
+    public static function describe(string $role, string $key): ?string
     {
         if ($role !== 'ad_creative_producer') {
             return null;
@@ -36,9 +36,9 @@ final readonly class CreativeFollowUp
         };
     }
 
-    public function run(AgentHire $hire, AgentWorkItem $item, string $key, array $report): array
+    public function run(AgentHire $hire, AgentWorkItem $item, string $key, array $report, array $automation = []): array
     {
-        if (! $this->describe($hire->role, $key) || $item->action !== 'draft' || $item->target !== ($hire->settings['url'] ?? null)) {
+        if (! self::describe($hire->role, $key) || $item->action !== 'draft' || $item->target !== ($hire->settings['url'] ?? null)) {
             throw new \InvalidArgumentException('This task needs a matching creative draft.');
         }
 
@@ -58,7 +58,7 @@ final readonly class CreativeFollowUp
             }
         }
 
-        if ($key === 'test_headlines') {
+        if ($key === 'test_headlines' && ! $automation) {
             return $this->experiment($headlines);
         }
         $brief = $hire->settings['brief'] ?? null;
@@ -69,15 +69,29 @@ final readonly class CreativeFollowUp
             $brief = $grant && $grant->id === ($hire->settings['tool_ids']['brief'] ?? null)
                 ? ($grant->credentials['brief'] ?? null) : null;
         }
-        if (! $headlines || ! $descriptions || ! is_string($brief) || trim($brief) === '') {
+        if (! $headlines || ($key === 'review_draft' && ! $descriptions) || ! is_string($brief) || trim($brief) === '') {
             return $this->blocked('The original copy or approved brief is incomplete.', 'Provide the brief and run a new draft.');
         }
 
         try {
             // Local mode checks current rate terms without embeddings or text generation.
             $rate = $this->knowledge->forTask($hire, $brief, local: true)['rate'];
+            if ($key === 'test_headlines') {
+                // Each arm must stand on its own. Surrounding evidence cannot supply required wording.
+                $eligible = array_filter($headlines, fn ($text) => BrandRules::allows($text, $automation));
+                if (count($eligible) < 2 && $eligible !== $headlines) {
+                    return $this->blocked('Too few headlines meet the plan’s brand rules.', 'Review the blocked and required phrases before drafting again.');
+                }
+                $this->knowledge->checkFigures(['headlines' => $eligible, 'descriptions' => [], 'directions' => []], $brief, $rate);
+
+                return $this->experiment($eligible);
+            }
         } catch (WorkUnavailable) {
             return $this->blocked('The current rate and brief could not be reconciled.', 'Review the offer, price and terms before drafting again.');
+        }
+        $copy = $headlines + $descriptions;
+        if (! BrandRules::allows(implode("\n", $copy), $automation)) {
+            return $this->blocked('The draft did not meet the plan’s brand rules.', 'Review the blocked and required phrases before drafting again.');
         }
         try {
             MonitorSettings::validate(['monitor' => true, 'url' => $item->target], 'seo_auditor');
@@ -92,7 +106,6 @@ final readonly class CreativeFollowUp
         $body = $page->filter('body')->text('');
         $controls = implode(' ', $page->filter('body a[href], body button, body [role="button"]')
             ->filter(':not([disabled]):not([aria-disabled="true"])')->each(fn ($node) => $node->text('')));
-        $copy = $headlines + $descriptions;
         $issues = [];
         foreach (['brief' => $brief, 'page' => $body] as $source => $text) {
             $gaps = [];

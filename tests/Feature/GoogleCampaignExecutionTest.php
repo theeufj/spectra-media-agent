@@ -153,6 +153,23 @@ final class GoogleCampaignExecutionTest extends TestCase
         self::assertCount(1, $this->writes);
     }
 
+    public function test_standing_permission_can_be_withdrawn_during_the_last_google_read(): void
+    {
+        $enabled = $this->row(CampaignStatus::ENABLED);
+        $this->rows = [$enabled, $enabled];
+        $payload = $this->channel->prepare($this->business, self::BINDING, ['status' => 'PAUSED'])['payload'];
+        $checked = false;
+        $this->blocked(function () use ($payload, &$checked) {
+            $this->channel->execute($this->business, self::BINDING, $payload, function () use (&$checked) {
+                self::assertSame([], $this->rows);
+                $checked = true;
+                throw new ExecutionBlocked('The plan was paused.');
+            });
+        });
+        self::assertTrue($checked);
+        self::assertSame([], $this->writes);
+    }
+
     public function test_unsafe_or_incomplete_approvals_cannot_start_spend(): void
     {
         foreach ([null, '', '0', '-20', '5e1', '50.001', 50.0, '49.99'] as $bad) {

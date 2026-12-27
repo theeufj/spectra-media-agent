@@ -49,16 +49,21 @@ final readonly class PageFollowUp
         private CompetitorAnalyst $competitor,
     ) {}
 
-    public function describe(string $role, string $key): ?string
+    public static function keys(string $role): array
+    {
+        return array_keys(self::TASKS[$role] ?? []);
+    }
+
+    public static function describe(string $role, string $key): ?string
     {
         return self::TASKS[$role][$key] ?? null;
     }
 
-    public function run(AgentHire $hire, AgentWorkItem $item, string $key, array $report): array
+    public function run(AgentHire $hire, AgentWorkItem $item, string $key, array $report, array $automation = []): array
     {
         $url = $hire->settings['url'] ?? '';
         $rival = $hire->role === 'competitor_analyst' ? ($hire->settings['competitor_url'] ?? '') : null;
-        if (! $this->describe($hire->role, $key) || self::ACTIONS[$hire->role] !== $item->action
+        if (! self::describe($hire->role, $key) || self::ACTIONS[$hire->role] !== $item->action
             || $item->customer_id !== $hire->customer_id || $item->agent_hire_id !== $hire->id
             || $item->scope_version !== $hire->scope_version || $hire->status !== 'active'
             || $item->target !== ($rival === null ? $url : $url.' vs '.$rival)) {
@@ -73,7 +78,7 @@ final readonly class PageFollowUp
 
             return match ($hire->role) {
                 'tag_manager' => $this->tracking($hire, $url),
-                'seo_auditor' => $this->search($hire, $item, $url, $key),
+                'seo_auditor' => $this->search($hire, $item, $url, $key, $automation),
                 'competitor_analyst' => $this->compare($url, $rival, $report),
                 default => throw new \LogicException('Unsupported page role.'),
             };
@@ -157,7 +162,7 @@ final readonly class PageFollowUp
         return "{$label} check {$match} {$subject}.".(in_array('tag_duplicates', $codes, true) ? ' Repeated script IDs found.' : '');
     }
 
-    private function search(AgentHire $hire, AgentWorkItem $item, string $url, string $key): array
+    private function search(AgentHire $hire, AgentWorkItem $item, string $url, string $key, array $automation): array
     {
         $page = PublicPage::fetch($url);
         $doc = $page->readableDocument();
@@ -202,6 +207,10 @@ final readonly class PageFollowUp
         }
 
         $title = $brand && ! Str::contains($heading, $brand, true) && mb_strlen($heading.' | '.$brand) <= 65 ? $heading.' | '.$brand : $heading;
+        if (! BrandRules::allows($title."\n".$lead, $automation)) {
+            return $this->result(false, 'The proposed search snippet did not meet the plan’s brand rules.', $evidence,
+                'Review the page heading and introduction against the required and blocked phrases before drafting again.');
+        }
         $evidence[] = 'Draft title — '.$title;
         $evidence[] = 'Draft description — '.$lead;
 

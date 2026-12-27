@@ -22,7 +22,8 @@ final class RunMarketingPlan implements ShouldQueue
     {
         MarketingPlan::where('status', 'active')->where(fn ($q) => $q->where('next_at', '<=', now())
             ->orWhereHas('runs', fn ($runs) => $runs->whereColumn('agent_investigations.plan_revision', 'marketing_plans.revision')
-                ->whereColumn('agent_investigations.customer_id', 'marketing_plans.customer_id')->whereNull('content_results')))
+                ->whereColumn('agent_investigations.customer_id', 'marketing_plans.customer_id')
+                ->where(fn ($run) => $run->whereNull('content_results')->orWhere('automation_status', 'waiting'))))
             ->eachById(function (MarketingPlan $plan) {
                 try {
                     self::dispatch($plan->customer_id, $plan->id, $plan->revision);

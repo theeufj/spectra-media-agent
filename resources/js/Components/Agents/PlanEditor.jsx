@@ -5,6 +5,7 @@ import AgentSelection from '@/Components/AgentConnections/AgentSelection';
 import { Field, FIELD } from '@/Components/Forms';
 import { BUTTON, CHECKBOX, Errors, LINK } from '@/Components/CreativeStudio/StudioControls';
 import { ChannelIcon, PRIMARY } from '@/Components/ContentStudio/Controls';
+import { initialPermissions, PermissionEditor, permissionInput, restrictPermissions } from './PlanPermissions';
 
 export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const channels = { facebook: 'Facebook', instagram: 'Instagram', google_business_profile: 'Google Business Profile' };
@@ -36,16 +37,17 @@ function Promotions({ items, onChange }) {
     </fieldset>;
 }
 
-export default function PlanEditor({ business, agents, goals, plan, planUrl, replacementRevision, onClose }) {
+export default function PlanEditor({ business, agents, goals, plan, planUrl, budgetTarget, replacementRevision, onClose }) {
     const available = agents.filter(agent => agent.available && agent.ref);
     const options = available.map(agent => ({ uuid: agent.ref, name: agent.name, description: agent.task }));
     const previous = plan?.settings;
     // Never grant a revised assignment the consent given to its predecessor.
     const [data, setData] = useState(() => {
         const approved = available.filter(agent => !previous || previous.team.includes(agent.ref));
+        const { automation, budget_guard, ...saved } = previous ?? {};
         return {
             objective: '', period: 'monthly', goal: 'overview', weekday: 1, hour: 9, promotions: [],
-            ...previous, team: approved.map(agent => agent.ref),
+            ...saved, team: approved.map(agent => agent.ref),
             channels: previous?.channels.filter(channel => canDraft(channel, approved)) ?? [],
         };
     });
@@ -53,21 +55,25 @@ export default function PlanEditor({ business, agents, goals, plan, planUrl, rep
     const [errors, setErrors] = useState({});
     const update = patch => setData({ ...data, ...patch });
     const members = available.filter(agent => data.team.includes(agent.ref));
+    const [permissions, setPermissions] = useState(() => initialPermissions(previous, members, budgetTarget));
+    const selectTasks = permissions.automatic && !permissions.actions.length;
     const goal = goals.find(option => option.key === data.goal);
     const validTeam = members.length > 0 && members.length === data.team.length;
     const covered = goal && members.some(agent => goal.roles.includes(agent.role));
     const select = team => {
         const next = available.filter(agent => team.includes(agent.ref));
+        setPermissions(restrictPermissions(permissions, next, budgetTarget));
         update({ team, channels: data.channels.filter(channel => canDraft(channel, next)) });
     };
     const changed = plan?.access_changed || previous?.team.some(ref => !available.some(agent => agent.ref === ref));
     function submit(event) {
         event.preventDefault();
-        if (pending || !validTeam || !covered || !data.objective.trim()) return;
+        if (pending || !validTeam || !covered || !data.objective.trim() || selectTasks) return;
         setPending(true);
         setErrors({});
         router.post(planUrl, {
             ...data, revision: plan?.revision ?? replacementRevision ?? 0,
+            ...permissionInput(permissions),
             channels: data.channels.filter(channel => canDraft(channel, members)),
         }, { onSuccess: onClose, onError: setErrors, onFinish: () => setPending(false) });
     }
@@ -123,6 +129,7 @@ export default function PlanEditor({ business, agents, goals, plan, planUrl, rep
                         <Field id="margin" label="Margin (%)" type="number" inputMode="decimal" min="0" max="100" step="0.01"
                             value={data.margin_percent ?? ''} onChange={e => update({ margin_percent: e.target.value })} />
                     </div>
+                    <p className="text-slate-600">The monthly budget guides planning. It doesn’t authorise or limit ad spend.</p>
                     <Promotions items={data.promotions} onChange={promotions => update({ promotions })} />
                 </div>
             </details>
@@ -140,12 +147,13 @@ export default function PlanEditor({ business, agents, goals, plan, planUrl, rep
                     })}
                 </div>
             </fieldset>
+            <PermissionEditor members={members} value={permissions} target={budgetTarget} onChange={setPermissions} />
             <Errors errors={errors} />
             <div className="flex flex-wrap items-center gap-3 border-t border-stone-200 pt-4">
                 <p className="min-w-0 flex-1 basis-52 text-slate-600">{plan?.status === 'active'
                     ? 'Saving stops the current schedule and cancels outstanding plan checks. Review and activate the new draft to restart.' : 'Save a draft for review. No work starts yet.'}</p>
                 {plan && <button type="button" className={BUTTON} onClick={onClose}>Cancel</button>}
-                <button className={PRIMARY} disabled={!validTeam || !covered || !data.objective.trim()}>{pending ? 'Saving…' : 'Save and preview'}</button>
+                <button className={PRIMARY} disabled={!validTeam || !covered || !data.objective.trim() || selectTasks}>{pending ? 'Saving…' : 'Save and preview'}</button>
             </div>
         </fieldset>
     </form>;

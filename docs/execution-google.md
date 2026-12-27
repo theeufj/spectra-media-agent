@@ -16,7 +16,17 @@ printf '%s\n' '{"customer_id":"1234567890","campaign_id":"97531","currency":"AUD
 
 To revoke the destination, run `php artisan agents:execution-bind "$BUSINESS_UUID" google_ads --revoke`. Check any in-flight action in Google Ads. Revocation leaves the live campaign status unchanged.
 
-## Owner approval
+## Optional weekly pause
+
+The verified owner can also give a [recurring marketing plan](marketing-plans.md) standing permission to pause the bound campaign. Select an automatic Paid Media Manager, enable the pause, check the displayed advertiser, campaign and currency, and enter a positive **Pause above** amount. Confirm the permission separately when activating or resuming. Changing the destination requires a new review, even when rebinding the same campaign.
+
+Each weekly investigation checks the **configured average daily budget** directly through the MCC, including a weekly check brought forward by the owner. An enabled campaign set to AUD 50.000001 is paused at an approved threshold of AUD 50.00. Exactly AUD 50.00 stays unchanged. This is a weekly check of the setting. Actual charges can exceed the threshold and budget changes between checks can go undetected. No reporting total, missing metric, monthly planning figure or recommendation can authorise a pause. The plan cannot enable delivery, change a budget, or alter Microsoft Advertising.
+
+The plan history shows within-limit, already-paused, blocked or execution status. **Live actions** shows the campaign snapshot for a queued pause and the provider result. Conflicting actions and uncertain outcomes require review. A check or queued pause expires 15 minutes after its investigation starts. Pausing or editing the plan cancels unclaimed work. The worker rechecks permission after the last Google read. A write already sent can still finish.
+
+Deploy the migration, web app, scheduler and workers together before enabling any live pause. Before downgrading, pause these plans and allow in-flight actions to settle. The rollback migration cancels unclaimed automatic pauses before dropping their plan references. The log events “Marketing plan budget checked” and “Marketing plan budget check blocked” contain identifiers and status only.
+
+## One-off owner approval
 
 For a pause the only input is `{"status":"PAUSED"}`. For activation provide a positive ceiling in account currency, for example `{"status":"ENABLED","max_daily_budget":"50.00"}`. The service checks the Google Ads budget in integer micros without rounding. A budget of AUD 50.000001 fails a ceiling of AUD 50.00. A lower existing budget stays at that amount.
 
@@ -28,4 +38,4 @@ The adapter reads the advertiser, campaign and budget again immediately before a
 
 Google Ads reads and writes are separate operations. Avoid parallel edits. A timeout, unexpected response or conflicting readback leaves the result unconfirmed. Inspect the campaign and change history in Google Ads before reconciling the attempt. The adapter never retries the mutation or applies an automatic rollback.
 
-Run `vendor/bin/phpunit tests/Feature/GoogleCampaignExecutionTest.php` using a migrated local portal test database. Tests simulate the Google Ads SDK and cannot start live spending.
+Run `vendor/bin/phpunit tests/Feature/GoogleCampaignExecutionTest.php tests/Feature/PlanBudgetGuardTest.php` using a migrated local portal test database. Tests simulate the Google Ads SDK and cannot start live spending.

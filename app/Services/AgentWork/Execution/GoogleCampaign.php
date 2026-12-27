@@ -26,6 +26,8 @@ use Throwable;
 /** Only a status change on the single operator-bound, existing advertiser campaign. */
 final class GoogleCampaign implements ExecutionChannel
 {
+    public const ALREADY_PAUSED = 1;
+
     private const RPC = ['retrySettings' => ['retriesEnabled' => false, 'noRetriesRpcTimeoutMillis' => 12000]];
 
     public function prepare(Customer $business, array $binding, array $input): array
@@ -50,7 +52,7 @@ final class GoogleCampaign implements ExecutionChannel
         return compact('preview', 'payload');
     }
 
-    public function execute(Customer $business, array $binding, array $payload): array
+    public function execute(Customer $business, array $binding, array $payload, ?\Closure $beforeWrite = null): array
     {
         [$client, $current] = $this->preflight($business, $binding, is_array($payload['input'] ?? null) ? $payload['input'] : []);
         if ($payload !== $current) {
@@ -71,6 +73,11 @@ final class GoogleCampaign implements ExecutionChannel
             ]);
         } catch (Throwable) {
             throw new ExecutionBlocked('The Google Ads status update could not be prepared.');
+        }
+
+        // A standing instruction may be withdrawn during the remote preflight.
+        if ($beforeWrite) {
+            $beforeWrite();
         }
 
         // From this point a timeout or mismatch is an unknown outcome, never a safe retry.
@@ -125,7 +132,7 @@ final class GoogleCampaign implements ExecutionChannel
             throw new ExecutionBlocked('Could not verify the bound campaign in Google Ads.');
         }
         if ($state['status'] === $status) {
-            throw new ExecutionBlocked('The campaign already has this status.');
+            throw new ExecutionBlocked('The campaign already has this status.', $status === 'PAUSED' ? self::ALREADY_PAUSED : 0);
         }
         if (isset($maximum) && $state['micros'] > $maximum) {
             throw new ExecutionBlocked('The existing average daily budget exceeds the approved ceiling.');

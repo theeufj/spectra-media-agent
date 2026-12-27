@@ -6,8 +6,11 @@ use App\Models\AgentFollowUp;
 use App\Models\AgentInvestigation;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Marketing\DelegateFollowUps;
 use App\Services\AgentWork\Marketing\FollowUpTasks;
+use App\Services\AgentWork\Marketing\PlanFollowUps;
+use App\Services\AgentWork\Marketing\PlanPermissions;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\WorkUnavailable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -98,9 +101,11 @@ final class RunAgentFollowUp implements ShouldQueue
         $run = AgentInvestigation::forCustomer($business)->findOrFail($task->agent_investigation_id);
         $owner = User::findOrFail($task->approved_by);
         $delegate = app(DelegateFollowUps::class);
-        ['hires' => $hires, 'brief' => $brief] = $delegate->review($owner, $business, $run, true);
+        ['hires' => $hires, 'brief' => $brief, 'automation' => $rules] = $delegate->review($owner, $business, $run, true);
         $row = collect($brief['priorities'] ?? [])->firstWhere('follow_up.task_uuid', $task->uuid);
-        if (! $row || $row['status'] !== 'approved' || app(FollowUpTasks::class)->describe($row['role'], $task->step) !== $task->description) {
+        $tasks = app(FollowUpTasks::class);
+        if (! $row || ! in_array($row['status'], $task->automatic ? ['proposed', 'approved'] : ['approved'], true)
+            || $tasks->describe($row['role'], $task->step) !== $task->description) {
             return null;
         }
         $ref = $run->delegations[$row['role']];
@@ -120,9 +125,20 @@ final class RunAgentFollowUp implements ShouldQueue
                 ->get()->contains(fn ($event) => $event->evidence['revision'] > $task->plan_revision)) {
             return null;
         }
-        $report = $delegate->source($hire, $item);
+        if ($task->automatic) {
+            $work = app(AgentWork::class)->investigationAction($hire);
+            if (! $work || ! $run->marketing_plan_id || $run->automation_status !== 'processed'
+                || $run->agent_connection_id || $run->share_with_ai || ! $run->planned_for
+                || ! app(PlanPermissions::class)->allows($rules, $hire, $work, $task->step)
+                || ! PlanFollowUps::observed($item, $plan, $task->step)) {
+                return null;
+            }
+        }
+        $report = $tasks->source($hire, $item);
 
-        return $report ? [$hire, $item, $task->step, $report] : null;
+        $applyRules = $task->automatic || ! empty($rules['blocked_terms']) || ! empty($rules['required_terms']);
+
+        return $report ? [$hire, $item, $task->step, $report, $applyRules ? $rules : []] : null;
     }
 
     public function failed(?Throwable $exception): void

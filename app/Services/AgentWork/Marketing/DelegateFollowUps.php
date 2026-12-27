@@ -5,14 +5,11 @@ namespace App\Services\AgentWork\Marketing;
 use App\Jobs\RunAgentFollowUp;
 use App\Models\AgentConnection;
 use App\Models\AgentFollowUp;
-use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
-use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\MarketingPlan;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
-use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\Mcp\Connections;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use Illuminate\Support\Facades\DB;
@@ -26,9 +23,9 @@ final readonly class DelegateFollowUps
         private AgentTools $tools,
         private Connections $connections,
         private ActionPlans $plans,
-        private BusinessKnowledge $knowledge,
         private FollowUpTasks $tasks,
         private MarketingPlans $schedules,
+        private PlanPermissions $permissions,
     ) {}
 
     /** Reuse the same authorisation at review, approval, worker start and completion, and linked live actions. */
@@ -37,13 +34,15 @@ final readonly class DelegateFollowUps
         $this->tools->requireOwner($owner, $business);
         abort_unless($run->customer_id === $business->id && $run->requested_by === $owner->id, 404);
         $grant = null;
+        $automation = [];
         if ($run->marketing_plan_id !== null) {
             abort_if($run->agent_connection_id !== null, 404);
             $plan = MarketingPlan::forCustomer($business)->where('user_id', $owner->id)
                 ->where('status', 'active')->where('revision', $run->plan_revision)
                 ->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($run->marketing_plan_id);
             $selected = MarketingPlans::selected($this->schedules->roster($business, $lock), $plan->team);
-            abort_unless(MarketingPlans::matches($plan, $business, $selected), 404);
+            abort_unless($this->permissions->matches($plan, $business, $selected), 404);
+            $automation = $plan->settings['automation'] ?? [];
             $hires = collect($selected)->pluck('hire')->keyBy('uuid');
             foreach ($run->delegations as $role => $ref) {
                 if (! $ref['work_uuid']) {
@@ -68,7 +67,7 @@ final readonly class DelegateFollowUps
             $brief['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
         }
 
-        return compact('brief', 'grant', 'hires');
+        return compact('brief', 'grant', 'hires', 'automation');
     }
 
     public function approve(User $owner, Customer $customer, AgentInvestigation $run, array $selections): void
@@ -79,7 +78,7 @@ final readonly class DelegateFollowUps
 
             // A double-click (or a retry after a lost response) must never start work again.
             $existing = AgentFollowUp::forCustomer($business)->where('agent_investigation_id', $run->id)
-                ->whereIn('selection', $selections)->pluck('selection')->all();
+                ->where('automatic', false)->whereIn('selection', $selections)->pluck('selection')->all();
             $pending = array_diff($selections, $existing);
             if (! $pending) {
                 return;
@@ -113,7 +112,7 @@ final readonly class DelegateFollowUps
                     if (! in_array($id, $pending, true)) {
                         continue;
                     }
-                    if (! $this->source($hire, $item)) {
+                    if (! $this->tasks->source($hire, $item)) {
                         $this->outdated();
                     }
                     if ($row['status'] === 'proposed') {
@@ -122,13 +121,7 @@ final readonly class DelegateFollowUps
                     } elseif ($row['status'] !== 'approved') {
                         $this->outdated();
                     }
-                    $task = AgentFollowUp::create([
-                        'customer_id' => $business->id, 'agent_investigation_id' => $run->id,
-                        'agent_work_item_id' => $item->id, 'approved_by' => $owner->id, 'step' => $key,
-                        'selection' => $id, 'description' => $description, 'plan_revision' => $revision, 'status' => 'queued',
-                    ]);
-                    $item->record('follow_up_approved', $owner, ['task' => $task->uuid, 'step' => $key, 'investigation' => $run->uuid]);
-                    $approved[] = $task;
+                    $approved[] = $this->tasks->assign($owner, $run, $item, $revision, $key, $id, $description, automatic: false);
                 }
             }
             if (count($approved) !== count($pending)) {
@@ -143,16 +136,5 @@ final readonly class DelegateFollowUps
     private function outdated(): never
     {
         throw ValidationException::withMessages(['selections' => 'The report, permissions or recommendations changed. Review the current tasks and select again.']);
-    }
-
-    public function source(AgentHire $hire, AgentWorkItem $item): ?array
-    {
-        $plan = $this->plans->current($hire);
-        if (! $plan || $plan['stale'] || $plan['work_uuid'] !== $item->uuid) {
-            return null;
-        }
-        $report = $item->events()->forCustomer($hire->customer_id)->where('event', 'completed')->first()?->evidence;
-
-        return $report && $this->knowledge->current($hire, $report['knowledge_sources'] ?? []) ? $report : null;
     }
 }

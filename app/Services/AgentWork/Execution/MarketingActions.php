@@ -158,6 +158,9 @@ final readonly class MarketingActions
                 ! $action->payload || (! $approver && ! $action->approved_at)) {
                 throw new ExecutionBlocked('The destination or assignment changed. Cancel and preview again.');
             }
+            if ($action->budget_investigation_id !== null) {
+                app(PlanBudgetGuard::class)->authorise($business, $action);
+            }
 
             if ($action->content_post_id !== null) {
                 $post = ContentPost::forCustomer($business)->where('user_id', $owner->id)->findOrFail($action->content_post_id);
@@ -218,7 +221,10 @@ final readonly class MarketingActions
         }
         [$business,$destination,$action] = $context;
         try {
-            $receipt = $this->destinations->adapter($action->channel)->execute($business, $destination->binding, $action->payload);
+            $receipt = $action->budget_investigation_id !== null
+                ? app(GoogleCampaign::class)->execute($business, $destination->binding, $action->payload,
+                    fn () => app(PlanBudgetGuard::class)->beforeWrite($action))
+                : $this->destinations->adapter($action->channel)->execute($business, $destination->binding, $action->payload);
             if (! is_string($receipt['reference'] ?? null) || ! is_string($receipt['summary'] ?? null)) {
                 throw new \UnexpectedValueException;
             }

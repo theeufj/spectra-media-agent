@@ -120,6 +120,32 @@ final class MarketingPlanContentTest extends TestCase
         $this->assertSame('facebook', ContentPost::forCustomer($this->business)->sole()->channel);
     }
 
+    public function test_brand_rules_only_allow_the_exact_caption_for_each_channel(): void
+    {
+        $this->plan->settings = ['automation' => [
+            'blocked_terms' => ['guaranteed'], 'required_terms' => ['city bikes'],
+        ]] + $this->plan->settings;
+        $event = $this->draft->events()->where('event', 'completed')->sole();
+        $event->update(['evidence' => ['findings' => [
+            ['title' => 'Headline 1', 'detail' => 'City Bikes'],
+            ['title' => 'Description 1', 'detail' => 'Book bicycle repairs.'],
+            ['title' => 'Headline 2', 'detail' => 'City Bikes'],
+            ['title' => 'Description 2', 'detail' => 'Guaranteed bicycle repairs.'],
+        ]] + $event->evidence]);
+
+        // Instagram uses the second pair. Business Profile only uses the first description.
+        $statuses = $this->prepare();
+        $this->assertEquals(['facebook' => 'drafted', 'instagram' => 'brand_review', 'google_business_profile' => 'brand_review'], $statuses);
+        $this->run->update(['content_results' => $statuses]);
+        $this->assertSame($statuses, $this->prepare());
+        $post = ContentPost::forCustomer($this->business)->sole();
+        $this->assertSame('facebook', $post->channel);
+        $this->assertSame("City Bikes\n\nBook bicycle repairs.", $post->content['message']);
+        $this->assertNull($post->publish_at);
+        Queue::assertNotPushed(ExecuteMarketingAction::class);
+        Http::assertNothingSent();
+    }
+
     public function test_no_draft_when_unselected_paused_superseded_or_from_another_business(): void
     {
         $this->plan->settings = ['channels' => []];

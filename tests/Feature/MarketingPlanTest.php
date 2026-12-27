@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RunAgentFollowUp;
 use App\Jobs\RunAgentWork;
 use App\Jobs\RunMarketingPlan;
 use App\Jobs\Scheduled\DispatchAgentWork;
+use App\Models\AgentFollowUp;
 use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\ContentPost;
@@ -17,6 +19,7 @@ use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Marketing\MarketingPlans;
 use App\Services\AgentWork\Marketing\PlanCalendar;
+use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\WorkspaceInvitations;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -152,6 +155,242 @@ final class MarketingPlanTest extends TestCase
         Queue::fake();
         RunMarketingPlan::dispatchDue();
         Queue::assertNothingPushed();
+    }
+
+    private function permission(string $role, string $key): string
+    {
+        $agent = collect($this->props()['agents'])->firstWhere('role', $role);
+
+        return collect($agent['actions'])->firstWhere('key', $key)['id'];
+    }
+
+    private function automate(array $ids, int $limit = 5, array $settings = [], ?array $team = null): MarketingPlan
+    {
+        AgentWorkItem::forCustomer($this->business)->update(['status' => 'cancelled']);
+        $this->post($this->url, ['team' => $team ?? array_values($this->refs),
+            'automation' => ['actions' => $ids, 'max_follow_ups' => $limit] + $settings] + $this->input())->assertSessionHasNoErrors();
+        $this->post($this->url.'/activate', ['revision' => 1])->assertSessionHasErrors('approve_automatic');
+        $this->post($this->url.'/activate', ['revision' => 1, 'approve_automatic' => true])->assertSessionHasNoErrors();
+        $plan = MarketingPlan::forCustomer($this->business)->sole();
+        $this->travelTo($plan->next_at);
+        Queue::fake();
+        $this->tick($plan);
+        $this->assertSame('waiting', $plan->runs()->sole()->automation_status);
+
+        return $plan;
+    }
+
+    private function completeReport(string $role, array $metrics = [], array $warnings = [], array $copy = []): AgentWorkItem
+    {
+        $hire = $this->business->agentHires()->where('role', $role)->sole();
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        $work = app(AgentWork::class);
+        $attempt = $work->claim($this->business->id, $hire->id, $item->id);
+        $this->assertTrue($work->complete($attempt, fn () => [
+            'title' => 'Weekly check', 'summary' => 'Test period',
+            'metrics' => collect($metrics)->map(fn ($value, $label) => compact('label', 'value'))->values()->all(),
+            'findings' => [
+                ...array_map(fn ($title) => ['title' => $title, 'severity' => 'warning'], $warnings),
+                ...collect($copy)->map(fn ($detail, $title) => compact('title', 'detail') + ['severity' => 'info'])->values()->all(),
+            ],
+        ]));
+
+        return $item->refresh();
+    }
+
+    public function test_standing_orders_execute_seven_specialists_once_without_approving_implementation_or_writes(): void
+    {
+        $this->share('competitor', ['competitor_url' => 'https://8.8.8.8/shop']);
+        $this->share('events', ['events_csv' => "source,reference\nprovider,anonymous1\nwebsite,anonymous2"]);
+        $this->share('budget', ['daily_budget' => '100']);
+        $this->share('performance', ['performance_csv' => "date,spend,clicks,conversions\n2027-01-02,0.00,0,0"]);
+        $this->share('brief', ['brief' => 'Mobile bicycle repairs']);
+        $agents = collect($this->props()['agents']);
+        $this->assertCount(7, $agents->filter(fn ($agent) => $agent['actions']));
+        $plan = $this->automate($agents->pluck('actions')->flatten(1)->pluck('id')->all(), 20, [], $agents->pluck('ref')->all());
+        $this->completeReport('tag_manager', ['Tag IDs' => '0']);
+        $this->completeReport('conversion_manager', ['Missing website event' => '1', 'Website only' => '1']);
+        $this->completeReport('reporting_analyst', ['Google Ads activity' => 'No recorded activity']);
+        $this->completeReport('paid_media_manager', ['Spend' => '0.00']);
+        $this->completeReport('competitor_analyst', ['Changed signals' => '1']);
+        $this->completeReport('seo_auditor', [], ['Search description']);
+        $this->tick($plan);
+        Queue::assertNotPushed(RunAgentFollowUp::class);
+        $this->completeReport('ad_creative_producer', ['Headlines' => '2', 'Descriptions' => '1'], [], [
+            'Headline 1' => 'Mobile bicycle repairs', 'Headline 2' => 'Book bicycle repairs', 'Description 1' => 'Choose a time.',
+        ]);
+        RunMarketingPlan::dispatchDue();
+        Queue::assertPushed(RunMarketingPlan::class, 1);
+        $this->tick($plan);
+        $this->tick($plan);
+        $run = $plan->runs()->sole();
+        $this->assertSame('processed', $run->automation_status);
+        $this->assertSame(9, $run->automation_results['assigned']);
+        Queue::assertPushed(RunAgentFollowUp::class, 9);
+        $tasks = AgentFollowUp::forCustomer($this->business)->where('automatic', true)->get();
+        $this->assertCount(7, $tasks->pluck('agent_work_item_id')->unique());
+        config(['browsershot.renderer_url' => 'https://renderer.test', 'browsershot.renderer_token' => 'private']);
+        Http::fake([
+            'https://1.1.1.1/shop' => Http::response('<h1>Mobile bicycle repairs</h1><p>Choose a time.</p>'),
+            'https://8.8.8.8/shop' => Http::response('<h1>Rival</h1>'),
+            'https://renderer.test/render' => Http::response(['result' => '<body><h1>Mobile bicycle repairs</h1></body>']),
+        ]);
+        $this->app['auth']->forgetGuards();
+        foreach ($tasks as $task) {
+            $job = new RunAgentFollowUp($this->business->id, $task->id);
+            app()->call([$job, 'handle']);
+            app()->call([$job, 'handle']);
+            $this->assertContains($task->refresh()->status, ['completed', 'needs_input'], $task->step);
+            $this->assertNotEmpty($task->result['summary']);
+            $item = AgentWorkItem::findOrFail($task->agent_work_item_id);
+            $this->assertSame(1, $item->events()->where('event', 'follow_up_running')->where('evidence->step', $task->step)->count());
+            $this->assertSame(1, ActionPlans::snapshot($item)['revision']);
+        }
+        $this->actingAs($this->owner);
+        $view = $this->props()['plan'];
+        $this->assertSame(9, $view['runs'][0]['automation']['assigned']);
+        $this->assertCount(9, array_filter($view['queue'], fn ($row) => $row['automatic']));
+        $this->assertSame(0, $view['summary']['awaiting']);
+        $this->assertSame(0, ContentPost::count());
+        $this->assertSame(0, MarketingExecution::count());
+        Queue::fake();
+        RunMarketingPlan::dispatchDue();
+        Queue::assertNothingPushed();
+    }
+
+    public function test_two_weeks_delegate_once_per_new_observation_and_reject_a_racing_manual_approval(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet')], team: [$this->refs['seo_auditor']]);
+        Http::fake(['https://1.1.1.1/shop' => Http::response('<h1>Mobile bicycle repairs</h1><p>Choose a time.</p>')]);
+        for ($week = 1; $week <= 2; $week++) {
+            if ($week === 2) {
+                $this->travelTo($plan->refresh()->next_at);
+                $this->tick($plan);
+            }
+            $item = $this->completeReport('seo_auditor', [], ['Search description']);
+            $url = $this->props()['plan']['runs'][0]['review_url'];
+            $steps = $this->get($url)->assertOk()->viewData('page')['props']['brief']['priorities'];
+            $selection = collect($steps)->firstWhere('role', 'seo_auditor')['follow_up']['selection'];
+            $this->app['auth']->forgetGuards();
+            $this->tick($plan);
+            $this->tick($plan);
+            $task = AgentFollowUp::where('agent_work_item_id', $item->id)->sole();
+            $this->assertTrue($task->automatic);
+            $this->actingAs($this->owner)->post($url, ['selections' => [$selection]])->assertSessionHasErrors('selections');
+            app()->call([new RunAgentFollowUp($this->business->id, $task->id), 'handle']);
+            $this->assertSame('completed', $task->refresh()->status);
+            $this->assertSame(0, $item->events()->where('event', 'plan_reviewed')->count());
+        }
+        Queue::assertPushed(RunAgentFollowUp::class, 2);
+        $this->assertSame(2, $plan->runs()->where('automation_status', 'processed')->count());
+    }
+
+    public function test_missing_imports_never_trigger_a_check_even_with_an_eligible_recommendation(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet')], team: [$this->refs['seo_auditor']]);
+        $this->completeReport('seo_auditor', [], ['Search description', 'Could not read Search Console']);
+        $this->tick($plan);
+        $this->assertSame(1, $this->props()['plan']['runs'][0]['incomplete']);
+        $this->assertSame(0, $plan->runs()->sole()->automation_results['assigned']);
+        Queue::assertNotPushed(RunAgentFollowUp::class);
+    }
+
+    public function test_expired_investigations_do_not_delegate_after_scheduler_downtime(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet')], team: [$this->refs['seo_auditor']]);
+        $this->completeReport('seo_auditor', [], ['Search description']);
+        $this->travel(1)->day();
+        $this->tick($plan);
+        $this->assertSame('expired', $plan->runs()->sole()->automation_status);
+        Queue::assertNotPushed(RunAgentFollowUp::class);
+    }
+
+    public function test_a_revoked_permission_stops_queued_work_before_the_next_scheduled_check(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet')], team: [$this->refs['seo_auditor']]);
+        $this->completeReport('seo_auditor', [], ['Search description']);
+        $this->tick($plan);
+        $task = AgentFollowUp::sole();
+        $this->business->agentHires()->where('role', 'seo_auditor')->sole()->rules()->update(['mode' => 'approval']);
+        app()->call([new RunAgentFollowUp($this->business->id, $task->id), 'handle']);
+        $this->assertSame('cancelled', $task->refresh()->status);
+        $this->assertNull($task->result);
+        Http::assertNothingSent();
+        $this->tick($plan);
+        $this->assertSame('blocked', $plan->refresh()->status);
+    }
+
+    public function test_owner_can_limit_the_priority_batch_then_choose_the_rest_manually(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet'), $this->permission('tag_manager', 'check_installation')], 1, ['blocked_terms' => ['express']]);
+        $this->completeReport('seo_auditor', [], ['Search description']);
+        $this->completeReport('tag_manager', ['Tag IDs' => '0']);
+        $this->tick($plan);
+        $task = AgentFollowUp::sole();
+        $this->assertSame('check_installation', $task->step);
+        $this->assertTrue($task->automatic);
+        $props = $this->props()['plan'];
+        $this->assertSame(1, $props['summary']['awaiting']);
+        $queued = collect($props['queue'])->firstWhere('status', 'awaiting_approval');
+        $this->assertStringContainsString('limit', $queued['reason']);
+        $review = $props['runs'][0]['review_url'];
+        $steps = $this->get($review)->viewData('page')['props']['brief']['priorities'];
+        $manual = collect($steps)->firstWhere('role', 'seo_auditor')['follow_up'];
+        $this->post($review, ['selections' => [$manual['selection']]])->assertSessionHasNoErrors();
+        $this->tick($plan);
+        Queue::assertPushed(RunAgentFollowUp::class, 2);
+        $manualTask = AgentFollowUp::where('automatic', false)->sole();
+        $this->assertSame('search_snippet', $manualTask->step);
+        Http::fake(['https://1.1.1.1/shop' => Http::response('<h1>Express bicycle repairs</h1><p>Choose a time.</p>')]);
+        app()->call([new RunAgentFollowUp($this->business->id, $manualTask->id), 'handle']);
+        $this->assertSame('needs_input', $manualTask->refresh()->status);
+        $this->assertStringContainsString('brand', $manualTask->result['summary']);
+        $this->assertStringNotContainsString('Express bicycle', json_encode($manualTask->result));
+    }
+
+    public function test_ineligible_or_unselected_tasks_and_conflicting_brand_rules_fail_closed(): void
+    {
+        $id = $this->permission('seo_auditor', 'search_snippet');
+        $this->post($this->url, ['automation' => ['actions' => [$id]], 'team' => [$this->refs['tag_manager']]] + $this->input())
+            ->assertSessionHasErrors('automation');
+        foreach ([
+            ['actions' => [str_repeat('0', 64)]], ['actions' => [$id], 'publish' => true],
+            ['actions' => [$id], 'max_follow_ups' => 0], ['actions' => [$id], 'max_follow_ups' => 21],
+            ['blocked_terms' => ['FREE'], 'required_terms' => ['free trial']],
+        ] as $settings) {
+            $this->post($this->url, ['automation' => $settings] + $this->input())->assertSessionHasErrors();
+        }
+        $this->business->agentHires()->where('role', 'seo_auditor')->sole()->rules()->update(['mode' => 'approval']);
+        $this->post($this->url, ['automation' => ['actions' => [$id]]] + $this->input())->assertSessionHasErrors('automation');
+        $this->assertSame(0, MarketingPlan::count());
+    }
+
+    public function test_job_rechecks_the_exact_standing_permission_and_withholds_blocked_copy(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet')], 1, ['blocked_terms' => ['express']], [$this->refs['seo_auditor']]);
+        $this->completeReport('seo_auditor', [], ['Search description']);
+        $this->tick($plan);
+        Http::fake(['https://1.1.1.1/shop' => Http::response('<h1>Express bicycle repairs</h1><p>Choose a time.</p>')]);
+        $task = AgentFollowUp::sole();
+        app()->call([new RunAgentFollowUp($this->business->id, $task->id), 'handle']);
+        $this->assertSame('needs_input', $task->refresh()->status);
+        $this->assertSame(1, $this->props()['plan']['summary']['attention']);
+        $this->assertStringContainsString('brand', $task->result['summary']);
+        $this->assertStringNotContainsString('Express bicycle', json_encode($task->result));
+    }
+
+    public function test_pausing_revokes_queued_authority_and_resuming_requires_confirmation(): void
+    {
+        $plan = $this->automate([$this->permission('seo_auditor', 'search_snippet')], team: [$this->refs['seo_auditor']]);
+        $this->completeReport('seo_auditor', [], ['Search description']);
+        $this->tick($plan);
+        $task = AgentFollowUp::sole();
+        $this->post($this->url.'/pause', ['revision' => 2])->assertSessionHasNoErrors();
+        $this->post($this->url.'/activate', ['revision' => 3])->assertSessionHasErrors('approve_automatic');
+        $this->post($this->url.'/activate', ['revision' => 3, 'approve_automatic' => true])->assertSessionHasNoErrors();
+        app()->call([new RunAgentFollowUp($this->business->id, $task->id), 'handle']);
+        $this->assertSame('cancelled', $task->refresh()->status);
+        Http::assertNothingSent();
     }
 
     public function test_draft_is_inert_encrypted_and_requires_review_of_exact_team_and_revision(): void
