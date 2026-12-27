@@ -41,9 +41,7 @@ final class CreativeStudioController extends Controller
         $brand['logoUrl'] = $brand['logo_ref'] ? route('agents.studio.logo', [$customer, 'v' => substr(hash('sha256', $brand['logo_ref']), 0, 12)]) : null;
         unset($brand['logo_ref']);
         $assets = StudioAsset::forCustomer($customer)->where('agent_hire_id', $hire->id);
-        // Recover even if a worker was killed without its failed() callback.
-        (clone $assets)->whereIn('status', ['queued', 'running'])->where('updated_at', '<', now()->subMinutes(15))
-            ->update(['status' => 'failed', 'error' => 'The request timed out. Please try again.']);
+        $this->studio->expireStalled($hire);
 
         Inertia::encryptHistory();
 
@@ -60,6 +58,7 @@ final class CreativeStudioController extends Controller
             'quota' => fn () => $this->studio->quota($customer),
             'copy' => fn () => $this->context->copy($customer, $hire, $titles),
             'urls' => [
+                'reviews' => route('agents.creative-reviews.index', $customer),
                 'generate' => route('agents.studio.generate', $customer),
                 'upload' => route('agents.studio.upload', $customer),
                 'brand' => route('agents.studio.brand', $customer),
@@ -77,7 +76,7 @@ final class CreativeStudioController extends Controller
 
         return [
             ...$asset->only(['uuid', 'format', 'status', 'kind', 'favourite', 'error']),
-            'title' => $settings['title'], 'prompt' => $settings['prompt'], 'parentUuid' => $asset->parent_uuid,
+            'title' => $settings['title'], 'caption' => $settings['caption'] ?? '', 'prompt' => $settings['prompt'], 'parentUuid' => $asset->parent_uuid,
             'sources' => BusinessKnowledge::present($settings['knowledge_sources'] ?? [], $titles),
             'warning' => $settings['knowledge_warning'] ?? null,
             'approved' => $asset->approved_at !== null, 'createdAt' => $asset->created_at->toISOString(),

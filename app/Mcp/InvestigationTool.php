@@ -23,7 +23,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 #[IsDestructive(false)]
 final class InvestigationTool extends ConnectorTool
 {
-    protected const SCOPES = Connections::SCOPES;
+    protected const SCOPES = [Connections::SCOPE, Connections::INVESTIGATE_SCOPE];
 
     public function __construct(private readonly bool $ask)
     {

@@ -7,7 +7,7 @@ import { BUTTON, LINK } from '@/Components/CreativeStudio/StudioControls';
 import { FIELD, SUBMIT } from '@/Components/Forms';
 import ConfigurationDownload from './ConfigurationDownload';
 import PersonalToken from './PersonalToken';
-import { ConnectionAccess } from './InvestigationPermission';
+import { accessLabel, ConnectionAccess } from './ConnectionPermissions';
 
 const apps = {
     chatgpt: { label: 'ChatGPT', icon: ChatBubbleLeftRightIcon, link: 'https://chatgpt.com/plugins', page: 'ChatGPT Plugins' },
@@ -73,6 +73,8 @@ function Setup({ app, endpoint, business, tokenUrl, next, refresh, busy, setBusy
             <p>For new investigations, tick <strong>Allow Marketing Manager investigations</strong> when you connect.
                 If that option is missing, check that your app requests both OAuth scopes
                 {' '}<code className="text-xs">agents:read agents:investigate</code>.</p>
+            {business.agents?.some(agent => agent.studio) && <p>For private drafts, select <strong>Ad Creative Producer</strong> and tick <strong>Allow Creative Studio</strong>.
+                Your app needs <code className="text-xs">agents:read agents:creative</code>. Apps that support MCP Apps show image previews in the chat. Other apps return links.</p>}
             <p className="text-xs leading-5 text-slate-600">Your organisation may need to enable custom connections.</p>
             <button type="button" className={SUBMIT} onClick={() => next(null)}>I’ve connected my app</button>
         </> : <>
@@ -102,13 +104,13 @@ function Verify({ app, tokenId, connections, refresh, refreshing, test, verified
             {eligible.length > 1 && <label className="block font-semibold">Choose a connection
                 <select className={FIELD + ' mt-1'} value={connection.uuid} onChange={event => setChoice(event.target.value)}>
                     {eligible.map(entry => <option key={entry.uuid} value={entry.uuid}>
-                        {entry.client} · {entry.can_investigate ? 'Reports & investigations' : 'Read-only'} · {new Date(entry.created_at).toLocaleString()}
+                        {entry.client} · {accessLabel(entry.can_investigate, entry.can_create)} · {new Date(entry.created_at).toLocaleString()}
                     </option>)}
                 </select>
             </label>}
             <div className="rounded-xl bg-stone-50 p-4">
                 <p className="break-words font-semibold">{connection.client}</p>
-                <ConnectionAccess canInvestigate={connection.can_investigate} />
+                <ConnectionAccess canInvestigate={connection.can_investigate} canCreate={connection.can_create} />
                 <p>{connection.agents.join(' · ') || 'No eligible agents'}</p>
             </div>
             {verified === connection.uuid
@@ -152,7 +154,7 @@ export default function ConnectionWizard({ business, endpoint, tokenUrl, connect
                 </button>)}
             </div>
             <p>Need a configuration file? Choose VS Code or Other apps to download JSON.</p>
-            <p className="border-t border-stone-200 pt-4">Connections are read-only by default. To start investigations from an existing app, connect it again and approve investigations or create a new personal token with that permission.</p>
+            <p className="border-t border-stone-200 pt-4">Connections are read-only by default. To add investigations or Creative Studio, reconnect your app or create a new personal token and approve the extra access.</p>
         </> : <>
             {check
                 ? <Verify {...{ app, tokenId, connections, refresh, refreshing, test, verified }} />

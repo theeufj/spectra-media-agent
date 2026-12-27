@@ -105,6 +105,7 @@ class AppServiceProvider extends ServiceProvider
         \Laravel\Passport\Passport::tokensCan([
             \App\Services\AgentWork\Mcp\Connections::SCOPE => 'Read selected agents, reports and history',
             \App\Services\AgentWork\Mcp\Connections::INVESTIGATE_SCOPE => 'Start Marketing Manager investigations with selected agents',
+            \App\Services\AgentWork\Mcp\Connections::CREATIVE_SCOPE => 'Read Creative Studio previews and feedback and generate private drafts',
         ]);
         \Laravel\Passport\Passport::defaultScopes([\App\Services\AgentWork\Mcp\Connections::SCOPE]);
         \Laravel\Passport\Passport::tokensExpireIn(new \DateInterval('PT1H'));
@@ -249,6 +250,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(\App\Models\AgentToolGrant::class, \App\Policies\AgentToolGrantPolicy::class);
         Gate::policy(\App\Models\AgentGoogleAuthorization::class, \App\Policies\AgentToolGrantPolicy::class);
         Gate::policy(\App\Models\StudioAsset::class, \App\Policies\PrivateWorkspacePolicy::class);
+        Gate::policy(\App\Models\CreativeReview::class, \App\Policies\CreativeReviewPolicy::class);
         Gate::policy(\App\Models\StudioBrand::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentFollowUp::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentWeeklyReview::class, \App\Policies\PrivateWorkspacePolicy::class);

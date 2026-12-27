@@ -16,6 +16,7 @@ use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Marketing\MarketingManager;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\OwnerReviewCounts;
+use App\Services\Creative\CreativeReviews;
 use App\Services\Creative\StudioWorkspace;
 use App\Services\Reporting\ReportPdfService;
 use Illuminate\Http\RedirectResponse;
@@ -59,6 +60,8 @@ final class AgentOnboardingController extends Controller
         }
 
         $owner = ! $operator && $enabled && ! $request->session()->has('impersonate_user_id') && $user->isOwnerOf($customer);
+        $creativeHire = ! $operator && $enabled && ! $request->session()->has('impersonate_user_id')
+            && $user->hasVerifiedEmail() && ! $user->banned_at ? app(StudioWorkspace::class)->hire($customer) : null;
         $access = [];
         if ($owner && $customer->agent_invite_only && ! $customer->hasAdvertising()) {
             $access = [
@@ -68,12 +71,20 @@ final class AgentOnboardingController extends Controller
                 'executionUrl' => app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer)
                     ? route('agents.execution.index', $customer) : null,
                 'knowledgeUrl' => route('agents.knowledge.index', $customer),
-                'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
+                'studioUrl' => $creativeHire ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer, $user),
                 'googleGroupAvailable' => \App\Services\AgentWork\GoogleReportingAccess::enabled(),
                 'choices' => app(AgentToolAccessController::class)->choices($request, $customer),
             ];
             Inertia::encryptHistory();
+        }
+
+        if ($creativeHire) {
+            $inbox = app(CreativeReviews::class)->inbox($customer, $creativeHire, $user);
+            if ($owner || $inbox->exists()) {
+                $access['creativeReviewsUrl'] = route('agents.creative-reviews.index', $customer);
+                $access['pendingCreativeReviews'] = fn () => $inbox->where('reviewer_id', $user->id)->where('status', 'pending')->count();
+            }
         }
 
         $knowledge = isset($access['knowledgeUrl']) && $user->hasVerifiedEmail() && ! $user->banned_at
@@ -102,9 +113,11 @@ final class AgentOnboardingController extends Controller
             'manager' => fn () => $knowledge ? $manager->workspace($user, $customer, $hires, $agents->all()) : null,
             'roles' => $operator ? $this->catalogue->options() : [],
             'contacts' => $operator ? $customer->users()->pluck('users.email') : [],
-            'invitations' => $operator ? Invitation::where('role', 'agent_owner')->where('customer_id', $customer->id)
+            'teamMembers' => $operator && $customer->agent_invite_only && $customer->users()->wherePivot('role', 'owner')->exists()
+                ? $customer->users()->wherePivot('role', 'member')->get(['users.uuid', 'users.email'])->map->only(['uuid', 'email']) : null,
+            'invitations' => $operator ? Invitation::whereIn('role', \App\Services\AgentWork\WorkspaceInvitations::ROLES)->where('customer_id', $customer->id)
                 ->get()->map(fn (Invitation $invite) => ['id' => $invite->id, 'email' => $invite->email,
-                    'expired' => InvitationController::hasExpired($invite)]) : [],
+                    'member' => $invite->role === 'agent_member', 'expired' => InvitationController::hasExpired($invite)]) : [],
         ]);
     }
 

@@ -11,7 +11,7 @@ final class StudioAsset extends Model
 {
     use BelongsToCustomer, HasPublicUuid;
 
-    protected $hidden = ['settings'];
+    protected $hidden = ['settings', 'mcp_request_key'];
 
     protected function casts(): array
     {

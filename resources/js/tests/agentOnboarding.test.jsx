@@ -122,6 +122,15 @@ describe('operator-managed agent workspaces', () => {
         expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invite/one', { email: 'new@example.test' });
     });
 
+    it('offers team membership without defaulting a new reviewer to owner', () => {
+        render(<Workspace enabled operator canInvite teamMembers={[]} business={business} hires={[]} />);
+        fireEvent.click(screen.getByText('Business access'));
+        expect(screen.getByLabelText('Workspace role')).toHaveValue('member');
+        fireEvent.change(screen.getByLabelText('Team member email'), { target: { value: 'team@example.test' } });
+        fireEvent.click(screen.getByText('Send invitation'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.invite/one', { email: 'team@example.test', role: 'member' });
+    });
+
     it('adds Conversion Manager before website setup and never asks staff for source data', () => {
         const conversion = { key: 'conversion_manager', name: 'Conversion Manager', actions: ['reconcile'] };
         const props = { enabled: true, operator: true, business: { ...business, website: null }, roles: [role, conversion] };

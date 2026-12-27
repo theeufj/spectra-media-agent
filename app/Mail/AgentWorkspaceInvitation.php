@@ -11,6 +11,7 @@ final class AgentWorkspaceInvitation extends AppMailable
         public string $businessName,
         public string $acceptUrl,
         public ?array $agents = null,
+        public bool $member = false,
     ) {}
 
     public function envelope(): Envelope

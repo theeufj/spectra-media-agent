@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Head, Link, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
-    ArrowLeftIcon, ArrowUpTrayIcon, BookOpenIcon, CalendarDaysIcon, DocumentTextIcon, SparklesIcon, XMarkIcon,
+    ArrowLeftIcon, ArrowUpTrayIcon, BookOpenIcon, CalendarDaysIcon, ChatBubbleLeftRightIcon, DocumentTextIcon, SparklesIcon, XMarkIcon,
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
@@ -140,6 +140,7 @@ export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, c
                     <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Creative Studio</h1>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {urls.reviews && <Link className={BUTTON} href={urls.reviews}><ChatBubbleLeftRightIcon className="h-4 w-4" />Creative Review</Link>}
                     {contentUrl && <Link className={BUTTON} href={contentUrl}><CalendarDaysIcon className="h-4 w-4" />Content Studio</Link>}
                     {knowledgeUrl && <Link className={BUTTON} href={knowledgeUrl}><BookOpenIcon className="h-4 w-4" />Business Knowledge</Link>}
                     <button className={BUTTON} onClick={() => setDialog('brand')}>
@@ -159,6 +160,12 @@ export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, c
                     suggest={suggest} suggested={direction} />
                 <div ref={canvasRef} className="grid min-w-0 grid-rows-[1fr_auto]">
                     <Canvas asset={selected} formats={formats} colour={brand.colour} onExample={suggest} onEdit={edit} onReuse={reuse} onExport={() => setDialog('export')} />
+                    {selected?.status === 'ready' && urls.reviews && <div className="flex flex-wrap items-center justify-end gap-3 border-t border-stone-200 p-4">
+                        {selected.caption && <p className="min-w-0 flex-1 basis-48 whitespace-pre-wrap break-words text-sm text-slate-700">{selected.caption}</p>}
+                        <Link className={BUTTON} href={urls.reviews + '?asset=' + encodeURIComponent(selected.uuid)}>
+                            <ChatBubbleLeftRightIcon className="h-4 w-4" />Share for review
+                        </Link>
+                    </div>}
                     {selected?.warning && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{selected.warning}</p>}
                     <KnowledgeSources label="Image sources" sources={selected?.sources} />
                 </div>

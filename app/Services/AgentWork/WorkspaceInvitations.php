@@ -13,6 +13,8 @@ use Illuminate\Validation\ValidationException;
 
 final class WorkspaceInvitations
 {
+    public const ROLES = ['agent_owner', 'agent_member'];
+
     public function __construct(private readonly AgentCatalogue $catalogue) {}
 
     /** @param  list<string>  $roles */
@@ -72,27 +74,33 @@ final class WorkspaceInvitations
         $business->agentHires()->save($hire);
     }
 
-    public function send(Customer $customer, string $email): void
+    public function send(Customer $customer, string $email, string $role = 'owner'): void
     {
-        DB::transaction(function () use ($customer, $email) {
+        DB::transaction(function () use ($customer, $email, $role) {
             $business = Customer::where('advertising_enabled', false)->where('is_sandbox', false)
                 ->lockForUpdate()->findOrFail($customer->id);
             if ($business->users()->whereRaw('lower(users.email) = ?', [$email])->exists()) {
                 throw ValidationException::withMessages(['email' => 'This person already has access.']);
             }
-            $this->issue($business, $email);
+            if ($role === 'member' && (! $business->agent_invite_only || ! $business->users()->wherePivot('role', 'owner')->exists())) {
+                throw ValidationException::withMessages(['role' => 'An owner must join this invite-only business before team members can join.']);
+            }
+            $this->issue($business, $email, $role);
         });
     }
 
     /** The caller owns the workspace row until commit. */
-    private function issue(Customer $business, string $email): void
+    private function issue(Customer $business, string $email, string $role = 'owner'): void
     {
         $this->catalogue->requireEnabled($business->id);
         // A resend replaces only this recipient's old invitation to this workspace.
-        Invitation::where('customer_id', $business->id)->where('role', 'agent_owner')->where('email', $email)->delete();
+        Invitation::where('customer_id', $business->id)->whereIn('role', self::ROLES)->where('email', $email)->delete();
         $token = Str::random(48);
         $invite = Invitation::create([
-            'email' => $email, 'customer_id' => $business->id, 'role' => 'agent_owner',
+            'email' => $email, 'customer_id' => $business->id, 'role' => match ($role) {
+                'owner' => 'agent_owner', 'member' => 'agent_member',
+                default => throw ValidationException::withMessages(['role' => 'Choose a workspace role.']),
+            },
             'token' => self::digest($token),
         ]);
         $agents = $business->agent_invite_only ? $business->agentHires()
@@ -102,7 +110,7 @@ final class WorkspaceInvitations
         // Keep the raw link out of the database and the queue. Send after all drafts are committed.
         DB::afterCommit(function () use ($business, $email, $token, $invite, $agents) {
             try {
-                $mail = new AgentWorkspaceInvitation($business->name, route('agents.invitation', $token), $agents);
+                $mail = new AgentWorkspaceInvitation($business->name, route('agents.invitation', $token), $agents, $invite->role === 'agent_member');
                 Mail::to($email)->send($mail->withTenant($business->tenant_key));
             } catch (\Throwable $e) {
                 report($e);

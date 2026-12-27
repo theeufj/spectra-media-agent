@@ -2,7 +2,10 @@
 @section('title', 'Your workspace invitation')
 @section('content')
     <h1>Your workspace is ready</h1>
-    @if ($agents !== null)
+    @if ($member)
+        <p>Join <strong>{{ $businessName }}</strong> as a team member to view workspace reports and give feedback on drafts shared with you in Creative Review.</p>
+        <p>Sign in with the Google account that received this invitation. Business owners manage connections and approvals.</p>
+    @elseif ($agents !== null)
         <p>You've been invited to join Site to Spend as a workspace owner.</p>
         @if ($agents)
             <p>Your assigned agents</p>

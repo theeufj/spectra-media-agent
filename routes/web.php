@@ -14,6 +14,7 @@ use App\Http\Controllers\AgentPortalController;
 use App\Http\Controllers\AgentSuggestionsController;
 use App\Http\Controllers\AgentToolAccessController;
 use App\Http\Controllers\AgentToolsController;
+use App\Http\Controllers\CreativeReviewController;
 use App\Http\Controllers\CreativeStudioController;
 use App\Http\Controllers\KnowledgeCloudController;
 use App\Http\Controllers\LandingController;
@@ -90,6 +91,15 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
                 Route::post('/{source}', 'update')->name('update');
                 Route::delete('/{source}', 'destroy')->name('destroy');
             });
+        });
+    Route::prefix('/businesses/{customer}/agents/creative-reviews')->name('agents.creative-reviews.')
+        ->controller(CreativeReviewController::class)->whereUuid('review')->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::get('/{review}/preview', 'preview')->name('preview');
+            Route::post('/', 'store')->middleware('throttle:30,1,creative-review-share')->name('store');
+            Route::post('/{review}/feedback', 'feedback')->middleware('throttle:30,1,creative-review-feedback')->name('feedback');
+            Route::post('/{review}/revision', 'revision')->middleware('throttle:10,1,studio-generate')->name('revision');
+            Route::delete('/{review}', 'destroy')->name('destroy');
         });
     Route::prefix('/businesses/{customer}/agents/studio')->name('agents.studio.')
         ->controller(CreativeStudioController::class)->whereUuid('asset')->group(function () {
@@ -178,6 +188,7 @@ Route::middleware(['auth', 'verified', 'admin', \App\Http\Middleware\EnsureAgent
     Route::get('/{customer}/weekly-review', [\App\Http\Controllers\AgentWeeklyReviewController::class, 'show'])->name('weekly-review');
     Route::get('/{customer}', [AgentOnboardingController::class, 'workspace'])->name('show');
     Route::post('/{customer}/invitations', [AgentInvitationController::class, 'send'])->middleware('throttle:10,1')->name('invite');
+    Route::delete('/{customer}/members/{member}', [AgentInvitationController::class, 'removeMember'])->whereUuid('member')->name('members.remove');
     Route::delete('/{customer}/invitations/{id}', [AgentInvitationController::class, 'revoke'])->whereNumber('id')->name('revoke');
     Route::get('/{customer}/reports/{item}/pdf', [AgentOnboardingController::class, 'pdf'])->middleware('throttle:10,1')->name('pdf');
     Route::post('/{customer}/requests/{item}/change', [AgentOperationsController::class, 'requestChange'])->middleware('throttle:10,1')->name('change');
