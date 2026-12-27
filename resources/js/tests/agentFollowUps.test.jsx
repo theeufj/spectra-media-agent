@@ -36,6 +36,59 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
 describe('Marketing Manager follow-ups', () => {
+    it('keeps plan follow-ups private and requires explicit selections', () => {
+        render(<FollowUps business={business} client={null} workspaceUrl="/plan" brief={{ ...brief, via_mcp: false }} />);
+        expect(screen.getByRole('link', { name: 'Back to marketing plan' })).toHaveAttribute('href', '/plan');
+        expect(screen.getByText(/Marketing plan ·/)).toBeVisible();
+        expect(screen.getByText(/These follow-up results stay in SiteToSpend/)).toBeVisible();
+        expect(screen.queryByText(/can read the results/)).not.toBeInTheDocument();
+        expect(submit()).toBeDisabled();
+        fireEvent.click(check(/Test headlines/));
+        fireEvent.click(submit());
+        expect(post).toHaveBeenCalledExactlyOnceWith('/review/study', { selections: ['copy-v1'] }, expect.any(Object));
+        const options = post.mock.calls[0][2];
+        act(() => { options.onSuccess(); options.onFinish(); });
+        expect(screen.getByRole('status')).toHaveTextContent('You can review agent results here');
+    });
+
+    it('shows plan findings and expands missing or outdated agent checks without changing the MCP view', () => {
+        const gaps = {
+            status: 'partial', summary: 'One report available.', priorities: [],
+            tasks: [
+                { ...tracking, status: 'completed', task: 'Check for duplicate tags.' },
+                { ...creative, status: 'stale', task: 'Draft alternatives for the offer.' },
+                { role: 'seo_auditor', name: 'SEO Auditor', status: 'partial', task: 'Check search visibility.' },
+            ],
+            findings: [{ title: 'Evidence is still missing', detail: 'Review the outstanding assignments.', roles: [creative.role, 'seo_auditor'] }],
+        };
+        const { rerender } = render(<FollowUps business={business} client={null} workspaceUrl="/plan" brief={{ ...brief, ...gaps }} />);
+        expect(screen.getByRole('heading', { name: 'Evidence is still missing' })).toBeVisible();
+        for (const label of ['Review the outstanding assignments.', 'Ad Creative Producer · SEO Auditor',
+            'Check for duplicate tags.', 'Report available', 'Outdated report', 'Partial results']) {
+            expect(screen.getByText(label)).toBeVisible();
+        }
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        rerender(page(gaps));
+        expect(screen.queryByText('Evidence is still missing')).not.toBeInTheDocument();
+        expect(screen.queryByText('Outdated report')).not.toBeInTheDocument();
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('refreshes in-progress plan checks and collapses the list when every report is current', () => {
+        const plan = status => <FollowUps business={business} client={null} workspaceUrl="/plan" brief={{
+            ...brief, tasks: [{ ...tracking, status, task: 'Check the page.' }], priorities: [],
+        }} />;
+        const { rerender } = render(plan('queued'));
+        expect(usePoll).toHaveBeenCalledWith(4000, { only: ['brief'] });
+        expect(screen.getByText('Check the page.')).toBeVisible();
+        usePoll.mockClear();
+        rerender(plan('completed'));
+        expect(usePoll).not.toHaveBeenCalled();
+        expect(screen.getByText('Check the page.')).not.toBeVisible();
+        fireEvent.click(screen.getByText('Agent checks · 1'));
+        expect(screen.getByText('Report available')).toBeVisible();
+    });
+
     it('only links to the owner review when the server offers it', () => {
         const panel = (entry) => <MarketingManager manager={{ goals: [], investigations: [entry] }}
             business={business} formatTime={() => 'Dec 27'} />;

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
-import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from '@heroicons/react/24/outline';
+import { CalendarDaysIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from '@heroicons/react/24/outline';
 import { Field, FIELD, SUBMIT } from '@/Components/Forms';
 
 const PANEL = 'min-w-0 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6';
@@ -16,6 +16,24 @@ const OUTCOME = {
     awaiting_data: 'Awaiting results', improved: 'Improved', worsened: 'Worsened', unchanged: 'Unchanged',
     no_improvement: 'Owner reported no improvement', confirmed: 'Owner confirmed improvement',
 };
+
+function PlanLink({ plan, formatTime }) {
+    if (!plan?.url) return null;
+    const description = {
+        active: plan.next_at ? 'Next investigation · ' + formatTime(plan.next_at) : 'Weekly investigations are active.',
+        paused: 'Paused · Review the plan to resume weekly work.',
+        draft: 'Draft · Review the weekly schedule before activating.',
+        blocked: 'Needs attention · Check the team and tool access.',
+    };
+    return <Link href={plan.url} className="mt-4 flex items-center gap-3 rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm hover:border-brand-dark">
+        <CalendarDaysIcon aria-hidden="true" className="h-6 w-6 shrink-0 text-brand-darker" />
+        <span className="min-w-0 flex-1">
+            <span className="block font-semibold">{plan.status ? 'Marketing plan' : 'Create a marketing plan'}</span>
+            <span className="mt-0.5 block text-slate-600">{description[plan.status] || 'Set a goal and let the manager assign weekly checks to your agents.'}</span>
+        </span>
+        <ChevronRightIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
+    </Link>;
+}
 
 function InvestigationForm({ business, goals, suggestion, onStarted, onConnect }) {
     const [question, setQuestion] = useState(suggestion?.goal);
@@ -127,7 +145,7 @@ function Brief({ brief, business, onOpen, formatTime }) {
             <h3 className="mt-2 text-xl font-semibold tracking-tight">{brief.label}</h3>
             {brief.objective && <p className="mt-2 text-sm text-slate-600">{brief.via_mcp ? 'Asked via MCP' : 'Private goal'} · {brief.objective}</p>}
             <p className="mt-3 leading-6">{brief.summary}</p>
-            {brief.via_mcp
+            {brief.via_plan ? <p className="mt-3 text-xs text-slate-600">Scheduled by your marketing plan</p> : brief.via_mcp
                 ? <p className="mt-3 text-xs text-slate-600">Only the AI connection that asked can retrieve this investigation. Owners can also see it here.</p>
                 : <Sharing key={brief.uuid} business={business} brief={brief} />}
             {brief.owner_review_url && <Link href={brief.owner_review_url}
@@ -213,12 +231,13 @@ export default function MarketingManager({ business, manager, selected, onSelect
                 {composing ? 'Back to brief' : 'New investigation'}
             </button>}
         </div>
+        <PlanLink plan={manager.plan} formatTime={formatTime} />
         {showForm ? <InvestigationForm goals={goals} business={business} suggestion={manager.suggestion} onConnect={onConnect}
             onStarted={() => { setComposing(false); onStarted(); }} /> : <>
             {investigations.length > 1 && <div className="mt-4">
                 <label htmlFor="manager-history" className="text-sm font-medium">Recent investigations</label>
                 <select id="manager-history" value={brief.uuid} className={FIELD + ' mt-1.5'} onChange={(event) => onSelect(event.target.value)}>
-                    {investigations.map((item) => <option value={item.uuid} key={item.uuid}>{item.via_mcp ? 'MCP · ' : ''}{item.label} · {formatTime(item.created_at)} · {STATUS[item.status]}</option>)}
+                    {investigations.map((item) => <option value={item.uuid} key={item.uuid}>{item.via_plan ? 'Plan · ' : item.via_mcp ? 'MCP · ' : ''}{item.label} · {formatTime(item.created_at)} · {STATUS[item.status]}</option>)}
                 </select>
             </div>}
             <Brief key={brief.uuid} brief={brief} business={business} formatTime={formatTime}

@@ -4,6 +4,7 @@ namespace App\Services\AgentWork;
 
 use App\Jobs\RunAgentWork;
 use App\Models\AgentHire;
+use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
@@ -115,7 +116,7 @@ final class AgentWork
      *
      * @return array{AgentWorkItem, bool}|null
      */
-    public function delegate(User $owner, Customer $business, AgentHire $hire, string $investigation): ?array
+    public function delegate(User $owner, Customer $business, AgentHire $hire, string $investigation, bool $scheduled = false): ?array
     {
         app(AgentTools::class)->requireOwner($owner, $business);
         abort_unless($business->id === $hire->customer_id && DB::transactionLevel() > 0, 404);
@@ -124,25 +125,41 @@ final class AgentWork
             return null;
         }
 
-        $last = $hire->workItems()->forCustomer($business)->where('scope_version', $hire->scope_version)
-            ->where('action', $work['action'])->where('target', $work['target'])->latest('id')->lockForUpdate()->first();
+        $last = $this->latestMatching($hire, $work['action'], $work['target']);
         if ($last && in_array($last->status, AgentWorkItem::OPEN_STATUSES, true) && $last->deadline_at->isFuture()) {
             return [$last, true];
         }
-        if ($last && $last->status === 'completed' && ! $last->needs_refresh && (! $last->revision || $last->is_current)
-            && $last->getAttribute('finished_at')?->gt(now()->subMinutes(5))) {
-            $report = $last->events()->forCustomer($business)->where('event', 'completed')->first();
-            if ($report?->evidence && ! ActionPlan::hasMissingImports($report->evidence)) {
-                return [$last, true];
-            }
+        if ($last && $this->reusable($last, $hire, $scheduled && $work['mode'] === 'automatic')) {
+            return [$last, true];
         }
         if ($this->busy($hire)) {
             return null;
         }
-        $item = $this->createItem($hire, $work['action'], $work['target'], $work['mode'], 'manager:'.$investigation, $owner);
+        $item = $this->createItem($hire, $work['action'], $work['target'], $work['mode'], ($scheduled ? 'plan:' : 'manager:').$investigation, $scheduled ? null : $owner);
         RunAgentWork::enqueue($item);
 
         return [$item, false];
+    }
+
+    private function latestMatching(AgentHire $hire, string $action, string $target): ?AgentWorkItem
+    {
+        return $hire->workItems()->forCustomer($hire->customer_id)->where('scope_version', $hire->scope_version)
+            ->where('action', $action)->where('target', $target)->latest('id')->lockForUpdate()->first();
+    }
+
+    private function reusable(AgentWorkItem $last, AgentHire $hire, bool $sameDay): bool
+    {
+        if ($last->status !== 'completed' || $last->needs_refresh || ($last->revision && ! $last->is_current)) {
+            return false;
+        }
+        $finished = $last->getAttribute('finished_at');
+        $sameSchedule = $sameDay && $last->trigger === 'scheduled' && $finished?->gte(now($hire->timezone)->startOfDay());
+        if (! $sameSchedule && ! $finished?->gt(now()->subMinutes(5))) {
+            return false;
+        }
+        $report = $last->events()->forCustomer($hire->customer_id)->where('event', 'completed')->latest('id')->first();
+
+        return $report?->evidence && ! ActionPlan::hasMissingImports($report->evidence);
     }
 
     public function due(AgentHire $snapshot): ?AgentWorkItem
@@ -168,6 +185,15 @@ final class AgentWork
                 $end = $due->setTimezone($hire->timezone)->subDay()->toDateString();
 
                 return $this->periods->request($hire, WorkPeriod::closed($hire, $end), $action, $target, $mode, $key, null);
+            }
+
+            // The plan and the invited agent's weekly timer may fire in either order.
+            // Preserve closed reporting periods and explicit approvals as separate requests.
+            if ($mode === 'automatic' && ! empty($hire->settings['invited']) && $hire->recurrence === 'weekly') {
+                $last = $this->latestMatching($hire, $action, $target);
+                if ($last && str_starts_with((string) $last->request_key, 'plan:') && $this->reusable($last, $hire, true)) {
+                    return null;
+                }
             }
 
             return $mode === 'blocked' ? null : $this->createItem($hire, $action, $target, $mode, $key, null);
@@ -248,6 +274,7 @@ final class AgentWork
             $hire = $this->hires->lockForOwner($owner, $business, $request->agent_hire_id);
             abort_unless(! session()->has('impersonate_user_id') && ! $owner->banned_at && $owner->isOwnerOf($business), 403);
             $item = $hire->workItems()->lockForUpdate()->findOrFail($request->id);
+            abort_unless($this->planAllows($item, $hire, $owner->id), 404);
             if ($item->status !== 'awaiting_approval' || ! $item->deadline_at->isFuture()
                 || $this->mode($hire, $item->scope_version, $item->action, $item->target) !== 'approval') {
                 throw ValidationException::withMessages(['approval' => 'This request is no longer awaiting approval.']);
@@ -385,6 +412,26 @@ final class AgentWork
         });
     }
 
+    /** A request created by a recurring plan is bound to its original owner and permission snapshot. */
+    private function planAllows(AgentWorkItem $item, AgentHire $hire, ?int $approver): bool
+    {
+        if ($item->trigger !== 'scheduled' || ! str_starts_with((string) $item->request_key, 'plan:')) {
+            return true;
+        }
+        $run = AgentInvestigation::forCustomer($hire->customer_id)->where('request_id', substr($item->request_key, 5))->first();
+        $plan = $run?->marketingPlan;
+        $owner = $plan?->owner;
+        $business = $hire->customer;
+
+        return $owner && $business instanceof Customer && $owner->hasVerifiedEmail() && ! $owner->banned_at && $owner->isOwnerOf($business)
+            && (! $approver || $owner->id === $approver) && $owner->id === $run->requested_by
+            && $plan->customer_id === $business->id && $plan->status === 'active' && $plan->revision === $run->plan_revision
+            && ($run->delegations[$hire->role]['work_uuid'] ?? null) === $item->uuid
+            && ($run->delegations[$hire->role]['agent_uuid'] ?? null) === $hire->uuid
+            && in_array($hire->uuid.':'.$hire->scope_version, $plan->team, true)
+            && ($plan->settings['modes'][$hire->role] ?? 'blocked') === ($this->investigationAction($hire)['mode'] ?? null);
+    }
+
     private function lockRunnable(int $customerId, int $hireId, int $itemId, string $status): ?AgentWorkItem
     {
         if (! $this->catalogue->enabledFor($customerId)) {
@@ -397,6 +444,9 @@ final class AgentWork
         }
 
         $mode = $this->mode($hire, $item->scope_version, $item->action, $item->target);
+        if (! $this->planAllows($item, $hire, $item->approved_by)) {
+            $mode = 'blocked';
+        }
         if ($mode === 'automatic' || ($mode === 'approval' && $item->approved_at && $item->approved_by
             && $hire->customer instanceof Customer && User::whereNull('banned_at')->find($item->approved_by)?->isOwnerOf($hire->customer))) {
             return ! $item->period_end || $this->periods->unchanged($hire, $item, $mode) ? $item : null;

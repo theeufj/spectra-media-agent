@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Models\AgentInvestigation;
 use App\Models\Customer;
 use App\Services\AgentWork\Marketing\DelegateFollowUps;
-use App\Services\AgentWork\Marketing\MarketingManager;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -13,11 +12,9 @@ use Inertia\Response;
 
 final class AgentFollowUpController extends Controller
 {
-    public function show(Request $request, Customer $customer, AgentInvestigation $investigation, DelegateFollowUps $delegate, MarketingManager $manager): Response
+    public function show(Request $request, Customer $customer, AgentInvestigation $investigation, DelegateFollowUps $delegate): Response
     {
-        $grant = $delegate->connection($request->user(), $customer, $investigation);
-        $brief = $manager->answer($grant, $investigation->uuid);
-        abort_unless($brief !== null, 404);
+        ['grant' => $grant, 'brief' => $brief] = $delegate->review($request->user(), $customer, $investigation);
         $channels = app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer);
         foreach ($brief['priorities'] as $index => $row) {
             $followUp = $row['follow_up'] ?? null;
@@ -30,8 +27,8 @@ final class AgentFollowUpController extends Controller
 
         return Inertia::render('Agents/FollowUps', [
             'business' => $customer->only(['uuid', 'name']),
-            'workspaceUrl' => route('agents.workspace', $customer),
-            'client' => $grant->token_name ?? $grant->client->name ?? 'MCP client',
+            'workspaceUrl' => route($grant ? 'agents.workspace' : 'agents.marketing-plan.show', $customer),
+            'client' => $grant ? ($grant->token_name ?? $grant->client->name ?? 'MCP client') : null,
             'brief' => $brief + ['objective' => $investigation->objective],
         ]);
     }

@@ -5,18 +5,28 @@ namespace App\Models;
 use App\Models\Concerns\BelongsToCustomer;
 use App\Models\Concerns\HasPublicUuid;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** @property array $delegations */
+/**
+ * @property array $delegations
+ * @property array|null $content_results
+ */
 final class AgentInvestigation extends Model
 {
     use BelongsToCustomer, HasPublicUuid;
 
-    protected $fillable = ['customer_id', 'requested_by', 'agent_connection_id', 'request_id', 'goal', 'objective', 'delegations', 'share_with_ai'];
+    protected $fillable = ['customer_id', 'requested_by', 'agent_connection_id', 'request_id', 'goal', 'objective', 'marketing_plan_id', 'plan_revision', 'planned_for', 'plan_reason', 'content_results', 'delegations', 'share_with_ai'];
 
-    protected $hidden = ['customer_id', 'requested_by', 'agent_connection_id', 'request_id', 'objective', 'delegations'];
+    protected $hidden = ['customer_id', 'requested_by', 'agent_connection_id', 'request_id', 'objective', 'marketing_plan_id', 'plan_revision', 'planned_for', 'plan_reason', 'content_results', 'delegations'];
+
+    /** @return BelongsTo<MarketingPlan, $this> */
+    public function marketingPlan(): BelongsTo
+    {
+        return $this->belongsTo(MarketingPlan::class);
+    }
 
     protected function casts(): array
     {
-        return ['objective' => 'encrypted', 'delegations' => 'array', 'share_with_ai' => 'boolean'];
+        return ['objective' => 'encrypted', 'plan_reason' => 'encrypted', 'content_results' => 'encrypted:array', 'delegations' => 'array', 'share_with_ai' => 'boolean'];
     }
 }

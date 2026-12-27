@@ -4,6 +4,7 @@ namespace App\Jobs\Scheduled;
 
 use App\Jobs\RunAgentFollowUp;
 use App\Jobs\RunAgentWork;
+use App\Jobs\RunMarketingPlan;
 use App\Jobs\SyncAgentDocument;
 use App\Models\AgentFollowUp;
 use App\Models\AgentHire;
@@ -99,6 +100,8 @@ final class DispatchAgentWork implements ShouldQueue
                     report($e);
                 }
             });
+
+        RunMarketingPlan::dispatchDue();
     }
 
     private function expire(AgentWorkItem $snapshot): void

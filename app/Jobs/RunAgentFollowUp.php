@@ -8,8 +8,6 @@ use App\Models\Customer;
 use App\Models\User;
 use App\Services\AgentWork\Marketing\DelegateFollowUps;
 use App\Services\AgentWork\Marketing\FollowUpTasks;
-use App\Services\AgentWork\Marketing\MarketingManager;
-use App\Services\AgentWork\Mcp\Connections;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\WorkUnavailable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -100,9 +98,7 @@ final class RunAgentFollowUp implements ShouldQueue
         $run = AgentInvestigation::forCustomer($business)->findOrFail($task->agent_investigation_id);
         $owner = User::findOrFail($task->approved_by);
         $delegate = app(DelegateFollowUps::class);
-        $grant = $delegate->connection($owner, $business, $run, true);
-        $hires = app(Connections::class)->hires($business, $grant, array_keys($run->delegations));
-        $brief = app(MarketingManager::class)->answer($grant, $run->uuid);
+        ['hires' => $hires, 'brief' => $brief] = $delegate->review($owner, $business, $run, true);
         $row = collect($brief['priorities'] ?? [])->firstWhere('follow_up.task_uuid', $task->uuid);
         if (! $row || $row['status'] !== 'approved' || app(FollowUpTasks::class)->describe($row['role'], $task->step) !== $task->description) {
             return null;

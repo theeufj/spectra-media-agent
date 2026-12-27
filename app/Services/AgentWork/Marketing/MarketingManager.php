@@ -6,6 +6,7 @@ use App\Models\AgentConnection;
 use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
 use App\Models\Customer;
+use App\Models\MarketingPlan;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
@@ -31,7 +32,9 @@ final readonly class MarketingManager
     {
         $this->tools->requireOwner($owner, $business);
         $roster = $this->roster($business, $hires);
-        $recent = AgentInvestigation::forCustomer($business)->latest('id')->limit(5)->get();
+        $plan = MarketingPlan::forCustomer($business)->first();
+        $recent = AgentInvestigation::forCustomer($business)
+            ->where(fn ($q) => $q->whereNull('marketing_plan_id')->orWhere('requested_by', $owner->id))->latest('id')->limit(5)->get();
         // The owner must still be able to stop sharing after several questions from AI apps.
         if ($recent->count() === 5 && ! $recent->contains('share_with_ai', true)) {
             $shared = AgentInvestigation::forCustomer($business)->where('share_with_ai', true)->latest('id')->first();
@@ -45,12 +48,20 @@ final readonly class MarketingManager
             ->where('can_investigate', true)->whereIn('id', $recent->pluck('agent_connection_id')->filter())->pluck('id');
         foreach ($briefs as $i => $brief) {
             $run = $recent[$i];
+            $briefs[$i]['via_plan'] = $run->marketing_plan_id !== null;
+            if ($run->marketing_plan_id && $run->marketing_plan_id === $plan?->id && $plan->status === 'active'
+                && $plan->revision === $run->plan_revision && $plan->user_id === $owner->id
+                && MarketingPlans::matches($plan, $business, MarketingPlans::selected($roster, $plan->team))) {
+                $briefs[$i]['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
+            }
             if ($brief['priorities'] && $run->requested_by === $owner->id && $active->contains($run->agent_connection_id)) {
                 $briefs[$i]['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
             }
         }
 
         return [
+            'plan' => ['url' => route('agents.marketing-plan.show', $business), 'status' => $plan?->status,
+                'next_at' => $plan?->next_at?->toIso8601ZuluString()],
             'goals' => array_map(fn ($goal) => $this->goals->preview($goal, $roster), InvestigationGoals::keys()),
             'suggestion' => $this->goals->suggest($agents, $roster),
             'investigations' => $briefs,
@@ -92,7 +103,7 @@ final readonly class MarketingManager
             $requestId = $input['request_id'] ?? (string) Str::uuid();
             $existing = AgentInvestigation::forCustomer($business)->where('request_id', $requestId)->first();
             if ($existing) {
-                if ($existing->agent_connection_id !== $grant?->id || $existing->requested_by !== $owner->id
+                if ($existing->marketing_plan_id || $existing->agent_connection_id !== $grant?->id || $existing->requested_by !== $owner->id
                     || $existing->goal !== $goal || $existing->objective !== ($input['objective'] ?? null)) {
                     throw ValidationException::withMessages(['request_id' => 'Start a new investigation for a different question.']);
                 }
@@ -112,26 +123,7 @@ final readonly class MarketingManager
             if (! $grant && $this->goals->preview($goal, $roster)['team'] !== $input['team']) {
                 throw ValidationException::withMessages(['team' => 'Assignments or access changed. Review the team and try again.']);
             }
-            $delegations = [];
-            foreach ($roles as $role) {
-                $entry = $roster[$role] ?? null;
-                $hire = $entry['hire'] ?? null;
-                $request = isset($entry['work']) ? $this->work->delegate($owner, $business, $hire, $requestId) : null;
-                $delegations[$role] = [
-                    'agent_uuid' => $hire?->uuid,
-                    'version' => $hire?->scope_version,
-                    'work_uuid' => $request ? $request[0]->uuid : null,
-                    'reused' => $request && $request[1],
-                    'status' => match (true) {
-                        ! $hire && $grant => 'outside_connection',
-                        ! $hire => 'not_assigned',
-                        $hire->status === 'paused' => 'paused',
-                        $hire->status === 'pending' => 'pending',
-                        $hire->status !== 'active' => 'unavailable',
-                        default => 'blocked',
-                    },
-                ];
-            }
+            $delegations = $this->gather($owner, $business, $roles, $roster, $requestId, $grant !== null);
             if (! array_filter(array_column($delegations, 'work_uuid'))) {
                 throw ValidationException::withMessages(['investigation' => 'No specialist is ready. Check the assignments and connected sources.']);
             }
@@ -148,6 +140,62 @@ final readonly class MarketingManager
                 'delegations' => $delegations, 'share_with_ai' => (bool) ($input['share_with_ai'] ?? false),
             ]);
         });
+    }
+
+    private function gather(User $owner, Customer $business, array $roles, array $roster, string $requestId, bool $direct, bool $scheduled = false): array
+    {
+        $delegations = [];
+        foreach ($roles as $role) {
+            $entry = $roster[$role] ?? null;
+            $hire = $entry['hire'] ?? null;
+            $request = isset($entry['work']) ? $this->work->delegate($owner, $business, $hire, $requestId, $scheduled) : null;
+            $delegations[$role] = [
+                'agent_uuid' => $hire?->uuid,
+                'version' => $hire?->scope_version,
+                'work_uuid' => $request ? $request[0]->uuid : null,
+                'reused' => $request && $request[1],
+                'status' => match (true) {
+                    ! $hire && $scheduled => 'excluded',
+                    ! $hire && $direct => 'outside_connection',
+                    ! $hire => 'not_assigned',
+                    $hire->status === 'paused' => 'paused',
+                    $hire->status === 'pending' => 'pending',
+                    $hire->status !== 'active' => 'unavailable',
+                    default => 'blocked',
+                },
+            ];
+        }
+
+        return $delegations;
+    }
+
+    /** Only called after locking and validating the reviewed plan and its exact assignment versions. */
+    public function schedule(User $owner, Customer $business, MarketingPlan $plan, array $round, array $roster): AgentInvestigation
+    {
+        $this->tools->requireOwner($owner, $business);
+        abort_unless(DB::transactionLevel() > 0 && $plan->customer_id === $business->id && $plan->user_id === $owner->id
+            && $plan->status === 'active', 404);
+        $requestId = (string) Str::uuid();
+        $selected = MarketingPlans::selected($roster, $plan->team);
+        abort_unless(MarketingPlans::matches($plan, $business, $selected), 404);
+        $delegations = $this->gather($owner, $business, InvestigationGoals::roles($round['goal']), $selected, $requestId, false, true);
+
+        return AgentInvestigation::create([
+            'customer_id' => $business->id, 'requested_by' => $owner->id, 'request_id' => $requestId,
+            'marketing_plan_id' => $plan->id, 'plan_revision' => $plan->revision, 'planned_for' => $round['date'],
+            'plan_reason' => $round['focus'], 'goal' => $round['goal'], 'objective' => $plan->settings['objective'],
+            'delegations' => $delegations, 'share_with_ai' => false,
+            'content_results' => ! empty($plan->settings['channels']) && isset($delegations['ad_creative_producer']['work_uuid']) ? null : [],
+        ]);
+    }
+
+    public function planBrief(Customer $business, AgentInvestigation $run, array $selected): ?array
+    {
+        if (! $run->marketing_plan_id || $run->customer_id !== $business->id || $run->agent_connection_id) {
+            return null;
+        }
+
+        return $this->reports->present($business, collect([$run]), $selected, shared: true)[0] ?? null;
     }
 
     /** Serialize retries and the spending guard under the business lock before scheduling work. */
@@ -173,7 +221,7 @@ final readonly class MarketingManager
     /** Never reveal an investigation to a connector with a subset of the participating assignments. */
     public function shared(Customer $business, Collection $allowed): ?array
     {
-        $latest = AgentInvestigation::forCustomer($business)->whereNull('agent_connection_id')->latest('id')->first();
+        $latest = AgentInvestigation::forCustomer($business)->whereNull('agent_connection_id')->whereNull('marketing_plan_id')->latest('id')->first();
         if (! $latest?->share_with_ai || ! $latest->requested_by || ! $business->agent_invite_only || $business->hasAdvertising() || $business->is_sandbox) {
             return null;
         }
@@ -223,7 +271,7 @@ final readonly class MarketingManager
         return $this->reports->present($business, collect([$run]), $roster, shared: true)[0] ?? null;
     }
 
-    private function roster(Customer $business, Collection $hires): array
+    public function roster(Customer $business, Collection $hires): array
     {
         $roster = [];
         foreach ($hires as $hire) {

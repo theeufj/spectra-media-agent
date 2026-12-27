@@ -19,6 +19,7 @@ use App\Http\Controllers\KnowledgeCloudController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\LegalController;
 use App\Http\Controllers\MarketingExecutionController;
+use App\Http\Controllers\MarketingPlanController;
 use App\Http\Controllers\PublishingAccessController;
 use App\Http\Middleware\RequireAgentMcp;
 use Illuminate\Support\Facades\Route;
@@ -144,6 +145,13 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::get('/', [MarketingExecutionController::class, 'index'])->name('index');
         Route::post('/', [MarketingExecutionController::class, 'preview'])->middleware('throttle:6,1,marketing-previews')->name('preview');
         Route::post('/{execution}', [MarketingExecutionController::class, 'decide'])->whereUuid('execution')->name('decide');
+    });
+    Route::prefix('/businesses/{customer}/agents/marketing-plan')->name('agents.marketing-plan.')->middleware('throttle:40,1,marketing-plan')->group(function () {
+        Route::get('/', [MarketingPlanController::class, 'show'])->name('show');
+        Route::post('/', [MarketingPlanController::class, 'save'])->name('save');
+        Route::post('/activate', [MarketingPlanController::class, 'activate'])->name('activate');
+        Route::post('/pause', [MarketingPlanController::class, 'pause'])->name('pause');
+        Route::post('/run', [MarketingPlanController::class, 'run'])->middleware('throttle:5,1,marketing-run')->name('run');
     });
     Route::post('/businesses/{customer}/agents/investigations', [AgentInvestigationController::class, 'store'])
         ->middleware('throttle:8,1,agent-investigations')->name('agents.investigations.store');

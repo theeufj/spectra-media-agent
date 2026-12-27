@@ -33,7 +33,7 @@ final readonly class InvestigationReports
             ->where('action', '!=', 'publish_tag')->whereIn('status', ['completed', 'partial', 'failed'])
             ->selectRaw('agent_hire_id, max(id) as last_id')->groupBy('agent_hire_id')->pluck('last_id', 'agent_hire_id');
 
-        $receipts = $shared && $investigations->contains(fn ($run) => $run->agent_connection_id !== null)
+        $receipts = $shared && $investigations->contains(fn ($run) => $run->agent_connection_id !== null || $run->marketing_plan_id !== null)
             ? AgentFollowUp::forCustomer($business)->whereIn('agent_work_item_id', $items->pluck('id'))
                 ->get()->keyBy(fn ($task) => $task->agent_work_item_id.':'.$task->step)
             : collect();
@@ -48,10 +48,15 @@ final readonly class InvestigationReports
         $result = [];
         foreach ($investigations as $run) {
             $tasks = $reports = [];
-            $direct = $run->agent_connection_id !== null;
+            // Direct MCP questions and owner-only plan reviews both support follow-ups.
+            // A shared portal brief never receives review selections or receipts.
+            $direct = $run->agent_connection_id !== null || $run->marketing_plan_id !== null;
             // PostgreSQL JSONB does not preserve the order shown in the team preview.
             foreach (InvestigationGoals::roles($run->goal) as $role) {
                 $ref = $run->delegations[$role];
+                if ($run->marketing_plan_id !== null && $ref['status'] === 'excluded') {
+                    continue;
+                }
                 $hire = $roster[$role]['hire'] ?? null;
                 $item = $items->get($ref['work_uuid']);
                 $work = $roster[$role]['work'] ?? null;
@@ -82,7 +87,7 @@ final readonly class InvestigationReports
                 return [];
             }
             $statuses = array_column($tasks, 'status');
-            $brief = $this->brief->compose($run->goal, $reports, $tasks);
+            $brief = $this->brief->compose($run->goal, $reports, $tasks, showReadings: $shared && $run->marketing_plan_id !== null);
             if ($shared) {
                 // Preserve coverage and warnings, without naming any non-participants.
                 $tasks = array_values(array_filter($tasks, static fn ($task) => $direct ? $task['agent_uuid'] : $task['work_uuid']));
@@ -102,7 +107,8 @@ final readonly class InvestigationReports
                     default => 'completed',
                 },
                 'tasks' => $tasks,
-                ...($shared ? [] : ['objective' => $run->objective, 'share_with_ai' => $run->share_with_ai, 'via_mcp' => $direct]),
+                ...($shared && $run->marketing_plan_id !== null ? ['coverage' => array_count_values($statuses)] : []),
+                ...($shared ? [] : ['objective' => $run->objective, 'share_with_ai' => $run->share_with_ai, 'via_mcp' => $run->agent_connection_id !== null]),
             ] + $brief;
         }
 
