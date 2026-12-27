@@ -67,6 +67,7 @@ function ChooseAccounts({ channels, publishing, submit }) {
 
 function ManageChannels({ channels, publishing, submit }) {
     const [selected, setSelected] = useState([]);
+    const [businessPortfolio, setBusinessPortfolio] = useState(false);
     const [removing, setRemoving] = useState(null);
     if (removing && channels[removing]?.bound) {
         const target = channels[removing];
@@ -109,7 +110,20 @@ function ManageChannels({ channels, publishing, submit }) {
                     <p className="text-slate-600">{meta ?
                         'Choose one or both channels for a single sign-in. Meta can grant permission to manage posts. Instagram needs a professional account linked to a Facebook Page.' :
                         'Google grants permission to manage your Business Profiles. SiteToSpend uses it to verify the chosen location and publish approved updates.'}</p>
-                    <button className={BUTTON} disabled={!targets.length} onClick={() => submit(settings.url, { channels: targets })}>
+                    {meta && <div className="space-y-1">
+                        <label className="flex cursor-pointer items-start gap-2 font-medium">
+                            <input type="checkbox" className={CHECKBOX + ' mt-1 shrink-0'} checked={businessPortfolio}
+                                aria-describedby="meta-portfolio-help" onChange={event => setBusinessPortfolio(event.target.checked)} />
+                            Find Pages linked to a Meta business portfolio
+                        </label>
+                        <p id="meta-portfolio-help" className="text-sm text-slate-600">
+                            This extra permission lets apps read and change business settings. SiteToSpend uses it only to find eligible Pages.
+                            Select only your business and Page in Meta.
+                        </p>
+                    </div>}
+                    <button className={BUTTON} disabled={!targets.length} onClick={() => submit(settings.url, {
+                        channels: targets, ...(meta && businessPortfolio ? { business_portfolio: true } : {}),
+                    })}>
                         Continue with {provider.name}
                     </button>
                 </> : available.some(key => eligible(channels[key])) && <p className="text-amber-900">

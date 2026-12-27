@@ -12,6 +12,8 @@ class MetaPublishing
 {
     private const BASE = ['pages_show_list', 'pages_read_engagement'];
 
+    private const PORTFOLIO = 'business_management';
+
     private const CHANNELS = [
         'facebook' => ['pages_manage_posts'],
         'instagram' => ['instagram_basic', 'instagram_content_publish'],
@@ -29,12 +31,12 @@ class MetaPublishing
             && is_string($version) && preg_match('/^v[1-9][0-9]{0,2}\.[0-9]$/D', $version);
     }
 
-    public function authorizeUrl(string $redirect, string $state, array $channels, #[SensitiveParameter] string $verifier): string
+    public function authorizeUrl(string $redirect, string $state, array $channels, #[SensitiveParameter] string $verifier, bool $portfolio = false): string
     {
         if (blank($state)) {
             throw new ExecutionBlocked('Restart the Meta connection.');
         }
-        $scopes = $this->scopes($channels, $verifier);
+        $scopes = $this->scopes($channels, $verifier, $portfolio);
         $version = config('services.facebook.graph_version');
 
         return "https://www.facebook.com/{$version}/dialog/oauth?".http_build_query([
@@ -47,12 +49,12 @@ class MetaPublishing
     }
 
     /** Only channel and label may be presented to the owner. Keep the binding on the server. */
-    public function choices(string $redirect, #[SensitiveParameter] string $code, array $channels, #[SensitiveParameter] string $verifier): array
+    public function choices(string $redirect, #[SensitiveParameter] string $code, array $channels, #[SensitiveParameter] string $verifier, bool $portfolio = false): array
     {
         if (blank($code)) {
             throw new ExecutionBlocked(self::RECONNECT);
         }
-        $scopes = $this->scopes($channels, $verifier);
+        $scopes = $this->scopes($channels, $verifier, $portfolio);
         try {
             $short = $this->token(['code' => $code, 'redirect_uri' => $redirect, 'code_verifier' => $verifier]);
             $long = $this->token(['grant_type' => 'fb_exchange_token', 'fb_exchange_token' => $short]);
@@ -76,7 +78,17 @@ class MetaPublishing
                 throw new ExecutionBlocked('Use a separate Meta connection for organic posts without advertising permissions.');
             }
 
-            return $this->pages($api, $channels);
+            if (! $portfolio && in_array(self::PORTFOLIO, $granted, true)) {
+                throw new ExecutionBlocked('Meta included previous business access. Select the business portfolio option or remove that permission in Meta before reconnecting.');
+            }
+
+            // Portfolio Pages appear in the same read-only Page list. Do not fetch or store the managed businesses.
+            $choices = $this->pages($api, $channels);
+            if (! $choices && ! $portfolio) {
+                throw new ExecutionBlocked('No eligible accounts found. If your Page belongs to a Meta business portfolio, select the portfolio option in Manage access and reconnect.');
+            }
+
+            return $choices;
         } catch (ExecutionBlocked $e) {
             throw $e;
         } catch (Throwable) {
@@ -85,7 +97,7 @@ class MetaPublishing
         }
     }
 
-    private function scopes(array $channels, #[SensitiveParameter] string $verifier): array
+    private function scopes(array $channels, #[SensitiveParameter] string $verifier, bool $portfolio): array
     {
         if (! $this->ready() || ! $channels || ! array_is_list($channels) || ! preg_match('/^[a-zA-Z0-9._~-]{43,128}$/D', $verifier)) {
             throw new ExecutionBlocked('Choose an available Meta publishing channel.');
@@ -96,6 +108,10 @@ class MetaPublishing
                 throw new ExecutionBlocked('Choose Facebook or Instagram for organic publishing.');
             }
             array_push($scopes, ...self::CHANNELS[$channel]);
+        }
+
+        if ($portfolio) {
+            $scopes[] = self::PORTFOLIO;
         }
 
         return array_unique($scopes);

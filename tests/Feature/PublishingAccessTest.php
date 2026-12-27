@@ -90,6 +90,30 @@ final class PublishingAccessTest extends TestCase
         return $result->inertiaProps('publishing.pending');
     }
 
+    public function test_only_the_owners_original_meta_request_can_opt_in_to_business_portfolio_access(): void
+    {
+        $channels = ['facebook'];
+        $this->post($this->url('connect', 'google'), ['channels' => ['google_business_profile'], 'business_portfolio' => true])
+            ->assertSessionHasErrors('business_portfolio');
+        $this->post($this->url('connect', 'meta'), ['channels' => $channels, 'business_portfolio' => 'yes'])
+            ->assertSessionHasErrors('business_portfolio');
+
+        foreach ([false, true] as $optedIn) {
+            $response = $this->post($this->url('connect', 'meta'), ['channels' => $channels, 'business_portfolio' => $optedIn],
+                ['X-Inertia' => 'true'])->assertStatus(409);
+            parse_str(parse_url($response->headers->get('X-Inertia-Location'), PHP_URL_QUERY), $params);
+            $this->assertSame($optedIn, in_array('business_management', explode(',', $params['scope']), true));
+            $service = $this->getMockBuilder(MetaPublishing::class)->onlyMethods(['choices'])->getMock();
+            $service->expects($this->once())->method('choices')->with(route('agents.publishing.callback', 'meta'), 'private-code',
+                $channels, $this->isType('string'), $optedIn)->willReturn([]);
+            $this->app->instance(MetaPublishing::class, $service);
+            $this->get($this->oauthCallback('meta', $params['state']).'&business_portfolio='.(int) ! $optedIn)
+                ->assertRedirect()->assertSessionHas('publishingError');
+        }
+        $this->assertFalse(MarketingDestination::forCustomer($this->business)->exists());
+        Http::assertNothingSent();
+    }
+
     public function test_one_meta_consent_can_connect_two_accounts_and_disconnect_only_one(): void
     {
         $picker = $this->picker();
