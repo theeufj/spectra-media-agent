@@ -18,7 +18,7 @@ final class BindMarketingDestination extends Command
         $channel = $this->argument('channel');
         $uuid = $this->argument('business');
         if (! Str::isUuid($uuid) || ! isset(Destinations::CHANNELS[$channel]) || (! $this->option('revoke') && ! $this->option('confirm-ownership'))) {
-            $this->error('Use a workspace UUID and google_ads, facebook, mailchimp or wordpress. Verify ownership before --confirm-ownership.');
+            $this->error('Use a workspace UUID and google_ads, instagram, facebook, google_business_profile, mailchimp or wordpress. Verify ownership before --confirm-ownership.');
 
             return self::FAILURE;
         }
@@ -43,7 +43,7 @@ final class BindMarketingDestination extends Command
 
             return self::FAILURE;
         }
-        $this->info($binding ? 'Destination bound. Live changes require a separate owner preview and approval.' : 'Access revoked. Outstanding previews and queued work cancelled. Check any action already in progress with the provider.');
+        $this->info($binding ? 'Destination bound. Live changes require a separate owner preview and approval.' : 'Access revoked. Outstanding previews, scheduled posts and queued work cancelled. Check any action already in progress with the provider.');
 
         return self::SUCCESS;
     }

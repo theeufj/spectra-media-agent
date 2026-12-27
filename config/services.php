@@ -86,6 +86,11 @@ return [
         'client_secret' => env('AGENT_HUBSPOT_CLIENT_SECRET'),
     ],
 
+    'agent_google_business' => [
+        'client_id' => env('AGENT_GOOGLE_BUSINESS_CLIENT_ID'),
+        'client_secret' => env('AGENT_GOOGLE_BUSINESS_CLIENT_SECRET'),
+    ],
+
     'agent_google' => [
         'client_id' => env('AGENT_GOOGLE_CLIENT_ID'),
         'client_secret' => env('AGENT_GOOGLE_CLIENT_SECRET'),

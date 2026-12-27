@@ -29,7 +29,7 @@ Use the `facebook` channel. Bind only the verified numeric Page ID as a JSON str
 
 The existing platform system user needs access to the published Page, the `CREATE_CONTENT` task and Meta’s required [Page feed publishing permissions](https://developers.facebook.com/docs/graph-api/reference/page/feed/), including `pages_manage_posts`, `pages_read_engagement` and `pages_show_list`. Check [Page access requirements](https://developers.facebook.com/docs/graph-api/reference/page/) for the business and app. Keep the platform system user token in the existing server configuration. The worker obtains a Page token in memory and confirms its identity before publication.
 
-The owner enters one plain text message of up to 2,000 characters without links, markup, attachments or surrounding whitespace. Review both the Page name and numeric ID before approving. Approval publishes immediately with no paid promotion. The worker reads the [post](https://developers.facebook.com/docs/graph-api/reference/page-post/) back and checks the author, publication status and exact message. Removing the post later cannot retract copies others may have shared.
+For scheduled posts and approved photos use [Content Studio](content-meta.md). In Live Actions the owner enters one plain text message of up to 2,000 characters without links, markup, attachments or surrounding whitespace. Review both the Page name and numeric ID before approving. Approval publishes immediately with no paid promotion. The worker reads the [post](https://developers.facebook.com/docs/graph-api/reference/page-post/) back and checks the author, publication status and exact message. Removing the post later cannot retract copies others may have shared.
 
 ## Unconfirmed results
 

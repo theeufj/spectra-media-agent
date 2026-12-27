@@ -25,7 +25,7 @@ final class MarketingExecutionController extends Controller
         $this->tools->requireOwner($owner, $customer);
         $data = $request->validate(['task' => 'nullable|uuid']);
         $context = isset($data['task']) ? $this->actions->context($owner, $customer, $data['task']) : null;
-        $history = MarketingExecution::forCustomer($customer)->where('requested_by', $owner->id)
+        $history = MarketingExecution::forCustomer($customer)->where('requested_by', $owner->id)->whereNull('content_post_id')
             ->orderByRaw("case when status in ('review','running','queued','unconfirmed') then 0 else 1 end")
             ->latest('id')->limit(20)->get()->map(fn (MarketingExecution $action) => [
                 ...$action->only('uuid', 'channel', 'status', 'preview', 'receipt', 'expires_at', 'created_at', 'approved_at', 'finished_at'),
@@ -48,7 +48,7 @@ final class MarketingExecutionController extends Controller
     public function preview(Request $request, Customer $customer): RedirectResponse
     {
         $this->tools->requireOwner($request->user(), $customer);
-        $data = $request->validate(['channel' => ['required', Rule::in(array_keys(Destinations::CHANNELS))],
+        $data = $request->validate(['channel' => ['required', Rule::in(['facebook', 'mailchimp', 'wordpress', 'google_ads'])],
             'input' => 'required|array|max:2', 'task' => 'nullable|uuid']);
         try {
             $this->actions->prepare($request->user(), $customer, $data['channel'], $data['input'], $data['task'] ?? null);
@@ -62,7 +62,7 @@ final class MarketingExecutionController extends Controller
     public function decide(Request $request, Customer $customer, MarketingExecution $execution): RedirectResponse
     {
         $this->tools->requireOwner($request->user(), $customer);
-        abort_unless($execution->customer_id === $customer->id && $execution->requested_by === $request->user()->id, 404);
+        abort_unless($execution->content_post_id === null && $execution->customer_id === $customer->id && $execution->requested_by === $request->user()->id, 404);
         $data = $request->validate(['decision' => 'required|in:approve,cancel', 'confirm' => 'accepted_if:decision,approve']);
         try {
             $this->actions->decide($request->user(), $customer, $execution, $data['decision'] === 'cancel');

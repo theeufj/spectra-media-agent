@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\FacebookPagePost;
+use App\Services\AgentWork\Execution\PostImages;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -21,6 +22,12 @@ final class FacebookPageExecutionTest extends TestCase
     private const PAGE = ['page_id' => '12345'];
 
     private const INPUT = ['message' => "Now open!\nCome see us today."];
+
+    private const IMAGE = ['uuid' => '01a2a03c-30b7-7350-a05b-fb8f4020e7ea', 'digest' => 'approved', 'width' => 1000, 'height' => 750];
+
+    private const LINK = 'https://images.example.org/asset?signature=secret';
+
+    private array $photo = ['id' => '8899', 'from' => ['id' => '12345'], 'name' => self::INPUT['message'], 'page_story_id' => '12345_998'];
 
     private Customer $business;
 
@@ -44,6 +51,8 @@ final class FacebookPageExecutionTest extends TestCase
             ['GET', self::URL.'12345'] => Http::response($this->page),
             ['GET', self::URL.'me'] => Http::response($this->identity),
             ['POST', self::URL.'12345/feed'] => $this->writeFails ? Http::response('secret from provider', 503) : Http::response(['id' => '12345_998']),
+            ['POST', self::URL.'12345/photos'] => Http::response(['id' => '8899', 'post_id' => '12345_998']),
+            ['GET', self::URL.'8899'] => Http::response($this->photo),
             ['GET', self::URL.'12345_998'] => Http::response($this->post),
             default => throw new \LogicException('Unexpected provider request.'),
         });
@@ -69,6 +78,75 @@ final class FacebookPageExecutionTest extends TestCase
         Http::assertSent(fn (Request $request) => str_starts_with($request->url(), self::URL.'12345_998?'));
     }
 
+    public function test_photo_is_frozen_without_minting_a_link_then_published_once_with_the_caption(): void
+    {
+        $images = $this->createMock(PostImages::class);
+        $this->instance(PostImages::class, $images);
+        $images->expects($this->exactly(2))->method('snapshot')->with($this->business, self::IMAGE['uuid'])->willReturn(self::IMAGE);
+        $plan = $this->channel->prepare($this->business, self::PAGE, self::INPUT + ['asset_uuid' => self::IMAGE['uuid']]);
+        $this->assertSame(self::IMAGE, $plan['payload']['image']);
+        $this->assertStringContainsString(self::IMAGE['uuid'], $plan['preview']['Creative Studio photo']);
+        $this->assertStringNotContainsString('secret', json_encode($plan));
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+
+        $images->expects($this->once())->method('url')->with($this->business, self::IMAGE)->willReturn(self::LINK);
+        $result = $this->channel->execute($this->business, self::PAGE, $plan['payload']);
+        $this->assertSame('12345_998', $result['reference']);
+        $this->assertStringNotContainsString('secret', json_encode($result));
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+        Http::assertSent(fn (Request $request) => $request->url() === self::URL.'12345/photos'
+            && $request->hasHeader('Authorization', 'Bearer page-secret')
+            && $request->data() === ['url' => self::LINK, 'caption' => self::INPUT['message'], 'published' => 'true']);
+        Http::assertSent(fn (Request $request) => str_starts_with($request->url(), self::URL.'8899?'));
+        Http::assertSent(fn (Request $request) => str_starts_with($request->url(), self::URL.'12345_998?'));
+    }
+
+    #[TestWith(['changed'])]
+    #[TestWith(['removed'])]
+    #[TestWith(['added'])]
+    public function test_changed_photo_approval_cannot_create_a_link_or_publish(string $change): void
+    {
+        $images = $this->createMock(PostImages::class);
+        $this->instance(PostImages::class, $images);
+        $images->method('snapshot')->willReturn(self::IMAGE, ['digest' => 'changed'] + self::IMAGE);
+        $images->expects($this->never())->method('url');
+        $input = self::INPUT + ($change === 'added' ? [] : ['asset_uuid' => self::IMAGE['uuid']]);
+        $payload = $this->channel->prepare($this->business, self::PAGE, $input)['payload'];
+        if ($change === 'removed') {
+            unset($payload['image']);
+        } elseif ($change === 'added') {
+            $payload['image'] = self::IMAGE;
+        }
+        $this->expectException(ExecutionBlocked::class);
+        try {
+            $this->channel->execute($this->business, self::PAGE, $payload);
+        } finally {
+            Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+        }
+    }
+
+    #[TestWith(['from', ['id' => '222']])]
+    #[TestWith(['page_story_id', '12345_123'])]
+    #[TestWith(['name', 'different'])]
+    public function test_missing_photo_confirmation_is_an_uncertain_write(string $key, mixed $value): void
+    {
+        $images = $this->createMock(PostImages::class);
+        $this->instance(PostImages::class, $images);
+        $images->method('snapshot')->willReturn(self::IMAGE);
+        $images->method('url')->willReturn(self::LINK);
+        $this->photo[$key] = $value;
+        $plan = $this->channel->prepare($this->business, self::PAGE, self::INPUT + ['asset_uuid' => self::IMAGE['uuid']]);
+        try {
+            $this->channel->execute($this->business, self::PAGE, $plan['payload']);
+            $this->fail('Expected an unconfirmed publication.');
+        } catch (RuntimeException $e) {
+            $this->assertNotInstanceOf(ExecutionBlocked::class, $e);
+            $this->assertStringNotContainsString('secret', $e->getMessage());
+        }
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+    }
+
+    #[TestWith([['message' => 'Hello', 'asset_uuid' => 'https://example.com/a.jpg']])]
     #[TestWith([['message' => '']])]
     #[TestWith([['message' => 'See https://example.com']])]
     #[TestWith([['message' => 'Visit example.com']])]

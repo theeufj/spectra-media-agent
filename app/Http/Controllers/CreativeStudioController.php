@@ -49,6 +49,7 @@ final class CreativeStudioController extends Controller
 
         return Inertia::render('Agents/CreativeStudio', [
             'business' => $customer->only('name', 'uuid', 'website'),
+            'contentUrl' => route('agents.content.index', $customer),
             'workspaceUrl' => route('agents.workspace', $customer),
             'knowledgeUrl' => route('agents.knowledge.index', $customer),
             'modelLabel' => Str::headline(Str::after((string) config('ai.models.studio_image'), 'gemini-')),
@@ -186,14 +187,17 @@ final class CreativeStudioController extends Controller
     {
         $this->ready($request, $customer, $asset, 'update');
         $data = $request->validate(['approved' => 'required_without:favourite|boolean', 'favourite' => 'required_without:approved|boolean']);
-        if (isset($data['favourite'])) {
-            $asset->favourite = $request->boolean('favourite');
-        }
+        $review = StudioAsset::forCustomer($customer)->whereKey($asset->id);
+        $updates = isset($data['favourite']) ? ['favourite' => $request->boolean('favourite')] : [];
         if (isset($data['approved'])) {
-            $asset->approved_at = $request->boolean('approved') ? now() : null;
-            $asset->approved_by = $request->boolean('approved') ? $request->user()->id : null;
+            $approved = $request->boolean('approved');
+            $updates['approved_at'] = $approved ? now() : null;
+            $updates['approved_by'] = $approved ? $request->user()->id : null;
+            // A withdrawal and reapproval in one second must invalidate the old preview.
+            $review->increment('approval_version', 1, $updates);
+        } else {
+            $review->update($updates);
         }
-        $asset->save();
 
         return $this->backToStudio($customer);
     }

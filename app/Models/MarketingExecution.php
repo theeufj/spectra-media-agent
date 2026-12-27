@@ -7,6 +7,7 @@ use App\Models\Concerns\HasPublicUuid;
 use Illuminate\Database\Eloquent\Model;
 
 /**
+ * @property \Carbon\CarbonImmutable|null $publish_at
  * @property array $preview
  * @property array|null $payload
  * @property array|null $receipt
@@ -26,6 +27,6 @@ final class MarketingExecution extends Model
     protected function casts(): array
     {
         return ['preview' => 'encrypted:array', 'payload' => 'encrypted:array', 'receipt' => 'encrypted:array',
-            'expires_at' => 'immutable_datetime', 'approved_at' => 'immutable_datetime', 'started_at' => 'immutable_datetime', 'finished_at' => 'immutable_datetime'];
+            'publish_at' => 'immutable_datetime', 'expires_at' => 'immutable_datetime', 'approved_at' => 'immutable_datetime', 'started_at' => 'immutable_datetime', 'finished_at' => 'immutable_datetime'];
     }
 }

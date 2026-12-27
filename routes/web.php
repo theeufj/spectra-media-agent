@@ -24,6 +24,9 @@ use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/auth.php';
 
+Route::get('/agent-post-image.jpg', [\App\Http\Controllers\AgentPostImageController::class, '__invoke'])
+    ->withoutMiddleware('web')->middleware('throttle:60,1,agent-post-image')->name('agents.post-image');
+
 Route::get('/terms-of-service', [LegalController::class, 'terms'])->name('terms');
 Route::get('/privacy-policy', [LegalController::class, 'privacy'])->name('privacy');
 
@@ -117,6 +120,15 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
         Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
     });
+    Route::prefix('/businesses/{customer}/agents/content')->name('agents.content.')->middleware('throttle:65,1,agent-content')
+        ->controller(\App\Http\Controllers\ContentStudioController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::put('/{post}', 'update')->whereUuid('post')->name('update');
+            Route::delete('/{post}', 'destroy')->whereUuid('post')->name('destroy');
+            Route::post('/{post}/preview', 'preview')->whereUuid('post')->middleware('throttle:12,1,content-preview')->name('preview');
+            Route::post('/{post}/decision', 'decide')->whereUuid('post')->name('decide');
+        });
     Route::prefix('/businesses/{customer}/agents/execution')->name('agents.execution.')->middleware('throttle:35,1,marketing-execution')->group(function () {
         Route::get('/', [MarketingExecutionController::class, 'index'])->name('index');
         Route::post('/', [MarketingExecutionController::class, 'preview'])->middleware('throttle:6,1,marketing-previews')->name('preview');

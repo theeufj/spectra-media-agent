@@ -1,0 +1,227 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ContentPost;
+use App\Models\Customer;
+use App\Models\StudioAsset;
+use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\Execution\Destinations;
+use App\Services\AgentWork\Execution\ExecutionBlocked;
+use App\Services\AgentWork\Execution\MarketingActions;
+use App\Services\Creative\StudioContext;
+use App\Services\Creative\StudioWorkspace;
+use Carbon\CarbonImmutable;
+use DateTimeZone;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+
+final class ContentStudioController extends Controller
+{
+    public function __construct(private readonly AgentTools $tools, private readonly StudioWorkspace $studio, private readonly MarketingActions $actions) {}
+
+    private function owner(Request $request, Customer $customer, ?ContentPost $post = null): void
+    {
+        $this->tools->requireOwner($request->user(), $customer);
+        if ($post) {
+            abort_unless($post->customer_id === $customer->id && $post->user_id === $request->user()->id, 404);
+        }
+    }
+
+    public function index(Request $request, Customer $customer, Destinations $destinations, StudioContext $copy): Response
+    {
+        $this->owner($request, $customer);
+        $query = $request->validate(['month' => ['sometimes', 'date_format:Y-m', 'regex:/^(19|20|21)[0-9]{2}-[01][0-9]$/D'], 'focus' => 'nullable|uuid']);
+        $zone = $customer->timezone ?: 'UTC';
+        $today = CarbonImmutable::now($zone);
+        $month = $query['month'] ?? $today->format('Y-m');
+        $start = CarbonImmutable::parse($month.'-01', $zone);
+        $end = $start->addMonth();
+        $hire = $this->studio->hire($customer);
+        $targets = $destinations->options($customer, true);
+        $channels = [];
+        foreach (Destinations::SOCIAL as $key) {
+            $channels[$key] = ['label' => $key === 'facebook' ? 'Facebook' : Destinations::CHANNELS[$key]['name'],
+                'connected' => isset($targets[$key]), 'agent' => str(Destinations::CHANNELS[$key]['agent'])->headline()->replace('Seo', 'SEO')->toString()];
+        }
+        $base = route('agents.content.index', $customer);
+        Inertia::encryptHistory();
+
+        return Inertia::render('Agents/ContentStudio', [
+            'business' => $customer->only('name', 'uuid', 'website'), 'timezone' => $zone, 'today' => $today->toDateString(),
+            'month' => $month, 'focus' => $query['focus'] ?? null, 'channels' => $channels,
+            'indexUrl' => $base, 'workspaceUrl' => route('agents.workspace', $customer),
+            'studioUrl' => $hire ? route('agents.studio.index', $customer) : null,
+            'copy' => fn () => $hire ? array_intersect_key($copy->copy($customer, $hire), ['headlines' => true, 'descriptions' => true]) : [],
+            'assets' => fn () => $hire ? StudioAsset::forCustomer($customer)->where('agent_hire_id', $hire->id)
+                ->where('status', 'ready')->whereNotNull('approved_at')->orderByDesc('favourite')->latest('id')->get()
+                ->map(fn (StudioAsset $asset) => ['uuid' => $asset->uuid, 'title' => $asset->settings['title'] ?? 'Studio image',
+                    'thumbnailUrl' => route('agents.studio.image', [$customer, $asset, 'thumbnail' => 1]),
+                    'imageUrl' => route('agents.studio.image', [$customer, $asset])]) : [],
+            'posts' => fn () => ContentPost::forCustomer($customer)->where('user_id', $request->user()->id)
+                ->whereRaw('COALESCE(publish_at, created_at) >= ? AND COALESCE(publish_at, created_at) < ?', [$start->utc(), $end->utc()])
+                ->with('execution')->orderByRaw('COALESCE(publish_at, created_at), id')->get()
+                ->map(fn (ContentPost $post) => $this->present($post, $customer, $zone)),
+        ]);
+    }
+
+    private function present(ContentPost $post, Customer $business, string $zone): array
+    {
+        $execution = $post->execution;
+        $args = [$business, $post];
+
+        return [
+            'uuid' => $post->uuid, 'revision' => $post->revision, 'channel' => $post->channel,
+            'input' => $post->content, 'schedule' => $post->publish_at?->setTimezone($zone)->format('Y-m-d\TH:i'),
+            'day' => ($post->publish_at ?? $post->created_at->toImmutable())->setTimezone($zone)->toDateString(),
+            'status' => $execution->status ?? 'draft', 'execution' => $execution?->only('uuid', 'preview', 'expires_at', 'receipt', 'finished_at'),
+            'url' => route('agents.content.update', $args), 'previewUrl' => route('agents.content.preview', $args),
+            'decideUrl' => route('agents.content.decide', $args),
+        ];
+    }
+
+    /** Interpret the business's wall time exactly, including gaps and duplicated times at DST boundaries. */
+    private function instant(?string $value, Customer $customer): ?CarbonImmutable
+    {
+        if ($value === null) {
+            return null;
+        }
+        $zone = new DateTimeZone($customer->timezone ?: 'UTC');
+        $wall = CarbonImmutable::parse($value, 'UTC');
+        $offsets = array_unique(array_column($zone->getTransitions($wall->timestamp - 86400, $wall->timestamp + 86400) ?: [], 'offset'));
+        $matches = [];
+        foreach ($offsets ?: [$zone->getOffset($wall)] as $offset) {
+            $at = $wall->subSeconds($offset);
+            if ($at->setTimezone($zone)->format('Y-m-d\TH:i') === $value) {
+                $matches[] = $at;
+            }
+        }
+        if (count($matches) !== 1 || ! $matches[0]->isFuture()) {
+            throw ValidationException::withMessages(['schedule' => 'Choose a future time in the business timezone. Avoid skipped or repeated hours when the clocks change.']);
+        }
+
+        return $matches[0];
+    }
+
+    public function store(Request $request, Customer $customer): RedirectResponse
+    {
+        return $this->save($request, $customer, null);
+    }
+
+    public function update(Request $request, Customer $customer, ContentPost $post): RedirectResponse
+    {
+        return $this->save($request, $customer, $post);
+    }
+
+    private function save(Request $request, Customer $customer, ?ContentPost $post): RedirectResponse
+    {
+        $this->owner($request, $customer, $post);
+        $data = $request->validate([
+            'schedule' => ['nullable', 'date_format:Y-m-d\TH:i', 'regex:/^2[01]\d{2}-/'],
+            'revision' => $post ? 'required|integer|min:1' : 'missing',
+            'posts' => 'required|array|list|min:1|max:'.($post ? 1 : 3),
+            'posts.*' => 'array:channel,message,asset_uuid,cta_url',
+            'posts.*.channel' => ['required', 'distinct:strict', Rule::in(Destinations::SOCIAL)],
+            'posts.*.message' => 'required|string|max:2200',
+            'posts.*.asset_uuid' => 'nullable|uuid',
+            'posts.*.cta_url' => 'nullable|string|url:https|max:1024',
+        ]);
+        $first = DB::transaction(function () use ($data, $customer, $request, $post) {
+            $business = Customer::lockForUpdate()->findOrFail($customer->id);
+            $this->owner($request, $business, $post);
+            $at = $this->instant($data['schedule'] ?? null, $business);
+            $draft = $post ? $this->editable($business, $post, $data['revision']) : null;
+            $first = null;
+            foreach ($data['posts'] as $i => $input) {
+                $channel = $input['channel'];
+                unset($input['channel']);
+                $input = array_filter($input, fn ($v) => $v !== null);
+                $limit = match ($channel) {
+                    'instagram' => 2200, 'facebook' => 2000, default => 1500,
+                };
+                if (mb_strlen($input['message']) > $limit) {
+                    throw ValidationException::withMessages(["posts.$i.message" => "Keep the caption to $limit characters."]);
+                }
+                if (isset($input['cta_url']) && ($channel !== 'google_business_profile' ||
+                    strcasecmp((string) parse_url($input['cta_url'], PHP_URL_HOST), (string) parse_url($business->website, PHP_URL_HOST)) !== 0)) {
+                    throw ValidationException::withMessages(["posts.$i.cta_url" => 'Use a Google Learn more link on the business website.']);
+                }
+                if (isset($input['asset_uuid'])) {
+                    $hire = $this->studio->hire($business);
+                    if (! $hire || ! StudioAsset::forCustomer($business)->where('agent_hire_id', $hire->id)
+                        ->where('uuid', $input['asset_uuid'])->where('status', 'ready')->whereNotNull('approved_at')->exists()) {
+                        throw ValidationException::withMessages(["posts.$i.asset_uuid" => 'Choose an approved image from this business’s Creative Studio.']);
+                    }
+                }
+                $current = $draft ?? new ContentPost(['customer_id' => $business->id, 'user_id' => $request->user()->id]);
+                $current->fill(['revision' => ($current->revision ?? 0) + 1, 'channel' => $channel, 'content' => $input, 'publish_at' => $at])->save();
+                $first ??= $current;
+            }
+
+            return $first;
+        });
+
+        return $this->backToPost($customer, $first);
+    }
+
+    private function editable(Customer $business, ContentPost $post, int $revision): ContentPost
+    {
+        $draft = ContentPost::forCustomer($business)->lockForUpdate()->findOrFail($post->id);
+        if ($draft->revision !== $revision || $draft->execution()->exists()) {
+            throw ValidationException::withMessages(['post' => 'This post has changed or entered review. Refresh before editing.']);
+        }
+
+        return $draft;
+    }
+
+    public function destroy(Request $request, Customer $customer, ContentPost $post): RedirectResponse
+    {
+        $this->owner($request, $customer, $post);
+        $data = $request->validate(['revision' => 'required|integer|min:1']);
+        DB::transaction(fn () => $this->editable($customer, $post, $data['revision'])->delete());
+
+        return $this->backToPost($customer, $post, false);
+    }
+
+    public function preview(Request $request, Customer $customer, ContentPost $post): RedirectResponse
+    {
+        $this->owner($request, $customer, $post);
+        $data = $request->validate(['revision' => 'required|integer|min:1']);
+        if ((int) $data['revision'] !== $post->revision || $post->execution()->exists()) {
+            throw ValidationException::withMessages(['post' => 'Refresh the calendar before reviewing this post.']);
+        }
+        try {
+            $this->actions->prepare($request->user(), $customer, $post->channel, $post->content, null, $post);
+        } catch (ExecutionBlocked $e) {
+            throw ValidationException::withMessages(['post' => $e->getMessage()]);
+        }
+
+        return $this->backToPost($customer, $post);
+    }
+
+    public function decide(Request $request, Customer $customer, ContentPost $post): RedirectResponse
+    {
+        $this->owner($request, $customer, $post);
+        $data = $request->validate(['decision' => 'required|in:approve,cancel', 'confirm' => 'accepted_if:decision,approve', 'execution_uuid' => 'required|uuid']);
+        $execution = $post->execution()->where('customer_id', $customer->id)->where('uuid', $data['execution_uuid'])->firstOrFail();
+        try {
+            $this->actions->decide($request->user(), $customer, $execution, $data['decision'] === 'cancel');
+        } catch (ExecutionBlocked $e) {
+            throw ValidationException::withMessages(['post' => $e->getMessage()]);
+        }
+
+        return $this->backToPost($customer, $post);
+    }
+
+    private function backToPost(Customer $business, ContentPost $post, bool $focus = true): RedirectResponse
+    {
+        return redirect()->route('agents.content.index', [$business,
+            'month' => ($post->publish_at ?? $post->created_at->toImmutable())->setTimezone($business->timezone ?: 'UTC')->format('Y-m'),
+            'focus' => $focus ? $post->uuid : null]);
+    }
+}

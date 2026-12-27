@@ -32,7 +32,7 @@ final class ExecuteMarketingAction implements ShouldQueue
 
     public static function expire(): void
     {
-        MarketingExecution::whereIn('status', ['review', 'queued'])->where('expires_at', '<=', now())
+        MarketingExecution::whereIn('status', ['review', 'queued', 'scheduled'])->where('expires_at', '<=', now())
             ->update(['status' => 'expired', 'finished_at' => now(), 'payload' => null]);
         MarketingExecution::where('status', 'running')->where('started_at', '<', now()->subMinutes(5))
             ->update(['status' => 'unconfirmed', 'finished_at' => now(), 'payload' => null]);

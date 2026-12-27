@@ -46,7 +46,7 @@ class AgentScheduleTest extends TestCase
             $this->assertTrue($event->runInBackground);
             $commands[] = explode(' ', Event::normalizeCommand($event->command))[2];
         }
-        $this->assertEqualsCanonicalizing([DispatchAgentWork::class, ArchiveActivityLogs::class], $jobs);
+        $this->assertEqualsCanonicalizing([DispatchAgentWork::class, \App\Jobs\Scheduled\DispatchScheduledPosts::class, ArchiveActivityLogs::class], $jobs);
         $this->assertEqualsCanonicalizing([
             'backup:run', 'backup:clean', 'backup:monitor', 'queue:prune-failed',
             'queue:prune-batches', 'passport:purge', 'auth:clear-resets', 'model:prune',

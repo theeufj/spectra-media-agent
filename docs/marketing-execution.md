@@ -2,14 +2,19 @@
 
 ## What the owner can do
 
-The Marketing Manager can recommend work through MCP. The owner opens the review link, chooses checks or drafts, and approves that work. This approval leaves external accounts unchanged. A separate **Live actions** review is required for every provider change.
+The Marketing Manager can recommend work through MCP. The owner opens the review link, chooses checks or drafts, and approves that work. This approval leaves external accounts unchanged. Every provider change requires a separate review in **Content Studio** or **Live actions**.
 
 | Assigned agent | Destination | Change available in this version |
 | --- | --- | --- |
 | Paid Media Manager | [Google Ads](execution-google.md) | Pause or enable one existing campaign at its current budget |
 | Ad Creative Producer | [Mailchimp](execution-outreach.md) | Send one unsent regular draft to one subscribed audience with an operator limit of 1–500 |
-| Ad Creative Producer | [Facebook Page](execution-outreach.md) | Publish one plain text post |
+| Ad Creative Producer | [Facebook Page and Instagram](content-meta.md) | Publish a Page update or Instagram feed photo |
+| SEO Auditor | [Google Business Profile](content-google.md) | Publish a standard local update |
 | SEO Auditor | [WordPress](execution-wordpress.md) | Change the title or excerpt on one published page |
+
+For social posts, use the [Content Studio and publishing calendar](content-studio.md). The original Facebook text action remains available in Live actions.
+
+## Using Live actions
 
 1. Open **Live actions** in the business workspace, or **Preview a separate live action** on a matching investigation task. If the task needs evidence, resolve that gap before proceeding.
 2. Choose the destination and change. When the agent has prepared an SEO snippet or headline comparison, the owner can copy candidate text into editable fields. A WordPress excerpt and an SEO description can appear in different places. Check the theme. For email, check Mailchimp’s rendered draft and audience.
@@ -28,14 +33,14 @@ php artisan agents:execution-bind "$BUSINESS_UUID" "$CHANNEL" --confirm-ownershi
 php artisan agents:execution-bind "$BUSINESS_UUID" "$CHANNEL" --revoke
 ```
 
-Use the first command to bind and the second only to revoke. Channels are `google_ads`, `mailchimp`, `facebook` and `wordpress`. Binding credentials and action content are encrypted in the database. Replacing a binding cancels outstanding previews and queued requests. Revoking clears credentials immediately. A worker already in flight may finish. Check the provider before moving a reserved target to another workspace.
+Use the first command to bind and the second only to revoke. Channels are `google_ads`, `mailchimp`, `facebook`, `instagram`, `google_business_profile` and `wordpress`. Binding credentials and action content are encrypted in the database. Replacing a binding cancels outstanding previews, scheduled posts and queued requests. Revoking clears credentials immediately. A worker already in flight may finish. Check the provider before moving a reserved target to another workspace.
 
 ## Verification and recovery
 
 The worker checks ownership, the current assignment, the reviewed destination and relevant provider state again. It makes one write attempt. A provider can still change between the last check and the write. Keep the destination, campaign, budget, email draft and audience stable during review and execution.
 
 - **Blocked** means the checks stopped a change before the write. Correct the cause and prepare a new preview.
-- **Unconfirmed** means the write might have taken effect. Further actions on that destination are blocked. Do not retry the job. Check the provider’s campaign history, send activity, Page feed or page revisions for the exact change. Confirm there is no outstanding request. Leave unresolved cases blocked.
+- **Unconfirmed** means the write might have taken effect. Further actions on that destination are blocked. Do not retry the job. Check the provider’s campaign history, send activity, social feed, Google location or page revisions for the exact change. Confirm there is no outstanding request. Leave unresolved cases blocked.
 - After verifying the final state, an operator can record `applied` or `not-applied` with the business and action UUIDs. The command does not contact the provider or replay the action. It releases a revoked target after recording the outcome.
 
 ```sh

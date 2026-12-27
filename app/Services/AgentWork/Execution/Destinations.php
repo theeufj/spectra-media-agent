@@ -12,7 +12,11 @@ use Illuminate\Validation\Rule;
 
 final class Destinations
 {
+    public const SOCIAL = ['instagram', 'facebook', 'google_business_profile'];
+
     public const CHANNELS = [
+        'instagram' => ['agent' => 'ad_creative_producer', 'name' => 'Instagram', 'class' => InstagramPost::class],
+        'google_business_profile' => ['agent' => 'seo_auditor', 'name' => 'Google Business Profile', 'class' => BusinessProfilePost::class],
         'google_ads' => ['agent' => 'paid_media_manager', 'name' => 'Google Ads campaign', 'class' => GoogleCampaign::class],
         'mailchimp' => ['agent' => 'ad_creative_producer', 'name' => 'Mailchimp email', 'class' => MailchimpCampaign::class],
         'facebook' => ['agent' => 'ad_creative_producer', 'name' => 'Facebook Page post', 'class' => FacebookPagePost::class],
@@ -24,10 +28,13 @@ final class Destinations
         return app(self::CHANNELS[$channel]['class']);
     }
 
-    public function options(Customer $business): array
+    public function options(Customer $business, bool $includeContent = false): array
     {
         $list = [];
         foreach (MarketingDestination::forCustomer($business)->whereNotNull('binding')->get() as $destination) {
+            if (! $includeContent && in_array($destination->channel, ['instagram', 'google_business_profile'], true)) {
+                continue;
+            }
             if ($this->hire($business, $destination)) {
                 $list[$destination->channel] = self::CHANNELS[$destination->channel]['name'];
             }
@@ -74,7 +81,7 @@ final class Destinations
                     // Revocation clears credentials immediately. Keep the destination reserved until the outcome is known.
                     $target = $destination->target;
                 }
-                (clone $jobs)->whereIn('status', ['review', 'queued'])->update(['status' => 'cancelled', 'finished_at' => now(), 'payload' => null]);
+                (clone $jobs)->whereIn('status', ['review', 'queued', 'scheduled'])->update(['status' => 'cancelled', 'finished_at' => now(), 'payload' => null]);
             }
             if ($binding) {
                 if (! $business->agent_invite_only || $business->is_sandbox || $business->hasAdvertising()) {
@@ -100,6 +107,8 @@ final class Destinations
         $fields = match ($channel) {
             'google_ads' => ['customer_id' => ['required', 'string', 'regex:/^\d{10}$/D'], 'campaign_id' => ['required', 'string', 'regex:/^[1-9]\d{0,18}$/D'], 'currency' => 'required|string|regex:/^[A-Z]{3}$/D'],
             'facebook' => ['page_id' => $id],
+            'instagram' => ['page_id' => $id, 'instagram_id' => $id],
+            'google_business_profile' => ['account_id' => $id, 'location_id' => $id, 'refresh_token' => 'required|string|max:4096'],
             'wordpress' => ['page_id' => 'required|integer|min:1', 'host' => 'required|string|max:253', 'username' => 'required|string|max:150', 'application_password' => 'required|string|max:256'],
             'mailchimp' => ['list_id' => 'required|string|alpha_num:ascii|max:32', 'api_key' => 'required|string|max:256', 'max_recipients' => 'required|integer|min:1|max:500'],
             default => throw new ExecutionBlocked('Unknown channel.'),
@@ -108,6 +117,8 @@ final class Destinations
         $key = match ($channel) {
             'google_ads' => $binding['customer_id'].'/'.$binding['campaign_id'],
             'facebook' => $binding['page_id'],
+            'instagram' => $binding['instagram_id'],
+            'google_business_profile' => $binding['location_id'],
             'wordpress' => strtolower($binding['host']).'/'.$binding['page_id'],
             'mailchimp' => strtolower($binding['list_id']),
         };
@@ -120,7 +131,9 @@ final class Destinations
         $fields = match ($channel) {
             'google_ads' => ['status' => ['required', Rule::in(['PAUSED', 'ENABLED'])],
                 'max_daily_budget' => ['required_if:status,ENABLED', 'prohibited_unless:status,ENABLED', 'string', 'max:14', 'regex:/^\d+(\.\d{1,2})?$/D']],
-            'facebook' => ['message' => 'required|string|max:2000'],
+            'facebook' => ['message' => 'required|string|max:2000', 'asset_uuid' => 'sometimes|required|uuid'],
+            'instagram' => ['message' => 'required|string|max:2200', 'asset_uuid' => 'required|uuid'],
+            'google_business_profile' => ['message' => 'required|string|max:1500', 'asset_uuid' => 'sometimes|required|uuid', 'cta_url' => 'sometimes|required|string|url:https|max:1024'],
             'mailchimp' => ['campaign_id' => 'required|string|alpha_num:ascii|max:32'],
             'wordpress' => ['title' => 'required_without:excerpt|sometimes|string|max:160', 'excerpt' => 'required_without:title|sometimes|string|max:500'],
             default => throw new ExecutionBlocked('Unknown channel.'),
