@@ -143,9 +143,16 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         });
     Route::prefix('/businesses/{customer}/agents/execution')->name('agents.execution.')->middleware('throttle:35,1,marketing-execution')->group(function () {
         Route::get('/', [MarketingExecutionController::class, 'index'])->name('index');
+        Route::get('/mailchimp/drafts', [MarketingExecutionController::class, 'drafts'])->middleware('throttle:12,1,mailchimp-reads')->name('mailchimp.drafts');
+        Route::get('/mailchimp/{execution}/results', [MarketingExecutionController::class, 'results'])->whereUuid('execution')->middleware('throttle:12,1,mailchimp-reads')->name('mailchimp.results');
         Route::post('/', [MarketingExecutionController::class, 'preview'])->middleware('throttle:6,1,marketing-previews')->name('preview');
         Route::post('/{execution}', [MarketingExecutionController::class, 'decide'])->whereUuid('execution')->name('decide');
     });
+    Route::prefix('/businesses/{customer}/agents/weekly-review')->name('agents.weekly-review.')
+        ->controller(\App\Http\Controllers\AgentWeeklyReviewController::class)->group(function () {
+            Route::get('/', 'show')->name('show');
+            Route::post('/', 'store')->middleware('throttle:20,1,weekly-review')->name('store');
+        });
     Route::prefix('/businesses/{customer}/agents/marketing-plan')->name('agents.marketing-plan.')->middleware('throttle:40,1,marketing-plan')->group(function () {
         Route::get('/', [MarketingPlanController::class, 'show'])->name('show');
         Route::post('/', [MarketingPlanController::class, 'save'])->name('save');
@@ -167,6 +174,8 @@ Route::middleware(['auth', 'verified', 'admin', \App\Http\Middleware\EnsureAgent
     Route::get('/', [AgentOperationsController::class, 'index'])->name('index');
     Route::post('/', [AgentOperationsController::class, 'store'])->name('store');
     Route::post('/invitations', [AgentOperationsController::class, 'invite'])->middleware('throttle:10,1')->name('invitations.store');
+    Route::post('/{customer}/pilot', [AgentOperationsController::class, 'pilot'])->middleware('throttle:30,1')->name('pilot');
+    Route::get('/{customer}/weekly-review', [\App\Http\Controllers\AgentWeeklyReviewController::class, 'show'])->name('weekly-review');
     Route::get('/{customer}', [AgentOnboardingController::class, 'workspace'])->name('show');
     Route::post('/{customer}/invitations', [AgentInvitationController::class, 'send'])->middleware('throttle:10,1')->name('invite');
     Route::delete('/{customer}/invitations/{id}', [AgentInvitationController::class, 'revoke'])->whereNumber('id')->name('revoke');

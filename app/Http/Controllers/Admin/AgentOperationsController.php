@@ -11,6 +11,7 @@ use App\Rules\SafePublicUrl;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentHires;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\ClientOnboarding;
 use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,7 +23,7 @@ use Inertia\Response;
 
 final class AgentOperationsController extends Controller
 {
-    public function index(Request $request, AgentCatalogue $catalogue): Response
+    public function index(Request $request, AgentCatalogue $catalogue, ClientOnboarding $onboarding): Response
     {
         abort_unless(config('agent_work.enabled') && $request->user()->isFullAdmin(), 404);
         $businesses = Customer::agentBusinesses()
@@ -60,7 +61,28 @@ final class AgentOperationsController extends Controller
 
         $roles = $catalogue->options();
 
-        return Inertia::render('Agents/Operations', compact('businesses', 'exceptions', 'roles'));
+        return Inertia::render('Agents/Operations', [
+            ...compact('businesses', 'exceptions', 'roles'),
+            'pilot' => fn () => $onboarding->progress(),
+        ]);
+    }
+
+    public function pilot(Request $request, Customer $customer): RedirectResponse
+    {
+        abort_unless(config('agent_work.enabled') && $request->user()->isFullAdmin(), 404);
+        $request->validate(['track' => ['required', 'boolean']]);
+        $track = $request->boolean('track');
+
+        DB::transaction(function () use ($customer, $track) {
+            $business = Customer::agentBusinesses()->where('agent_invite_only', true)
+                ->lockForUpdate()->findOrFail($customer->id);
+            if ($track !== ($business->getAttribute('agent_pilot_started_at') !== null)) {
+                $business->agent_pilot_started_at = $track ? now() : null;
+                $business->save();
+            }
+        });
+
+        return redirect()->route('admin.agents.index');
     }
 
     public function invite(Request $request, AgentCatalogue $catalogue, WorkspaceInvitations $invitations): RedirectResponse

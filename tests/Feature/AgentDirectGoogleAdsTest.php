@@ -71,6 +71,57 @@ final class AgentDirectGoogleAdsTest extends TestCase
         $this->assertStringNotContainsString('owner-token', $request->url());
     }
 
+    private function campaign(string $id, string $status, string $cost, string $clicks, float $conversions): array
+    {
+        return [
+            'customer' => $this->account() + ['currencyCode' => 'AUD', 'timeZone' => 'Australia/Sydney'],
+            'campaign' => ['id' => $id, 'status' => $status],
+            'metrics' => ['costMicros' => $cost, 'clicks' => $clicks, 'conversions' => $conversions],
+        ];
+    }
+
+    public function test_campaign_review_handles_local_dates_status_and_fractional_conversions_without_inventing_losses(): void
+    {
+        $this->grant->credentials = ['direct' => true, 'campaign_review_for' => 'authorised'];
+        Http::fake([self::SEARCH => Http::response(['results' => [
+            $this->campaign('1', 'PAUSED', '12120000', '10', 0),
+            $this->campaign('2', 'ENABLED', '9120000', '0', 0),
+            $this->campaign('3', 'ENABLED', '3000000', '8', 1.25),
+            $this->campaign('4', 'ENABLED', '999', '3', 0.001),
+            $this->campaign('5', 'ENABLED', '0', '0', 0),
+        ]])]);
+        $rows = $this->reader->campaignReview($this->business, $this->grant, 'owner-token');
+        $this->assertCount(5, $rows);
+        $this->assertStringContainsString('Currently paused. 2026-12-16 to 2026-12-22 (Australia/Sydney)', $rows[0]['detail']);
+        $this->assertStringContainsString('Spend without clicks', $rows[1]['title']);
+        $this->assertStringContainsString('attributed conversions 1.25', $rows[2]['detail']);
+        $this->assertStringContainsString('AUD under 0.01, clicks 3, attributed conversions under 0.01', $rows[3]['detail']);
+        $this->assertStringContainsString('Check delivery', $rows[4]['title']);
+        $this->assertStringNotContainsString('No attributed conversions', json_encode($rows));
+        $this->assertOwnerRequest(Http::recorded()->first()[0]);
+    }
+
+    #[TestWith(['customer.currencyCode', 'USD'])]
+    #[TestWith(['customer.id', '3333333333'])]
+    #[TestWith(['customer.manager', true])]
+    #[TestWith(['customer.timeZone', 'UTC'])]
+    #[TestWith(['campaign.status', 'REMOVED'])]
+    #[TestWith(['campaign.id', '1'])]
+    #[TestWith(['metrics.costMicros', '20000000'])]
+    #[TestWith(['metrics.clicks', '3.3'])]
+    #[TestWith(['metrics.conversions', null])]
+    public function test_campaign_review_discards_the_whole_ranking_if_any_row_is_invalid(string $field, mixed $value): void
+    {
+        $this->grant->credentials = ['direct' => true, 'campaign_review_for' => 'authorised'];
+        $row = $this->campaign('2', 'ENABLED', '6000000', '8', 1);
+        data_set($row, $field, $value);
+        Http::fake([self::SEARCH => Http::response(['results' => [
+            $this->campaign('1', 'ENABLED', '12120000', '10', 0), $row,
+        ]])]);
+        $this->expectException(WorkUnavailable::class);
+        $this->reader->campaignReview($this->business, $this->grant, 'owner-token');
+    }
+
     public function test_discovery_only_offers_direct_live_advertisers_and_never_follows_a_manager_tree(): void
     {
         $ids = [

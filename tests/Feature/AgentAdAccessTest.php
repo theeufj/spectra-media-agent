@@ -11,6 +11,7 @@ use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\DirectAdAccess;
+use App\Services\AgentWork\Mcp\AgentReader;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\AgentWork\WorkUnavailable;
 use Carbon\CarbonImmutable;
@@ -207,6 +208,7 @@ final class AgentAdAccessTest extends TestCase
         $this->assertNull(AgentTools::managedAccount($this->business->refresh()));
         $this->assertNull(AgentTools::managedMicrosoftAccount($this->business));
         $this->assertFalse($this->business->hasAdvertising());
+        Http::assertNotSent(fn (Request $r) => str_contains($r['query'] ?? '', 'FROM campaign'));
         $this->delete(route('agents.tools.disconnect', [$this->business, $tool]))->assertSessionHasNoErrors();
         $this->expectException(WorkUnavailable::class);
         app(DirectAdAccess::class)->export($this->business, $hire, $grant, 'old');
@@ -411,6 +413,113 @@ final class AgentAdAccessTest extends TestCase
             $this->assertSame('No recorded activity', $metrics['Google Ads activity']);
             $this->assertArrayNotHasKey('Google Ads spend', $metrics);
         }
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_only_the_approved_paid_hire_gets_anonymous_campaign_findings_in_work_and_mcp(bool $partial): void
+    {
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'reporting_analyst');
+        $mocks = $this->google();
+        $mocks[self::GOOGLE_TOKEN]->push(['access_token' => 'private-access', 'scope' => self::GOOGLE]);
+        $campaign = [
+            'customer' => ['id' => '1234567890', 'manager' => false, 'testAccount' => false, 'status' => 'ENABLED', 'currencyCode' => 'AUD', 'timeZone' => 'UTC'],
+            'campaign' => ['id' => '7531598765', 'name' => 'private-campaign', 'status' => 'ENABLED'],
+            'metrics' => ['costMicros' => '7205000', 'clicks' => '20', 'conversions' => 0],
+        ];
+        $mocks[self::GOOGLE_API.'/1234567890/googleAds:search']->push(['results' => [$campaign]]
+            + ($partial ? ['nextPageToken' => 'private-next'] : []));
+        Http::fake($mocks);
+        $paid = $this->business->agentHires()->where('role', 'paid_media_manager')->sole();
+        $analyst = $this->business->agentHires()->where('role', 'reporting_analyst')->sole();
+        $access = ['insights' => true, 'insightIds' => [$paid->uuid, $analyst->uuid]];
+        $selection = $this->discover('google_ads', $access);
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $selection)->assertSessionHasNoErrors();
+        $source = collect($this->page()['tools'])->sole('key', 'google_ads');
+        $this->assertSame($paid->uuid, $source['campaignReviewer']);
+        $this->assertFalse($source['campaignReview']);
+        $authorize = route('agents.tools.authorize', [$this->business, 'google_ads']);
+        $share = $access + ['connection' => $source['connection'], 'consent' => true];
+        $this->post($authorize, $share + ['campaignReviewFor' => $analyst->uuid])->assertSessionHasErrors('campaignReviewFor');
+        $this->post($authorize, $share + ['campaignReviewFor' => $paid->uuid])->assertSessionHasNoErrors();
+        $approved = collect($this->page()['tools'])->sole('key', 'google_ads');
+        $this->assertTrue($approved['campaignReview']);
+
+        foreach ([$paid, $analyst] as $hire) {
+            $hire->refresh();
+            $item = $hire->workItems()->where('status', 'queued')->where('scope_version', $hire->scope_version)->sole();
+            (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+            $this->assertSame('completed', $item->refresh()->status, json_encode($item->failure));
+            $work = $item->events()->where('event', 'completed')->sole()->evidence;
+            $mcp = app(AgentReader::class)->report($hire)['report'];
+            $next = collect($mcp['next_steps'] ?? [])->firstWhere('title', 'Check Google campaign attribution');
+            $this->assertSame($hire === $paid && ! $partial, $next !== null);
+            if ($next) {
+                $this->assertSame('proposed', $next['status']);
+                $this->assertTrue($next['manual']);
+            }
+            foreach ([$work, $mcp] as $report) {
+                $text = json_encode($report);
+                $this->assertStringContainsString('9.85', $text);
+                foreach (['private-', '7531598765', '1234567890'] as $sensitive) {
+                    $this->assertStringNotContainsString($sensitive, $text);
+                }
+                if ($hire === $paid && ! $partial) {
+                    $this->assertStringContainsString('Spend rank 1', $text);
+                    $this->assertStringContainsString('2026-12-16 to 2026-12-22 (UTC)', $text);
+                    $this->assertStringContainsString('Currently enabled', $text);
+                    $this->assertStringContainsString('AUD 7.21, clicks 20, attributed conversions 0', $text);
+                    $this->assertStringContainsString('Verify the conversion tag', $text);
+                } else {
+                    $this->assertStringNotContainsString('Spend rank', $text);
+                    $this->assertSame($hire === $paid, str_contains($text, 'campaign review unavailable'));
+                }
+            }
+        }
+        $queries = Http::recorded(fn (Request $r) => str_contains($r['query'] ?? '', 'FROM campaign'));
+        $this->assertCount(1, $queries);
+        $query = $queries->first()[0]['query'];
+        $this->assertStringContainsString('LAST_7_DAYS ORDER BY metrics.cost_micros DESC, campaign.id ASC LIMIT 5', $query);
+        $this->assertStringNotContainsString('campaign.name', $query);
+        Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'mutate'));
+        $this->post($authorize, ['connection' => $approved['connection']] + $share)->assertSessionHasNoErrors();
+        $this->assertFalse(collect($this->page()['tools'])->sole('key', 'google_ads')['campaignReview']);
+        $this->post($authorize, $share + ['campaignReviewFor' => $paid->uuid])->assertSessionHasErrors('connection');
+    }
+
+    public function test_campaign_review_defers_when_time_is_short_and_stale_approval_cannot_be_reused(): void
+    {
+        $mocks = $this->google();
+        $search = self::GOOGLE_API.'/1234567890/googleAds:search';
+        $sequence = $mocks[$search];
+        $mocks[$search] = function (Request $request) use ($sequence) {
+            if (str_contains($request['query'], 'LAST_14_DAYS')) {
+                $this->travel(51)->seconds();
+            }
+
+            return $sequence($request);
+        };
+        Http::fake($mocks);
+        $selection = $this->discover('google_ads');
+        $this->post(route('agents.ads.select', [$this->business, 'google_ads']), $selection)->assertSessionHasNoErrors();
+        $source = collect($this->page()['tools'])->sole('key', 'google_ads');
+        $this->post(route('agents.tools.authorize', [$this->business, 'google_ads']), [
+            'connection' => $source['connection'], 'consent' => true,
+            'recipientIds' => $source['recipientIds'], 'campaignReviewFor' => $source['campaignReviewer'],
+        ])->assertSessionHasNoErrors();
+        $approved = AgentToolGrant::sole();
+        $hire = $this->business->agentHires()->sole();
+        $item = $hire->workItems()->where('status', 'queued')->where('scope_version', $hire->scope_version)->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        $this->assertSame('completed', $item->refresh()->status);
+        $report = json_encode(app(AgentReader::class)->report($hire)['report']);
+        $this->assertStringContainsString('9.85', $report);
+        $this->assertStringContainsString('Earlier imports took longer than expected', $report);
+        Http::assertSentCount(5);
+
+        $this->delete(route('agents.tools.disconnect', [$this->business, 'google_ads']))->assertSessionHasNoErrors();
+        $this->expectException(WorkUnavailable::class);
+        app(DirectAdAccess::class)->campaignReview($this->business, $hire, $approved);
     }
 
     public function test_unassigned_workspace_can_save_then_explicitly_share_a_direct_connection(): void

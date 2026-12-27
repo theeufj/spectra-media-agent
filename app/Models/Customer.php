@@ -127,6 +127,7 @@ class Customer extends Model
     ];
 
     protected $hidden = [
+        'agent_pilot_started_at',
         'saved_ad_preview',
         'tracking_signing_secret',
         'google_ads_refresh_token',

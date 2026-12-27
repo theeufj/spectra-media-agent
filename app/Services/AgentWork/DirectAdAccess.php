@@ -176,9 +176,7 @@ final class DirectAdAccess
         $this->requireCurrent($business, $hire, $grant);
         $binding = hash('sha256', $grant->resource_id.':'.$business->currency_code.':'.$business->timezone);
         $csv = $this->shared->read($grant, 'direct:'.$period.':'.$binding, function () use ($business, $hire, $grant) {
-            $token = $grant->google_authorization_id !== null
-                ? GoogleReportingAccess::refresh($grant)
-                : $this->refresh($business, $hire, $grant);
+            $token = $this->token($business, $hire, $grant);
             $reader = $this->reader($grant->tool);
             if ($reader instanceof MicrosoftReports) {
                 // Reporting is asynchronous. Recheck consent before each poll and download.
@@ -191,6 +189,35 @@ final class DirectAdAccess
         $this->requireCurrent($business, $hire, $grant);
 
         return $csv;
+    }
+
+    public static function canReviewCampaigns(AgentHire $hire, AgentToolGrant $grant): bool
+    {
+        return $grant->tool === 'google_ads' && ($grant->credentials['direct'] ?? null) === true
+            && $hire->role === 'paid_media_manager' && $hire->customer_id === $grant->customer_id
+            && filled($hire->uuid) && ($grant->credentials['campaign_review_for'] ?? null) === $hire->uuid
+            && in_array($hire->id, $grant->hire_ids, true);
+    }
+
+    /** This read belongs to one hire only. Never put it into SharedToolRead. */
+    public function campaignReview(Customer $business, AgentHire $hire, AgentToolGrant $grant): array
+    {
+        if (! self::canReviewCampaigns($hire, $grant)) {
+            throw $this->unavailable();
+        }
+        $this->requireCurrent($business, $hire, $grant);
+        $token = $this->token($business, $hire, $grant);
+        $findings = app(GoogleReports::class)->campaignReview($this->requireCurrent($business, $hire, $grant), $grant, $token);
+        $this->requireCurrent($business, $hire, $grant);
+
+        return $findings;
+    }
+
+    private function token(Customer $business, AgentHire $hire, AgentToolGrant $grant): string
+    {
+        return $grant->google_authorization_id !== null
+            ? GoogleReportingAccess::refresh($grant)
+            : $this->refresh($business, $hire, $grant);
     }
 
     private function requireCurrent(Customer $business, AgentHire $hire, AgentToolGrant $grant): Customer

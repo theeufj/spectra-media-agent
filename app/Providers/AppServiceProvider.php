@@ -251,6 +251,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(\App\Models\StudioAsset::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\StudioBrand::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentFollowUp::class, \App\Policies\PrivateWorkspacePolicy::class);
+        Gate::policy(\App\Models\AgentWeeklyReview::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\MarketingPlan::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\MarketingDestination::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\ContentPost::class, \App\Policies\PrivateWorkspacePolicy::class);

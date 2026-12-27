@@ -322,6 +322,8 @@ function Source({ business, tool, choices, connectedAds }) {
     const unavailable = adImport && !directSignIn && !tool.account;
     const { otherAd, sharingBoth, dual } = adSharing(tool, connectedAds);
     const selecting = choices?.tool === key && (!adImport || directSignIn) && (!sharingBoth || (dual && choices.insights));
+    const canReview = key === 'google_ads' && connected && tool.direct && !!tool.connection && !!tool.campaignReviewer;
+    const [campaignReview, setCampaignReview] = useState(!!tool.campaignReview);
     const approved = !!(canExpand && current && tool.insights);
     const [expanded, setExpanded] = useState(selecting ? !!choices.insights : approved);
     const [funnel, setFunnel] = useState((selecting ? choices.funnel : approved && tool.funnel) || '');
@@ -334,7 +336,8 @@ function Source({ business, tool, choices, connectedAds }) {
         || (key === 'budget' && activeAds.length > 1);
     const eligible = live || tool.agents.length > 0;
     const needsConsent = sharingBoth && dual && !permissions.insights;
-    const changed = current && !selecting && (approved !== expanded || (expanded && funnel !== (tool.funnel || '')));
+    const changed = current && !selecting && ((canReview && campaignReview !== !!tool.campaignReview)
+        || approved !== expanded || (expanded && funnel !== (tool.funnel || '')));
     const canShare = connected && tool.connection && recipients.length > 0 && !selecting && (!current || changed);
     let action = live ? 'Connect' : key === 'budget' ? 'Set target' : 'Enter data';
     if (resource) action = 'Update';
@@ -416,6 +419,13 @@ function Source({ business, tool, choices, connectedAds }) {
                         {needsConsent ? 'Select Remove to stop sharing this source.' : 'Select ' + action + ' to confirm this change.'} Your existing access is still active.
                     </p>}
                 </>}
+                {canReview && !blocked && !selecting && !removing && !preview && <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
+                    <input type="checkbox" className="mt-0.5 rounded border-slate-300 text-brand-dark" disabled={!!busy}
+                        checked={campaignReview} onChange={(event) => setCampaignReview(event.target.checked)} />
+                    <span><strong>Include campaign review for Paid Media Manager</strong>
+                        <span className="mt-1 block">Read current status, spend, clicks and conversions for up to five enabled or paused Google campaigns with the highest spend over seven completed days. Reports omit campaign names and IDs. AI apps with access to this agent can read the review. Reconnecting resets this option.</span>
+                    </span>
+                </label>}
                 {canShare && !blocked && !needsConsent && !removing && !preview && <p className="mt-2 text-sm font-semibold text-slate-800">
                     Share read-only data with {recipients.join(' · ')}
                 </p>}
@@ -434,6 +444,7 @@ function Source({ business, tool, choices, connectedAds }) {
                             setError('');
                             router.post(route('agents.tools.authorize', [business.uuid, key]), {
                                 connection: tool.connection, consent: true, ...permissions,
+                                ...(canReview && campaignReview ? { campaignReviewFor: tool.campaignReviewer } : {}),
                             }, requestOptions('Sharing…'));
                         }}>Share with agents</button>}
                     {current && live && tool.canRefresh !== false && !selecting && !changed && <button className={button + ' inline-flex items-center gap-2'}

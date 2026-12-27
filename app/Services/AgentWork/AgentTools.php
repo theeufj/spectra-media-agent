@@ -157,7 +157,13 @@ final class AgentTools
             $approved = $expanded ? $hires : $matching;
             $connected = $grant && $this->usable($grant, $customer);
             $shared = $assigned->whereIn('id', $grant->hire_ids ?? []);
+            $reviewer = $key === 'google_ads' && $connected && ($grant->credentials['direct'] ?? false) === true
+                ? $matching->firstWhere('role', 'paid_media_manager') : null;
             $entry = [
+                ...($reviewer ? [
+                    'campaignReviewer' => $reviewer->uuid,
+                    'campaignReview' => DirectAdAccess::canReviewCampaigns($reviewer, $grant),
+                ] : []),
                 ...($live ? [
                     'connected' => $connected,
                     'connection' => $connected && $viewer?->id === $grant->user_id ? $this->connectionKey($grant) : null,
@@ -248,7 +254,10 @@ final class AgentTools
         abort_unless(in_array($tool, self::LIVE, true), 404);
         $user = $request->user();
         $this->requireOwner($user, $customer);
-        $input = $request->validate(['connection' => 'required|string|size:64', 'consent' => 'required|accepted']);
+        $input = $request->validate([
+            'connection' => 'required|string|size:64', 'consent' => 'required|accepted',
+            'campaignReviewFor' => 'sometimes|required|uuid',
+        ]);
         DB::transaction(function () use ($request, $customer, $tool, $user, $input) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
             $sharing = $this->sharing($request, $business, $tool) ?: $this->confirmRecipients($request, $business, $tool);
@@ -260,7 +269,10 @@ final class AgentTools
                 throw ValidationException::withMessages(['connection' => 'This connection changed. Review the source and try again.']);
             }
             $credentials = $saved->credentials;
-            unset($credentials['insights'], $credentials['funnel']);
+            unset($credentials['insights'], $credentials['funnel'], $credentials['campaign_review_for']);
+            if (isset($input['campaignReviewFor'])) {
+                $credentials['campaign_review_for'] = $input['campaignReviewFor'];
+            }
             $this->grant($user, $business, $tool, $saved->resource_id, $saved->resource_name, $credentials + $sharing, googleAuthorizationId: $saved->google_authorization_id);
         });
     }
@@ -321,10 +333,14 @@ final class AgentTools
         $this->requireTool($user, $business, $tool, $expanded, ($credentials['recipientIds'] ?? null) === []);
         // Derive both the consent check and the stored IDs from one snapshot.
         // A concurrent resume must never turn an empty approval into a grant.
-        $recipients = $this->assignments($business, $tool, $expanded)->orderBy('id')->lockForUpdate()->get(['id', 'uuid']);
+        $recipients = $this->assignments($business, $tool, $expanded)->orderBy('id')->lockForUpdate()->get(['id', 'uuid', 'role']);
         $approved = $expanded ? ($credentials['insightIds'] ?? []) : ($credentials['recipientIds'] ?? null);
         if ($approved !== null && $approved !== $recipients->pluck('uuid')->all()) {
             throw ValidationException::withMessages([($expanded ? 'insights' : 'recipientIds') => 'Your agent list changed. Review who will have access and try again.']);
+        }
+        if (isset($credentials['campaign_review_for']) && ($tool !== 'google_ads' || ($credentials['direct'] ?? null) !== true
+            || $recipients->firstWhere('uuid', $credentials['campaign_review_for'])?->role !== 'paid_media_manager')) {
+            throw ValidationException::withMessages(['campaignReviewFor' => 'Review the Paid Media Manager assignment and Google Ads connection.']);
         }
         unset($credentials['insightIds'], $credentials['recipientIds']);
         if (isset($credentials['direct'])) {
@@ -423,6 +439,26 @@ final class AgentTools
             && (! $checkClients || array_all($grants, GoogleToolReader::currentClient(...)));
     }
 
+    /** Once the website is known, which assigned grants are enough for a first report?
+     *
+     * @param  array<string, int>  $toolIds  Approved grant IDs by tool for this hire.
+     */
+    public static function readyFor(string $role, array $toolIds): bool
+    {
+        $connectedAds = isset($toolIds['google_ads']) || isset($toolIds['microsoft_ads']);
+        $ads = $connectedAds || isset($toolIds['performance']);
+
+        return match ($role) {
+            'seo_auditor', 'tag_manager' => true,
+            'conversion_manager' => $connectedAds || isset($toolIds['ga4']) || isset($toolIds['events']) || isset($toolIds['hubspot']) || isset($toolIds['clarity']),
+            'reporting_analyst' => $ads || isset($toolIds['clarity']) || isset($toolIds['ga4']) || isset($toolIds['hubspot']),
+            'paid_media_manager' => $connectedAds || ($ads && isset($toolIds['budget'])),
+            'competitor_analyst' => isset($toolIds['competitor']),
+            'ad_creative_producer' => isset($toolIds['brief']),
+            default => false,
+        };
+    }
+
     /** Caller holds the customer lock. Preserve pauses, cancellations and custom operator assignments. */
     public function refresh(User $user, Customer $business): void
     {
@@ -439,16 +475,7 @@ final class AgentTools
             $settings = ['invited' => true, 'url' => $business->website,
                 'tool_ids' => array_map(fn ($grant) => $grant->id, $grants)];
             $connectedAds = isset($grants['google_ads']) || isset($grants['microsoft_ads']);
-            $ads = $connectedAds || isset($grants['performance']);
-            $ready = match ($hire->role) {
-                'seo_auditor', 'tag_manager' => true,
-                'conversion_manager' => $connectedAds || isset($grants['ga4']) || isset($grants['events']) || isset($grants['hubspot']) || isset($grants['clarity']),
-                'reporting_analyst' => $ads || isset($grants['clarity']) || isset($grants['ga4']) || isset($grants['hubspot']),
-                'paid_media_manager' => $connectedAds || ($ads && isset($grants['budget'])),
-                'competitor_analyst' => isset($grants['competitor']),
-                'ad_creative_producer' => isset($grants['brief']),
-                default => false,
-            };
+            $ready = self::readyFor($hire->role, $settings['tool_ids']);
             if (isset($grants['competitor'])) {
                 $settings['competitor_url'] = $grants['competitor']->resource_id;
             }

@@ -19,7 +19,7 @@ final class MonitoringInvestigations
         return match ($role) {
             'seo_auditor' => $this->seo($metrics, $before, $checks),
             'tag_manager' => $this->tags($metrics, $before, $checks),
-            'paid_media_manager' => $this->paid($metrics, $checks),
+            'paid_media_manager' => [...$this->paid($metrics, $checks), ...$this->campaignReview($checks)],
             'competitor_analyst' => $this->competitor($metrics, $checks),
             default => [],
         };
@@ -147,6 +147,28 @@ final class MonitoringInvestigations
             impact: 'Confirm the reporting setup measures the intended action.',
             confidence: 'medium', priority: 2,
         );
+    }
+
+    /** Ranks change each week. Approve the diagnostic check, never a change to a ranked campaign. */
+    private function campaignReview(array $checks): array
+    {
+        $ranks = [];
+        foreach (range(1, 5) as $rank) {
+            if (($checks["Google Ads · Spend rank $rank · No attributed conversions"] ?? null) === 'warning') {
+                $ranks[] = $rank;
+            }
+        }
+        if (! $ranks) {
+            return [];
+        }
+
+        return [new Proposal(
+            key: 'google_campaign_check', title: 'Check Google campaign attribution',
+            evidence: 'Google Ads spend ranks '.implode(', ', $ranks).' received clicks without attributed conversions over seven completed days.',
+            action: 'Match the dated figures in this report against Google Ads. Test the conversion action and landing page and check reporting delays. Record the result before requesting a change to spend.',
+            impact: 'Find measurement gaps hidden by conversions on other campaigns.',
+            confidence: 'medium', priority: 2,
+        )];
     }
 
     private function paid(array $metrics, array $checks): array

@@ -32,13 +32,16 @@ class FacebookCampaignRepairTest extends TestCase
         $campaign = Campaign::factory()->for($customer)->create(['facebook_ads_campaign_id' => '456']);
         $strategy = Strategy::factory()->for($campaign)->create([
             'platform' => 'Facebook Ads', 'campaign_type' => 'display',
-            'signed_off_at' => now(), 'daily_budget' => 40,
+            'daily_budget' => 40,
             'conversion_goals' => ['primary_goal' => 'Sign-up'],
             'execution_result' => ['platform_ids' => ['campaign' => '456', 'ad_set' => '789', 'image_ad_1' => '111', 'video_ad_2' => '222']],
         ]);
         $strategy->forceFill(['facebook_campaign_id' => '456', 'facebook_adset_id' => '789', 'facebook_ad_id' => '111'])->save();
         $strategy->adCopies()->create(['platform' => 'Facebook', 'should_deploy' => true,
             'headlines' => ['First headline', 'Second headline'], 'descriptions' => ['First approved body', 'Second approved body']]);
+
+        // Approval follows the saved copy, even if fixture setup spans a clock tick.
+        $strategy->forceFill(['signed_off_at' => now()])->save();
 
         return $strategy;
     }
