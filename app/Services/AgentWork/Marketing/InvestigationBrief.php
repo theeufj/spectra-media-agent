@@ -14,7 +14,7 @@ final class InvestigationBrief
         'status', 'due_at', 'outcome', 'focused', 'follow_up',
     ];
 
-    public function compose(string $goal, array $reports, array $tasks): array
+    public function compose(string $goal, array $reports, array $tasks, bool $showReadings = false): array
     {
         $current = $groups = $missing = [];
         $roles = InvestigationGoals::roles($goal);
@@ -49,7 +49,7 @@ final class InvestigationBrief
                 'Review the outstanding assignments. An unavailable result cannot establish zero activity.', $missing);
         }
 
-        $priorities = $this->priorities($current);
+        $priorities = $this->priorities($current, $showReadings);
         $count = count($current);
         $summary = $count.' of '.($count + count($missing)).' specialist reports available.'.match (true) {
             ! $count => ' There is no current evidence to assess yet.',
@@ -289,13 +289,14 @@ final class InvestigationBrief
         return ['title' => $title, 'detail' => $detail, 'roles' => array_values(array_unique($roles))];
     }
 
-    private function priorities(array $reports): array
+    private function priorities(array $reports, bool $showReadings): array
     {
         $rows = [];
+        $fields = $showReadings ? [...self::PRIORITY_FIELDS, 'metric', 'baseline', 'current'] : self::PRIORITY_FIELDS;
         foreach ($reports as $role => $report) {
             foreach ($report['actions'] ?? [] as $action) {
                 if (in_array($action['status'], ['proposed', 'approved', 'implemented'], true)) {
-                    $rows[] = ['role' => $role] + Arr::only($action, self::PRIORITY_FIELDS);
+                    $rows[] = ['role' => $role] + Arr::only($action, $fields);
                 }
             }
         }

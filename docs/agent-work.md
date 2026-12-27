@@ -2,11 +2,13 @@
 
 Site to Spend staff invite a business by email and choose its agents. The owner confirms the website, selects resources, shares inputs and can remove access. Staff control assignments and individual manual runs. Owners can start a team investigation and approve or decline requests. Members can read reports.
 
-Staff handle invoicing separately. Assigning an agent stores operator-managed access. It creates no Stripe customer, subscription, paid period, ad account, credit or campaign. Ordinary checks produce reports or drafts. The only live change available is a separately approved pause or restoration of an identical GA4 tag in a bound GTM container. These agents do not publish ads, edit website content or change budgets.
+Staff handle invoicing separately. Assigning an agent stores operator-managed access. It creates no Stripe customer, subscription, paid period, ad account, credit or campaign. Ordinary checks produce reports or drafts. Tag changes, [live marketing actions](marketing-execution.md) and [publishing](content-studio.md) have separate approval steps.
 
 Owners can also [connect ChatGPT, Claude or another compatible MCP client to read selected agents, reports and history](agent-mcp.md).
 
 ## Marketing Manager
+
+For recurring work, open **Create a marketing plan**. The owner reviews a monthly or quarterly calendar, selects the team and activates weekly investigations. See [Recurring marketing plans](marketing-plans.md) for permissions, outcomes and scheduling.
 
 After website setup, open **View reports → Marketing Manager** as a verified business owner. Select a question, review the participating agents and press **Start investigation**. A suggestion may come from an open priority or a worsening result. The five questions choose the team. The optional goal note is encrypted, visible to business owners and excluded from specialist inputs and connected AI apps.
 

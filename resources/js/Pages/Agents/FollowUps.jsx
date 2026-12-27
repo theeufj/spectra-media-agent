@@ -9,9 +9,42 @@ const STATUS = {
     awaiting_approval: 'Needs approval', queued: 'Queued', running: 'In progress',
     completed: 'Completed', needs_input: 'Needs your input', failed: 'Failed', cancelled: 'Cancelled', expired: 'Expired',
 };
+const CHECK = {
+    ...STATUS, completed: 'Report available', partial: 'Partial results', stale: 'Outdated report',
+    waiting_for_data: 'Waiting for data', pending: 'Needs setup', paused: 'Paused', blocked: 'Blocked',
+};
 
 const date = (value) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const selectionFor = (item) => item.follow_up?.status === 'awaiting_approval' && item.follow_up.selection;
+
+function PlanFindings({ brief, agents }) {
+    const gaps = brief.tasks.some(task => task.status !== 'completed');
+    return <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 sm:p-5">
+        {!!brief.findings.length && <>
+            <h2 className="text-base font-semibold">What the agents found</h2>
+            {brief.findings.map((finding, i) => <div key={i} className="border-l-2 border-brand-primary pl-3 leading-6">
+                <h3 className="font-semibold">{finding.title}</h3>
+                <p className="text-slate-700">{finding.detail}</p>
+                <p className="mt-1 text-xs text-slate-600">{finding.roles.map(role => agents[role]).filter(Boolean).join(' · ')}</p>
+            </div>)}
+        </>}
+        <details open={gaps}>
+            <summary className="cursor-pointer font-semibold">Agent checks · {brief.tasks.length}</summary>
+            {gaps && <p className="mt-2 text-amber-900">Only complete, current reports contribute to recommendations.</p>}
+            <ul className="mt-2 divide-y divide-stone-100">
+                {brief.tasks.map(task => <li key={task.role} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                    <div className="min-w-0 flex-1 basis-52">
+                        <p className="font-semibold">{task.name}</p>
+                        <p className="text-slate-600">{task.task}</p>
+                    </div>
+                    <span className={'text-xs font-semibold leading-5 ' + (task.status === 'completed' ? 'text-emerald-800' : 'text-amber-900')}>
+                        {CHECK[task.status] ?? 'Unavailable'}
+                    </span>
+                </li>)}
+            </ul>
+        </details>
+    </section>;
+}
 
 function FollowUp({ item, agent, checked, busy, onChange }) {
     const { follow_up: task, title, priority, evidence, action } = item;
@@ -67,7 +100,8 @@ function Review({ brief, client }) {
     // A refresh can change the plan revision or remove a task. Never transfer approval by row position.
     const selections = available.filter((value) => selected.includes(value));
     const busy = pending !== null;
-    const running = brief.priorities.filter((item) => ['queued', 'running'].includes(item.follow_up?.status)).length;
+    const running = brief.priorities.filter((item) => ['queued', 'running'].includes(item.follow_up?.status)).length
+        + (client ? 0 : brief.tasks.filter(task => ['queued', 'running'].includes(task.status)).length);
 
     function refresh() {
         setPending('refresh');
@@ -100,7 +134,7 @@ function Review({ brief, client }) {
     return <form onSubmit={submit} className="mt-5 space-y-4 text-sm">
         {!!running && !busy && <ProgressUpdates />}
         <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="font-semibold text-slate-700">{client} · {date(brief.created_at)}</p>
+            <p className="font-semibold text-slate-700">{client || 'Marketing plan'} · {date(brief.created_at)}</p>
             <button type="button" className={BUTTON} disabled={busy} onClick={refresh}>
                 <ArrowPathIcon aria-hidden="true" className="h-4 w-4" />
                 {pending === 'refresh' ? 'Refreshing…' : 'Refresh status'}
@@ -111,8 +145,9 @@ function Review({ brief, client }) {
         </p>}
         {brief.objective && <p className="text-lg font-semibold">{brief.objective}</p>}
         <p className="leading-6 text-slate-700">{brief.summary}</p>
+        {!client && <PlanFindings brief={brief} agents={agents} />}
         {!!available.length && <p className="rounded-xl border border-stone-200 bg-stone-100 px-4 py-3 leading-6">
-            Choose the tasks you want agents to run using existing access. {client} can read the results.
+            Choose the tasks you want agents to run using existing access. {client ? client + ' can read the results.' : 'These follow-up results stay in SiteToSpend.'}
             Approval won’t publish anything, change ads or your site, submit forms or mark a recommendation as implemented.
         </p>}
         {brief.priorities.length ? <ol aria-label="Agent follow-ups" className="space-y-3">
@@ -126,7 +161,7 @@ function Review({ brief, client }) {
         {(!!available.length || approved || !!Object.keys(errors).length) && <div className="sticky bottom-0 space-y-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
             <Errors errors={errors} />
             {approved && <p role="status" className="font-semibold text-emerald-800">
-                Approval recorded. You can ask {client} to check this investigation again.
+                Approval recorded. {client ? 'You can ask ' + client + ' to check this investigation again.' : 'You can review agent results here.'}
             </p>}
             {!!available.length && <div className="flex flex-wrap items-center justify-between gap-3">
                 <span aria-live="polite" className="text-slate-700">{selections.length} of {available.length} selected</span>
@@ -145,7 +180,7 @@ export default function FollowUps({ business, workspaceUrl, client, brief }) {
         <Head title={'Agent follow-ups · ' + business.name} />
         <div className="mx-auto w-full max-w-3xl break-words">
             <Link href={workspaceUrl} className={LINK + ' inline-flex items-center gap-2'}>
-                <ArrowLeftIcon aria-hidden="true" className="h-4 w-4 shrink-0" /> {business.name}
+                <ArrowLeftIcon aria-hidden="true" className="h-4 w-4 shrink-0" /> {client ? business.name : 'Back to marketing plan'}
             </Link>
             <h1 className="mt-5 text-3xl font-semibold tracking-tight sm:text-4xl">Agent follow-ups</h1>
             <Review key={brief.uuid} brief={brief} client={client} />

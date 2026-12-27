@@ -9,6 +9,7 @@ use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Models\MarketingPlan;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Knowledge\BusinessKnowledge;
@@ -17,7 +18,7 @@ use App\Services\AgentWork\Outcomes\ActionPlans;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** The connector can offer work and read its results. Only an authenticated owner can commission it. */
+/** Only the original owner can commission a follow-up, including those suggested by a recurring plan. */
 final readonly class DelegateFollowUps
 {
     public function __construct(
@@ -27,27 +28,54 @@ final readonly class DelegateFollowUps
         private ActionPlans $plans,
         private BusinessKnowledge $knowledge,
         private FollowUpTasks $tasks,
+        private MarketingPlans $schedules,
     ) {}
 
-    public function connection(User $owner, Customer $business, AgentInvestigation $run, bool $lock = false): AgentConnection
+    /** Reuse the same authorisation at review, approval, worker start and completion, and linked live actions. */
+    public function review(User $owner, Customer $business, AgentInvestigation $run, bool $lock = false): array
     {
         $this->tools->requireOwner($owner, $business);
-        abort_unless($run->customer_id === $business->id && $run->requested_by === $owner->id && $run->agent_connection_id, 404);
-        $grant = AgentConnection::forCustomer($business)->active()->where('user_id', $owner->id)
-            ->where('can_investigate', true)->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($run->agent_connection_id);
-        $grant->setRelation('owner', $owner)->setRelation('customer', $business);
+        abort_unless($run->customer_id === $business->id && $run->requested_by === $owner->id, 404);
+        $grant = null;
+        if ($run->marketing_plan_id !== null) {
+            abort_if($run->agent_connection_id !== null, 404);
+            $plan = MarketingPlan::forCustomer($business)->where('user_id', $owner->id)
+                ->where('status', 'active')->where('revision', $run->plan_revision)
+                ->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($run->marketing_plan_id);
+            $selected = MarketingPlans::selected($this->schedules->roster($business, $lock), $plan->team);
+            abort_unless(MarketingPlans::matches($plan, $business, $selected), 404);
+            $hires = collect($selected)->pluck('hire')->keyBy('uuid');
+            foreach ($run->delegations as $role => $ref) {
+                if (! $ref['work_uuid']) {
+                    continue;
+                }
+                $hire = $hires->get($ref['agent_uuid']);
+                abort_unless($hire && $hire->role === $role && $hire->scope_version === $ref['version']
+                    && in_array($hire->uuid.':'.$hire->scope_version, $plan->team, true), 404);
+            }
+            $brief = $this->manager->planBrief($business, $run, $selected);
+        } else {
+            // Ordinary portal investigations cannot use this route.
+            abort_unless($run->agent_connection_id !== null, 404);
+            $grant = AgentConnection::forCustomer($business)->active()->where('user_id', $owner->id)
+                ->where('can_investigate', true)->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($run->agent_connection_id);
+            $grant->setRelation('owner', $owner)->setRelation('customer', $business);
+            $hires = $lock ? $this->connections->hires($business, $grant, array_keys($run->delegations)) : collect();
+            $brief = $this->manager->answer($grant, $run->uuid);
+        }
+        abort_unless($brief !== null, 404);
+        if (array_column($brief['priorities'], 'follow_up')) {
+            $brief['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
+        }
 
-        return $grant;
+        return compact('brief', 'grant', 'hires');
     }
 
     public function approve(User $owner, Customer $customer, AgentInvestigation $run, array $selections): void
     {
         DB::transaction(function () use ($owner, $customer, $run, $selections) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
-            $grant = $this->connection($owner, $business, $run, true);
-            $hires = $this->connections->hires($business, $grant, array_keys($run->delegations));
-            $brief = $this->manager->answer($grant, $run->uuid);
-            abort_unless($brief !== null, 404);
+            ['hires' => $hires, 'brief' => $brief] = $this->review($owner, $business, $run, true);
 
             // A double-click (or a retry after a lost response) must never start work again.
             $existing = AgentFollowUp::forCustomer($business)->where('agent_investigation_id', $run->id)

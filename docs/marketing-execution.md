@@ -2,7 +2,7 @@
 
 ## What the owner can do
 
-The Marketing Manager can recommend work through MCP. The owner opens the review link, chooses checks or drafts, and approves that work. This approval leaves external accounts unchanged. Every provider change requires a separate review in **Content Studio** or **Live actions**.
+The Marketing Manager can recommend work through MCP or a [recurring marketing plan](marketing-plans.md). The owner opens the review link, chooses checks or drafts, and approves that work. This approval leaves external accounts unchanged. Every provider change requires a separate review in **Content Studio** or **Live actions**.
 
 | Assigned agent | Destination | Change available in this version |
 | --- | --- | --- |

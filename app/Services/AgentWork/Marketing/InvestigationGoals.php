@@ -62,9 +62,14 @@ final readonly class InvestigationGoals
         return self::QUESTIONS[$goal][2] ?? array_keys(self::TASKS);
     }
 
+    public static function task(string $role): string
+    {
+        return self::TASKS[$role];
+    }
+
     public function specialist(string $role): array
     {
-        return ['role' => $role, 'name' => $this->catalogue->name($role), 'task' => self::TASKS[$role]];
+        return ['role' => $role, 'name' => $this->catalogue->name($role), 'task' => self::task($role)];
     }
 
     public function preview(string $goal, array $roster): array
@@ -84,7 +89,7 @@ final readonly class InvestigationGoals
     }
 
     /** Suggest a team from active work, without scheduling a job or sharing a report. */
-    public function suggest(array $agents, array $roster): ?array
+    public function suggest(array $agents, array $roster, int $minimumTeam = 2): ?array
     {
         $signals = [];
         foreach ($agents as $agent) {
@@ -104,7 +109,7 @@ final readonly class InvestigationGoals
                     $role === 'seo_auditor', $role === 'competitor_analyst' => 'visibility',
                     default => 'creative',
                 };
-                if (count($this->preview($goal, $roster)['team']) < 2) {
+                if (count($this->preview($goal, $roster)['team']) < $minimumTeam) {
                     continue;
                 }
                 $signals[] = [

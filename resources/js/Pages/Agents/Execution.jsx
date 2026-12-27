@@ -178,7 +178,9 @@ export default function Execution({ business, channels, context, previewUrl, wor
                     <p>{context.result.next_step}</p>
                 </div>}
                 {context.status === 'needs_input' && <p className="mt-2 text-amber-900">Resolve the missing evidence before making any live decision.</p>}
-                <p className="mt-2 text-sm text-slate-600">After approval, the original AI connection can read this action’s channel and status.</p>
+                <p className="mt-2 text-sm text-slate-600">{context.from_plan
+                    ? 'After approval, this action’s status appears in your marketing plan review.'
+                    : 'After approval, the original AI connection can read this action’s channel and status.'}</p>
             </div>}
             {history.some(item => ['running','queued'].includes(item.status)) && <Updates />}
             {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid])} channels={channels} previewUrl={previewUrl} context={context} />

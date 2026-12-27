@@ -13,7 +13,6 @@ use App\Models\MarketingExecution;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Marketing\DelegateFollowUps;
-use App\Services\AgentWork\Marketing\MarketingManager;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -21,19 +20,18 @@ final readonly class MarketingActions
 {
     public function __construct(private Destinations $destinations, private AgentTools $tools) {}
 
-    /** Only a worker or owner with the original follow-up and an active grant can use the link. */
+    /** A linked action also requires the original active connection or plan. */
     public function context(User $owner, Customer $business, string $uuid): array
     {
         $task = AgentFollowUp::forCustomer($business)->where('uuid', $uuid)
             ->whereIn('status', ['completed', 'needs_input'])->where('approved_by', $owner->id)->firstOrFail();
         $run = AgentInvestigation::forCustomer($business)->findOrFail($task->agent_investigation_id);
-        $grant = app(DelegateFollowUps::class)->connection($owner, $business, $run);
-        $brief = app(MarketingManager::class)->answer($grant, $run->uuid);
+        $brief = app(DelegateFollowUps::class)->review($owner, $business, $run)['brief'];
         $step = collect($brief['priorities'] ?? [])->firstWhere('follow_up.task_uuid', $uuid);
         abort_unless($step && $step['status'] === 'approved', 404);
 
         return ['uuid' => $uuid, 'title' => $step['title'], 'role' => $step['role'], 'status' => $task->status,
-            'source' => route('agents.follow-ups.show', [$business, $run]),
+            'source' => route('agents.follow-ups.show', [$business, $run]), 'from_plan' => $run->marketing_plan_id !== null,
             'step' => $task->step, 'result' => $task->result];
     }
 
