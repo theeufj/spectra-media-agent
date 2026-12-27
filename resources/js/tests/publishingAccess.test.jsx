@@ -31,6 +31,7 @@ const dialog = () => within(screen.getByRole('dialog'));
 const button = name => screen.getByRole('button', { name });
 const click = name => fireEvent.click(button(name));
 const toggle = name => fireEvent.click(dialog().getByRole('checkbox', { name }));
+const portfolio = 'Find Pages linked to a Meta business portfolio';
 const choose = (name, value) => fireEvent.change(dialog().getByRole('combobox', { name }), { target: { value } });
 beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
@@ -56,6 +57,31 @@ describe('Content Studio publishing access', () => {
         expect(button('Continue with Google')).toBeDisabled();
     });
 
+    it('explains the optional portfolio permission before explicitly requesting it for Facebook', () => {
+        render(page());
+        click('Manage access');
+        const option = dialog().getByRole('checkbox', { name: portfolio });
+        expect(option).not.toBeChecked();
+        expect(option).toHaveAccessibleDescription(/read and change business settings.*only to find eligible Pages/);
+        toggle('Facebook');
+        toggle(portfolio);
+        expect(router.post).not.toHaveBeenCalled();
+        click('Continue with Meta');
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/meta', {
+            channels: ['facebook'], business_portfolio: true,
+        }, expect.anything());
+    });
+
+    it('omits portfolio access when the owner deselects it', () => {
+        render(page());
+        click('Manage access');
+        toggle('Facebook');
+        toggle(portfolio);
+        toggle(portfolio);
+        click('Continue with Meta');
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/meta', { channels: ['facebook'] }, expect.anything());
+    });
+
     it('keeps Facebook off when the owner wants Instagram alone', () => {
         render(page());
         click('Manage access');
@@ -68,6 +94,7 @@ describe('Content Studio publishing access', () => {
         render(page());
         click('Connect channels');
         toggle('Facebook');
+        toggle(portfolio);
         expect(dialog().getByText(/manage your Business Profiles/)).toBeVisible();
         click('Continue with Google');
         expect(router.post).toHaveBeenCalledExactlyOnceWith('/google', { channels: ['google_business_profile'] }, expect.anything());
@@ -99,6 +126,7 @@ describe('Content Studio publishing access', () => {
         }));
         click('Connect channels');
         expect(dialog().queryByRole('button', {name: /Continue/})).toBeNull();
+        expect(dialog().queryByRole('checkbox', { name: portfolio })).toBeNull();
         expect(dialog().getByText(/activate SEO Auditor/)).toBeVisible();
         expect(dialog().getByText(/enable Meta publishing/)).toBeVisible();
     });

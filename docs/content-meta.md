@@ -6,6 +6,7 @@ Owners can approve one organic post for one destination. Facebook accepts plain 
 
 1. Have SiteToSpend assign and activate Ad Creative Producer. Open **Content Studio → Manage access**.
 2. Select Facebook, Instagram or both and choose **Continue with Meta**. Sign in with the Facebook account that can create content for the Page. Approve the requested permissions and share only the required Pages and linked professional Instagram accounts.
+   For Pages linked to a Meta business portfolio, choose the optional portfolio access checkbox. Meta [requires this additional permission to list linked Pages](https://developers.facebook.com/docs/graph-api/changelog/non-versioned-changes/nvc-2023). Select only the relevant current portfolio and Page. The person signing in needs a role on the business as well as Page access.
 3. Review the available destinations in SiteToSpend. Choose one per channel and select **Connect selected accounts**. You can skip a channel. Connecting a destination leaves drafts unpublished. The owner must review and approve each post separately.
 
 Use **Disconnect** to remove the selected channel and cancel outstanding reviews, queued work and scheduled posts. Check for publications already in progress. Removing a channel from SiteToSpend does not revoke permissions for any other channel linked to the same Page. To revoke the app's grant at Meta, remove it in Facebook's business integration settings.
@@ -19,8 +20,9 @@ In the [Meta app dashboard](https://developers.facebook.com/apps/), enable [Face
 | Both channels use | `pages_show_list` and `pages_read_engagement` |
 | Facebook | Also `pages_manage_posts` |
 | Instagram | Also `instagram_basic` and `instagram_content_publish` |
+| Optional portfolio discovery | Also `business_management` for portfolio-linked Pages |
 
-For both channels together, grant all five. Test with authorised app roles first. Complete [Meta App Review](https://developers.facebook.com/docs/app-review/) and obtain required access for external businesses before onboarding them.
+For both channels together, grant all five Page and Instagram permissions. Only enable the extra business permission when needed. It can allow changes to business settings. SiteToSpend uses it only to discover eligible Pages and discards the user token. Test with authorised app roles first. Complete [Meta App Review](https://developers.facebook.com/docs/app-review/) and obtain required access for external businesses before onboarding them.
 
 The server verifies granted permissions and uses the [long-lived Page token flow](https://developers.facebook.com/documentation/facebook-login/guides/access-tokens/get-long-lived). Only eligible published Pages are offered. The user token is discarded after account discovery. The selected Page token stays in encrypted publishing credentials. Preview and publication both verify the Page identity. A revoked owner token blocks posting and never switches to a platform credential. If access fails, disconnect the channel and sign in again.
 

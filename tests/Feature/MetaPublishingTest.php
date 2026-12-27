@@ -137,6 +137,46 @@ final class MetaPublishingTest extends TestCase
         $this->assertSame(['instagram'], array_column($this->consent(['instagram']), 'channel'));
     }
 
+    #[TestWith(['facebook', ['pages_manage_posts']])]
+    #[TestWith(['instagram', ['instagram_basic', 'instagram_content_publish']])]
+    public function test_portfolio_discovery_requests_only_the_selected_channel_and_discards_the_user_token(string $channel, array $extra): void
+    {
+        $required = ['pages_show_list', 'pages_read_engagement', ...$extra, 'business_management'];
+        $url = $this->provider->authorizeUrl(self::CALLBACK, 'state', [$channel], self::VERIFIER, true);
+        parse_str(parse_url($url, PHP_URL_QUERY), $params);
+        $this->assertSame($required, explode(',', $params['scope']));
+        $this->fakeDiscovery($required);
+        Http::fake([self::GRAPH.'me/accounts*' => Http::response(['data' => [
+            ['is_published' => false] + self::PAGE, ['tasks' => ['ADVERTISE']] + self::PAGE, self::PAGE,
+        ]])]);
+        $options = $this->provider->choices(self::CALLBACK, 'code-private', [$channel], self::VERIFIER, true);
+        $this->assertSame([$channel], array_column($options, 'channel'));
+        $this->assertSame('page-private', $options[0]['binding']['page_token']);
+        $this->assertStringNotContainsString('long-private', json_encode($options));
+        Http::assertSentCount(4);
+        Http::assertSent(fn (Request $r) => $r->method() === 'GET' && str_starts_with($r->url(), self::GRAPH.'me/accounts?'));
+    }
+
+    #[TestWith([true, []])]
+    #[TestWith([false, ['business_management']])]
+    #[TestWith([true, ['business_management', 'ads_read']])]
+    #[TestWith([true, ['business_management', 'ads_management']])]
+    public function test_portfolio_permission_must_match_intent_and_cannot_include_ad_access(bool $portfolio, array $granted): void
+    {
+        $this->fakeDiscovery([...self::PERMISSIONS, ...$granted]);
+        $this->assertThrows(fn () => $this->provider->choices(self::CALLBACK, 'code-private', ['facebook'], self::VERIFIER, $portfolio), ExecutionBlocked::class);
+        Http::assertSentCount(3);
+    }
+
+    public function test_empty_page_list_suggests_an_explicit_portfolio_retry(): void
+    {
+        $this->fakeDiscovery();
+        Http::fake([self::GRAPH.'me/accounts*' => Http::response(['data' => []])]);
+        $this->expectException(ExecutionBlocked::class);
+        $this->expectExceptionMessage('business portfolio');
+        $this->consent(['facebook']);
+    }
+
     public function test_declined_permissions_prevent_account_discovery(): void
     {
         $this->fakeDiscovery(['pages_show_list', 'pages_read_engagement', 'instagram_basic']);

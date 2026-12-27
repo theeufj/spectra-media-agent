@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
+use App\Services\AgentWork\Execution\MetaPublishing;
 use App\Services\AgentWork\Execution\PublishingAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,10 +28,12 @@ final class PublishingAccessController extends Controller
     {
         $this->tools->requireOwner($request->user(), $customer);
         $data = $request->validate([
+            'business_portfolio' => $provider === 'meta' ? 'sometimes|boolean' : 'missing',
             'channels' => 'required|array|list|min:1|max:2',
             'channels.*' => ['required', 'string', 'distinct:strict', Rule::in(PublishingAccess::CHANNELS[$provider])],
         ]);
         $client = $this->access->client($provider);
+        $portfolio = (bool) ($data['business_portfolio'] ?? false);
         $state = Str::random(64);
         $verifier = Str::random(64);
         $redirect = route('agents.publishing.callback', $provider);
@@ -39,7 +42,9 @@ final class PublishingAccessController extends Controller
         }
         try {
             $assignments = $this->access->assignments($customer, $data['channels']);
-            $url = $client->authorizeUrl($redirect, $state, $data['channels'], $verifier);
+            $url = $client instanceof MetaPublishing
+                ? $client->authorizeUrl($redirect, $state, $data['channels'], $verifier, $portfolio)
+                : $client->authorizeUrl($redirect, $state, $data['channels'], $verifier);
         } catch (ExecutionBlocked $e) {
             return $this->backToStudio($customer, $e->getMessage());
         }
@@ -47,7 +52,7 @@ final class PublishingAccessController extends Controller
         $request->session()->put(self::INTENT, [
             'user' => $request->user()->id, 'business' => $customer->id, 'hash' => hash('sha256', $state),
             'verifier' => encrypt($verifier), 'provider' => $provider, 'client' => $this->access->clientId($provider),
-            'assignments' => $assignments, 'redirect' => $redirect, 'until' => now()->addMinutes(10)->timestamp,
+            'portfolio' => $portfolio, 'assignments' => $assignments, 'redirect' => $redirect, 'until' => now()->addMinutes(10)->timestamp,
         ]);
 
         return Inertia::location($url);
@@ -75,7 +80,10 @@ final class PublishingAccessController extends Controller
             if ($this->access->assignments($business, $channels) !== $intent['assignments']) {
                 throw new ExecutionBlocked('An agent assignment changed. Please reconnect.');
             }
-            $choices = $client->choices($intent['redirect'], $code, $channels, decrypt($intent['verifier']));
+            $verifier = decrypt($intent['verifier']);
+            $choices = $client instanceof MetaPublishing
+                ? $client->choices($intent['redirect'], $code, $channels, $verifier, $intent['portfolio'] ?? false)
+                : $client->choices($intent['redirect'], $code, $channels, $verifier);
             $this->access->remember($request, $business, $intent, $choices);
         } catch (Throwable $e) {
             Log::warning('Publishing account discovery failed', ['business' => $business->uuid, 'provider' => $provider, 'type' => $e::class]);
