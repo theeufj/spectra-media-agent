@@ -87,6 +87,7 @@ final class CreativeStudioMcpTest extends TestCase
             ->assertOk()->assertJsonStructure(['result' => ['capabilities' => ['resources', 'extensions' => ['io.modelcontextprotocol/ui']]]]);
         $tools = collect($this->rpc('tools/list')->assertOk()->json('result.tools'))->keyBy('name');
         foreach (['open_creative_studio', 'create_creative_drafts'] as $name) {
+            $this->assertStringContainsString('interactive', $tools[$name]['description']);
             $this->assertSame(self::URI, $tools[$name]['_meta']['ui']['resourceUri']);
             $this->assertSame(['agents:read', 'agents:creative'], $tools[$name]['securitySchemes'][0]['scopes']);
             $this->assertSame($name === 'open_creative_studio', $tools[$name]['annotations']['readOnlyHint']);
@@ -94,6 +95,7 @@ final class CreativeStudioMcpTest extends TestCase
         $this->rpc('resources/list')->assertJsonPath('result.resources.0.uri', self::URI);
         $this->rpc('resources/read', ['uri' => self::URI])->assertOk()
             ->assertJsonPath('result.contents.0.mimeType', 'text/html;profile=mcp-app')
+            ->assertJsonPath('result.contents.0._meta.openai/widgetDescription', fn ($value) => is_string($value) && str_contains($value, 'inline'))
             ->assertSee('Creative Studio')->assertDontSee($this->token)->assertDontSee($this->owner->email);
         $this->tool()->assertJsonCount(0, 'result.structuredContent.assets');
         $this->token = $this->issue(false);
@@ -101,6 +103,21 @@ final class CreativeStudioMcpTest extends TestCase
         $this->rpc('resources/read', ['uri' => self::URI])->assertDontSee('Creative Studio')->assertJsonStructure(['error']);
         $this->rpc('tools/call', ['name' => 'create_creative_drafts', 'arguments' => $this->brief])->assertStatus(400)->assertJsonStructure(['error']);
         Queue::assertNothingPushed();
+    }
+
+    public function test_studio_explains_inline_display_in_both_result_formats_and_keeps_the_portal_fallback(): void
+    {
+        foreach ([$this->tool(), $this->create()] as $response) {
+            $data = $response->json('result.structuredContent');
+            $text = json_decode($response->json('result.content.0.text'), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame(route('agents.studio.index', $this->business), $text['studio_url']);
+            $this->assertStringContainsString('inline', $data['presentation'] ?? '');
+            $this->assertStringContainsString('only if the user or host reports one', $data['presentation']);
+            $this->assertSame($data['presentation'], $text['presentation']);
+        }
+
+        $this->create(['count' => 4])->assertJsonPath('result.isError', true)
+            ->assertJsonMissingPath('result.structuredContent.presentation');
     }
 
     public function test_private_batch_is_retry_safe_and_counts_against_existing_portal_limits(): void
@@ -200,6 +217,7 @@ final class CreativeStudioMcpTest extends TestCase
         $this->assertSame('ready', $asset->fresh()->status);
         $result = $this->tool()->assertJsonPath('result.structuredContent.assets.0.caption', 'Ride this weekend')
             ->assertDontSee($this->brief['prompt'])->json('result');
+        $this->assertStringContainsString('inline', $result['structuredContent']['presentation'] ?? '');
         $this->assertStringStartsWith('data:image/jpeg;base64,', $result['_meta']['previews'][$asset->uuid]);
         $this->assertStringNotContainsString('base64', json_encode([$result['content'], $result['structuredContent']]));
         $reviewer = User::factory()->create();

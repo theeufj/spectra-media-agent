@@ -28,8 +28,8 @@ final class CreativeStudioTool extends ConnectorTool
         $this->name = $create ? 'create_creative_drafts' : 'open_creative_studio';
         $this->title = $create ? 'Create private drafts' : 'Open Creative Studio';
         $this->description = $create
-            ? 'Queue 1–3 private images with Ad Creative Producer. Each attempt uses credits and the brief and selected references are sent to the image provider. Use only on explicit request. Supply parent_uuid to revise. Never shares or publishes.'
-            : 'Read up to three recent private Studio assets or check specific asset UUIDs, captions and feedback. Use review_url to let the signed-in owner choose reviewers. Does not generate or share.';
+            ? 'Queue 1–3 private images in the interactive Studio only on explicit request. Each attempt uses credits and sends the brief and selected references to the image provider. Supply parent_uuid to revise. Never shares or publishes.'
+            : 'Open the interactive Creative Studio panel inline in supported chats. Read up to three recent private assets or check specific asset UUIDs, captions and feedback. Use review_url to let the signed-in owner choose reviewers. Does not generate or share.';
     }
 
     public function toArray(): array

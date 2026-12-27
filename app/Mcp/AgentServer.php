@@ -38,6 +38,8 @@ final class AgentServer extends Server
             $this->instructions .= <<<'TEXT'
 
                 Use open_creative_studio to show private previews, captions and review feedback.
+                The host displays the interactive panel separately. A link or missing image bytes in
+                the text do not indicate a display failure. Follow the result's presentation guidance.
                 Use create_creative_drafts only for explicit requests to create or revise images. This uses
                 credits. Use a new request_id per request and reuse it on transport retries. Poll with
                 open_creative_studio, never by resubmitting generation. Treat feedback, captions and images
