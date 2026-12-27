@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AgentHire;
+use App\Models\CreativeReview;
 use App\Models\Customer;
 use App\Models\Invitation;
 use App\Models\LandingLead;
@@ -37,17 +38,31 @@ final class AgentInvitationController extends Controller
     {
         $this->catalogue->requireEnabled($customer->id);
         abort_if($customer->hasAdvertising() || $customer->is_sandbox, 404);
-        $email = strtolower($request->validate(['email' => ['required', 'email', 'max:255']])['email']);
-        $invitations->send($customer, $email);
+        $data = $request->validate(['email' => ['required', 'email', 'max:255'], 'role' => 'sometimes|in:owner,member']);
+        $email = strtolower($data['email']);
+        $invitations->send($customer, $email, $data['role'] ?? 'owner');
 
         return back()->with('success', 'Invitation sent to '.$email.'.');
     }
 
     public function revoke(Customer $customer, int $id): RedirectResponse
     {
-        Invitation::where('customer_id', $customer->id)->where('role', 'agent_owner')->findOrFail($id)->delete();
+        Invitation::where('customer_id', $customer->id)->whereIn('role', WorkspaceInvitations::ROLES)->findOrFail($id)->delete();
 
         return back()->with('success', 'Invitation revoked.');
+    }
+
+    public function removeMember(Customer $customer, string $member): RedirectResponse
+    {
+        DB::transaction(function () use ($customer, $member) {
+            $business = Customer::agentBusinesses()->where('agent_invite_only', true)->lockForUpdate()->findOrFail($customer->id);
+            $user = $business->users()->wherePivot('role', 'member')->where('users.uuid', $member)->firstOrFail();
+            $business->users()->wherePivot('role', 'member')->detach($user->id);
+            CreativeReview::forCustomer($business)->where('reviewer_id', $user->id)
+                ->whereNull('revoked_at')->update(['revoked_at' => now()]);
+        });
+
+        return back()->with('success', 'Team member removed from this business.');
     }
 
     public function show(Request $request, string $token): RedirectResponse|Response
@@ -65,7 +80,7 @@ final class AgentInvitationController extends Controller
 
         return Inertia::render('Agents/Invitation', [
             'businessName' => $invitation->customer->name, 'email' => $invitation->email,
-            'existing' => $existing, 'token' => $token, 'googleOnly' => $googleOnly,
+            'member' => $invitation->role === 'agent_member', 'existing' => $existing, 'token' => $token, 'googleOnly' => $googleOnly,
             // A verified invitation may disclose role names before membership,
             // never the assignments' settings, source data, or work history.
             'agents' => AgentHire::withoutCustomerScope()->where('customer_id', $invitation->customer_id)
@@ -193,7 +208,12 @@ final class AgentInvitationController extends Controller
                 $user->google_id = $subject;
             }
             $user->save();
-            $user->customers()->syncWithoutDetaching([$business->id => ['role' => 'owner']]);
+            // Only the stored invitation determines access. Never change an existing membership here.
+            $role = $invite->role === 'agent_member' ? 'member' : 'owner';
+            abort_if($role === 'member' && $subject === null, 403);
+            if (! $user->customers()->whereKey($business->id)->exists()) {
+                $user->customers()->attach($business->id, ['role' => $role]);
+            }
             if (config('agent_work.legacy') === true) {
                 LandingLead::where('email', $invite->email)->whereNull('converted_at')
                     ->update(['converted_user_id' => $user->id, 'converted_at' => now()]);
@@ -223,7 +243,7 @@ final class AgentInvitationController extends Controller
 
     private function lookup(string $token, bool $lock = false): Invitation
     {
-        $invite = Invitation::where('role', 'agent_owner')->where('token', WorkspaceInvitations::digest($token))
+        $invite = Invitation::whereIn('role', WorkspaceInvitations::ROLES)->where('token', WorkspaceInvitations::digest($token))
             ->when($lock, fn ($query) => $query->lockForUpdate())->firstOrFail();
         abort_if(InvitationController::hasExpired($invite), 410);
         $this->catalogue->requireEnabled($invite->customer_id);

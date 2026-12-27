@@ -79,28 +79,47 @@ function AssignAgent({ business, roles, onAssigned }) {
     </section>;
 }
 
-function Access({ business, contacts, invitations, enabled }) {
-    const { data, setData, post, processing, errors, reset } = useForm({ email: '' });
+function Access({ business, contacts, teamMembers, invitations, enabled }) {
+    const { data, setData, post, processing, errors, reset } = useForm(teamMembers ? { email: '', role: 'member' } : { email: '' });
+    const member = data.role === 'member';
     return (
         <section className={PANEL}>
             <h2 className="text-xl font-semibold tracking-tight">Business access</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">Invite an owner to connect sources, view reports and respond to approval requests for {business.name}.</p>
-            {enabled && <form className="my-6 grid items-start gap-3 sm:grid-cols-[1fr_auto]" onSubmit={(e) => {
+            <p className="mt-2 text-sm leading-6 text-slate-600">{member ? 'Team members can see all workspace reports and give feedback on drafts shared with them. Owners manage connections and approvals.' : 'Owners can connect sources, view reports and respond to approval requests.'}</p>
+            {enabled && <form className={'my-6 grid items-start gap-3 ' + (teamMembers ? 'sm:grid-cols-[auto_1fr_auto]' : 'sm:grid-cols-[1fr_auto]')} onSubmit={(e) => {
                 e.preventDefault();
                 post(route('admin.agents.invite', business.uuid), { preserveScroll: true, onSuccess: () => reset() });
             }}>
-                <Field id="email" label="Owner email" type="email" required value={data.email} onChange={(e) => setData('email', e.target.value)} error={errors.email} />
+                {teamMembers && <label className="text-sm font-medium">Workspace role
+                    <select className="mt-1.5 block w-full rounded-lg border-stone-300" value={data.role} onChange={(e) => setData('role', e.target.value)}>
+                        <option value="member">Team member</option>
+                        <option value="owner">Owner</option>
+                    </select>
+                    {errors.role && <span role="alert" className="text-red-700">{errors.role}</span>}
+                </label>}
+                <Field id="email" label={member ? 'Team member email' : 'Owner email'} type="email" required value={data.email} onChange={(e) => setData('email', e.target.value)} error={errors.email} />
                 <div className="sm:pt-[26px]"><button className={SUBMIT} disabled={processing}>Send invitation</button></div>
             </form>}
             <p className="text-sm text-slate-600">Links expire after seven days. Sending a new link to the same address replaces the old one.</p>
             {invitations.map((invitation) => <div key={invitation.id} className="mt-4 flex flex-wrap items-center gap-3 border-t border-stone-100 pt-4 text-sm">
                 <span className="mr-auto break-all">{invitation.email}</span>
+                <span>{invitation.member ? 'Team member' : 'Owner'}</span>
                 <span className="font-medium text-amber-800">{invitation.expired ? 'Expired' : 'Invited'}</span>
                 <button type="button" className={BUTTON} onClick={() => router.delete(route('admin.agents.revoke', [business.uuid, invitation.id]), { preserveScroll: true })}>Revoke</button>
             </div>)}
-            {contacts.map((email) => <div key={email} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
-                <span className="break-all">{email}</span><span className="font-medium text-emerald-800">Joined</span>
-            </div>)}
+            {contacts.map((email) => {
+                const person = teamMembers?.find((item) => item.email === email);
+                return <div key={email} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4 text-sm">
+                    <span className="mr-auto break-all">{email}</span>
+                    {teamMembers && <span>{person ? 'Team member' : 'Owner'}</span>}
+                    <span className="font-medium text-emerald-800">Joined</span>
+                    {person && <button type="button" className={BUTTON} onClick={() => {
+                        if (window.confirm('Remove ' + email + ' from this business and withdraw their creative reviews?')) {
+                            router.delete(route('admin.agents.members.remove', [business.uuid, person.uuid]), { preserveScroll: true });
+                        }
+                    }}>Remove member</button>}
+                </div>;
+            })}
         </section>
     );
 }
@@ -397,7 +416,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, contentUrl, executionUrl, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], teamMembers, sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, creativeReviewsUrl, pendingCreativeReviews = 0, knowledgeUrl, contentUrl, executionUrl, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -468,6 +487,11 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     <h1 className="mt-2 break-words text-4xl font-semibold tracking-tight">{showTools && !business.website ? 'Welcome to SiteToSpend' : business.name}</h1>
                     {weeklyReviewUrl && <Link href={weeklyReviewUrl} className="mt-3 inline-flex min-h-9 items-center gap-2 text-sm font-semibold text-brand-darker hover:underline">
                         <ChartBarIcon className="h-4 w-4" aria-hidden="true" />Weekly review<ChevronRightIcon className="h-3 w-3" aria-hidden="true" />
+                    </Link>}
+                    {creativeReviewsUrl && <Link href={creativeReviewsUrl} className="mt-3 inline-flex min-h-9 items-center gap-2 text-sm font-semibold text-brand-darker hover:underline [&:not(:first-of-type)]:ml-5">
+                        <PaintBrushIcon className="h-4 w-4" aria-hidden="true" />Creative Review
+                        {pendingCreativeReviews > 0 && <span className="rounded-full bg-orange-100 px-2 py-0.5 text-xs">{pendingCreativeReviews} to review</span>}
+                        <ChevronRightIcon className="h-3 w-3" aria-hidden="true" />
                     </Link>}
                     <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
                 </div>
@@ -540,7 +564,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     {view === 'edit' && editRole && manualHire && <AssignmentForm key={business.uuid + chosen} business={business} role={editRole}
                         sources={sources} hire={manualHire} onClose={() => pick(chosen)} />}
                     {view === 'sources' && operator && enabled && <DataSources key={business.uuid} business={business} sources={sources} sourceToken={sourceToken} />}
-                    {view === 'access' && operator && canInvite && <Access business={business} invitations={invitations} contacts={contacts} enabled={enabled} />}
+                    {view === 'access' && operator && canInvite && <Access business={business} teamMembers={teamMembers} invitations={invitations} contacts={contacts} enabled={enabled} />}
                     {!showRoles && showingWork && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
                         enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={managerTask ? managerTask.work_uuid : requestedWork}
                         sources={sources} onEdit={() => edit(selected.role)} ownerWorkspaceUrl={ownerWorkspaceUrl}

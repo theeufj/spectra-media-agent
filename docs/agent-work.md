@@ -1,10 +1,10 @@
 # Invite-only agent workspaces
 
-Site to Spend staff invite a business by email and choose its agents. The owner confirms the website, selects resources, shares inputs and can remove access. Staff control assignments and individual manual runs. Owners can start a team investigation and approve or decline requests. Members can read reports.
+Site to Spend staff invite a business by email and choose its agents. The owner confirms the website, selects resources, shares inputs and can remove access. Staff control assignments and individual manual runs. Owners can start a team investigation and approve or decline requests. Team members can read workspace reports and respond to creative reviews assigned to them.
 
 Staff handle invoicing separately. Assigning an agent stores operator-managed access. It creates no Stripe customer, subscription, paid period, ad account, credit or campaign. Ordinary checks produce reports or drafts. Tag changes, [live marketing actions](marketing-execution.md) and [publishing](content-studio.md) have separate approval steps.
 
-Owners can also [connect ChatGPT, Claude or another compatible MCP client to read selected agents, reports and history](agent-mcp.md).
+Owners can [connect an MCP client](agent-mcp.md) to read selected reports and history. Investigations and private image drafts each require separate permission.
 
 ## Marketing Manager
 
@@ -72,6 +72,10 @@ Set `AGENT_WORK_ENABLED=false` to pause invitations, assignments, approvals, dis
 3. The owner confirms their public website. The hostname and browser time zone supply defaults. Public site checks can start immediately.
 4. The owner can connect read-only sources even with no agents or with all agents paused. They can approve several Google tools together, then select one resource per tool for the business. A provider account with access to that resource may differ from the sign-in account. They can skip tools and return via **Manage tool access**.
 5. Ready agents run automatically. Owners review results and respond to any requests in the workspace. Use **Business access** to revoke or resend an outstanding invitation. Sending a new link to the same address in that workspace invalidates the old link. Additional owners can see all existing reports.
+
+### Invite a team member
+
+Once an owner has joined an invite-only business, a full administrator can open **Business access**, select **Team member** and invite a colleague by email. This grants access to **all workspace reports** and [creative reviews](#creative-review) assigned to that person. Team members cannot browse the private Studio library, manage connections or approve work.
 
 ### Track client onboarding
 
@@ -194,6 +198,13 @@ Invite the business with **Ad Creative Producer** selected. Once a verified owne
 - Generation uses the existing Vertex credentials, the `AI_MODEL_STUDIO_IMAGE` setting in `config/ai.php`, the default Horizon queue and the shared private disk. Keep the same application key and private disk on web and workers. The model for campaign images is independent.
 - Each workspace has 100 attempts per calendar month and up to three outstanding images. Each variation, edit or failed generation uses one attempt. Uploads and exports do not count. Workers claim each request once and recheck access before and after generation.
 - Look for `Studio image started` and `Studio image ready` in the worker logs. Match on asset ID and inspect `studio_generate` or `studio_refine` in AI costs. After a timeout, check the provider and storage before requesting another generation. Opening the studio marks requests stalled for 15 minutes as failed.
+
+### Creative Review
+
+1. As the owner, select a finished image in **Creative Studio** or [open it from your AI app](agent-mcp.md#creative-studio). Choose **Share for review**, check the preview and optional caption, select verified members of this business and confirm **Share for review** in SiteToSpend.
+2. Each selected reviewer opens **Creative Review** in their workspace and chooses **Recommend** or **Request changes**, then **Send feedback**. They can respond once per review. A change request needs a comment. The owner’s Studio-enabled AI connections can read the feedback.
+3. After a change request, choose **Create a private revision**, describe the changes and select **Generate private revision**. This uses one image attempt. The original stays intact. Use **Review and share revision** to choose who sees the new version.
+4. **Stop sharing this version** removes that review and feedback from both participants’ workspaces and future AI reads. It keeps the Studio image. No review decision publishes content.
 
 ### Provider setup and permissions
 

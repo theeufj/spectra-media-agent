@@ -80,17 +80,19 @@ final class AgentMcpConnectionTest extends TestCase
         $page = $this->actingAs($this->owner)->get('/mcp/authorize?'.http_build_query(['scope' => $scope] + $this->params()))
             ->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertInertia(fn (Assert $page) => $page->component('Agents/AuthorizeConnection')
-                ->where('investigationRequested', $scope !== Connections::SCOPE)
+                ->where('investigationRequested', in_array(Connections::INVESTIGATE_SCOPE, explode(' ', $scope), true))
+                ->where('creativeRequested', in_array(Connections::CREATIVE_SCOPE, explode(' ', $scope), true))
                 ->where('client', $this->recipient)->where('redirectUri', $this->callback)->has('businesses.0.agents')->missing('businesses.0.id'));
 
         return $page->inertiaProps('requestId');
     }
 
-    private function code(?array $agents = null, ?Customer $business = null, string $scope = Connections::SCOPE, ?bool $canInvestigate = null): string
+    private function code(?array $agents = null, ?Customer $business = null, string $scope = Connections::SCOPE, ?bool $canInvestigate = null, ?bool $canCreate = null): string
     {
         $business ??= $this->business;
         $id = $this->consent($scope);
         $result = $this->post('/mcp/authorize', [
+            ...($canCreate === null ? [] : ['can_create' => $canCreate]),
             ...($canInvestigate === null ? [] : ['can_investigate' => $canInvestigate]),
             'request_id' => $id, 'decision' => 'allow', 'business' => $business->uuid,
             'agents' => $agents ?? $business->agentHires()->pluck('uuid')->all(),
@@ -156,7 +158,7 @@ final class AgentMcpConnectionTest extends TestCase
     {
         $scope = 'agents:read agents:investigate';
         foreach (['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server'] as $endpoint) {
-            $this->getJson($endpoint)->assertOk()->assertJsonPath('scopes_supported', ['agents:read', 'agents:investigate']);
+            $this->getJson($endpoint)->assertOk()->assertJsonPath('scopes_supported', ['agents:read', 'agents:investigate', 'agents:creative']);
         }
         $this->client = $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback], 'scope' => $scope])
             ->assertCreated()->assertJsonPath('scope', $scope)->json('client_id');
@@ -176,6 +178,61 @@ final class AgentMcpConnectionTest extends TestCase
         $this->rpc($fresh['access_token'], 'tools/list')->assertUnauthorized();
         $this->refreshToken($fresh['refresh_token'])->assertBadRequest();
         Queue::assertNothingPushed();
+    }
+
+    public function test_studio_opt_in_is_independent_and_bound_to_the_selected_producer_across_refresh(): void
+    {
+        $this->register();
+        $this->actingAs($this->owner)->post(route('agents.setup', $this->business), [
+            'website' => '1.1.1.1/shop', 'timezone' => 'UTC',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $producer = $this->business->refresh()->agentHires()->where('role', 'ad_creative_producer')->sole();
+        $other = $this->business->agentHires()->where('role', 'tag_manager')->sole();
+        $scope = 'agents:creative agents:read';
+        $this->postJson('/mcp/authorize', [
+            'request_id' => $this->consent($scope), 'decision' => 'allow', 'business' => $this->business->uuid,
+            'agents' => [$other->uuid], 'can_create' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('can_create');
+        $this->assertDatabaseCount('agent_connections', 0);
+
+        $tokens = $this->exchange($this->code([$producer->uuid], scope: $scope, canCreate: true))
+            ->assertOk()->assertJsonPath('scope', 'agents:read agents:creative')->json();
+        $grant = AgentConnection::sole();
+        $this->assertTrue($grant->can_create);
+        $this->assertFalse($grant->can_investigate);
+        $this->assertTrue(app(Connections::class)->creativeHire($grant)->is($producer));
+        $this->get(route('agents.connections.index', $this->business))
+            ->assertInertia(fn (Assert $page) => $page->where('connections.0.can_create', true)
+                ->where('business.agents', fn ($agents) => $agents->where('studio', true)->pluck('uuid')->all() === [$producer->uuid]));
+        auth()->forgetGuards();
+        $fresh = $this->refreshToken($tokens['refresh_token'])->assertOk()->assertJsonPath('scope', 'agents:read agents:creative')->json();
+        $this->rpc($fresh['access_token'], 'tools/list')->assertOk();
+        $grant->forceFill(['can_create' => false])->save();
+        $this->rpc($fresh['access_token'], 'tools/list')->assertUnauthorized();
+        $this->refreshToken($fresh['refresh_token'])->assertBadRequest();
+    }
+
+    public function test_requesting_both_scopes_never_adds_creative_access_without_consent(): void
+    {
+        $this->register();
+        $this->actingAs($this->owner)->post(route('agents.setup', $this->business), [
+            'website' => '1.1.1.1/shop', 'timezone' => 'UTC',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $scope = 'agents:creative agents:investigate agents:read';
+        foreach ([false, null] as $approval) {
+            $code = $this->code(scope: $scope, canInvestigate: true, canCreate: $approval);
+            $tokens = $this->exchange($code, ['scope' => $scope])
+                ->assertOk()->assertJsonPath('scope', 'agents:read agents:investigate')->json();
+            $this->assertFalse(AgentConnection::latest('id')->firstOrFail()->can_create);
+            $this->post('/mcp/token', [
+                'grant_type' => 'refresh_token', 'client_id' => $this->client,
+                'refresh_token' => $tokens['refresh_token'], 'scope' => $scope,
+            ])->assertBadRequest()->assertJsonPath('error', 'invalid_scope');
+            $this->rpc($tokens['access_token'], 'tools/list')->assertOk()->assertJsonCount(7, 'result.tools');
+        }
+        $code = $this->code(scope: $scope, canInvestigate: true, canCreate: true);
+        $tokens = $this->exchange($code)->assertOk()->assertJsonPath('scope', 'agents:read agents:investigate agents:creative')->json();
+        $this->refreshToken($tokens['refresh_token'])->assertOk()->assertJsonPath('scope', 'agents:read agents:investigate agents:creative');
     }
 
     public function test_approved_oauth_client_can_ask_and_follow_an_investigation_across_refresh(): void
@@ -252,7 +309,7 @@ final class AgentMcpConnectionTest extends TestCase
     {
         $this->register();
         $this->actingAs($this->owner);
-        foreach (['agents:investigate', 'agents:read agents:investigate agents:write', 'agents:read agents:read'] as $scope) {
+        foreach (['agents:investigate', 'agents:creative', 'agents:read agents:creative agents:creative', 'agents:read agents:investigate agents:write', 'agents:read agents:read'] as $scope) {
             $this->postJson('/mcp/register', ['redirect_uris' => [$this->callback], 'scope' => $scope])->assertBadRequest();
             $this->get('/mcp/authorize?'.http_build_query(['scope' => $scope] + $this->params()))
                 ->assertBadRequest()->assertJsonPath('error', 'invalid_scope');
@@ -261,8 +318,8 @@ final class AgentMcpConnectionTest extends TestCase
         $this->postJson('/mcp/authorize', [
             'request_id' => $id, 'business' => $this->business->uuid, 'decision' => 'allow',
             'agents' => $this->business->agentHires()->pluck('uuid')->all(),
-            'can_investigate' => true, 'scope' => 'agents:read agents:investigate',
-        ])->assertUnprocessable()->assertJsonValidationErrors('can_investigate');
+            'can_investigate' => true, 'can_create' => true, 'scope' => 'agents:read agents:investigate agents:creative',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['can_investigate', 'can_create']);
         $this->assertDatabaseCount('agent_connections', 0);
         $this->assertDatabaseCount('oauth_auth_codes', 0);
     }

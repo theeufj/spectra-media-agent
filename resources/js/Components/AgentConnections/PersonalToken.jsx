@@ -3,8 +3,7 @@ import { ClipboardDocumentIcon } from '@heroicons/react/24/outline';
 import { BUTTON, LINK, Errors } from '@/Components/CreativeStudio/StudioControls';
 import { FIELD, SUBMIT } from '@/Components/Forms';
 import { fetchJson } from '@/utils/http';
-import AgentSelection from './AgentSelection';
-import InvestigationPermission from './InvestigationPermission';
+import ConnectionPermissions, { useConnectionPermissions } from './ConnectionPermissions';
 
 function TokenReceipt({ receipt, next }) {
     const field = useRef(null);
@@ -26,6 +25,7 @@ function TokenReceipt({ receipt, next }) {
     return <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
         <h3 className="font-semibold">Save your token now</h3>
         <p>This is the only time you can copy it. Anyone with the token can read the selected reports{receipt.can_investigate && ' and start Marketing Manager investigations'} until {new Date(receipt.expires_at).toLocaleDateString()} or until you revoke it.</p>
+        {receipt.can_create && <p>Token holders can also view private Studio previews, captions and feedback and spend credits on new drafts and revisions.</p>}
         <input ref={field} aria-label="Personal access token" readOnly autoComplete="off" spellCheck={false}
             className={FIELD + ' font-mono'} type={visible ? 'text' : 'password'} value={receipt.token} onFocus={event => event.target.select()} />
         <div className="flex items-center gap-4">
@@ -41,8 +41,7 @@ function TokenReceipt({ receipt, next }) {
 export default function PersonalToken({ business, tokenUrl, next, busy, setBusy, onCreated }) {
     const [name, setName] = useState('');
     const [days, setDays] = useState(30);
-    const [agents, setAgents] = useState([]);
-    const [canInvestigate, setCanInvestigate] = useState(false);
+    const { agents, canInvestigate, canCreate, fields } = useConnectionPermissions(business.agents);
     const [errors, setErrors] = useState({});
     // Deliberately outside Inertia form state, page props, browser storage and downloads.
     const [receipt, setReceipt] = useState(null);
@@ -58,7 +57,9 @@ export default function PersonalToken({ business, tokenUrl, next, busy, setBusy,
         setBusy(true);
         setErrors({});
         try {
-            const result = await fetchJson(tokenUrl, { method: 'POST', json: { name: name.trim(), days, agents, can_investigate: canInvestigate } });
+            const result = await fetchJson(tokenUrl, { method: 'POST', json: {
+                name: name.trim(), days, agents, can_investigate: canInvestigate, ...(canCreate && { can_create: true }),
+            } });
             if (!result?.token || !result.uuid) throw new Error();
             setReceipt(result);
             onCreated();
@@ -87,13 +88,13 @@ export default function PersonalToken({ business, tokenUrl, next, busy, setBusy,
                 </select>
             </label>
         </div>
-        <AgentSelection options={business.agents} selected={agents} pending={busy}
-            setSelected={(ids) => { setAgents(ids); if (!ids.length) setCanInvestigate(false); }} />
-        <InvestigationPermission checked={canInvestigate} onChange={setCanInvestigate} disabled={busy || !agents.length} />
+        <ConnectionPermissions {...fields} pending={busy} />
         <p>This token shares {business.name}’s name and the selected agents’ status, history and completed reports, including future reports. Reports may contain connected metrics and text informed by Business Knowledge.</p>
         <Errors errors={errors} />
         <button type="button" className={SUBMIT} disabled={busy || !name.trim() || !agents.length} onClick={issue}>
-            {busy ? 'Creating token…' : canInvestigate ? 'Create token with investigations' : 'Create read-only token'}
+            {busy ? 'Creating token…' : canCreate
+                ? (canInvestigate ? 'Create token with investigations and Creative Studio' : 'Create token with Creative Studio')
+                : canInvestigate ? 'Create token with investigations' : 'Create read-only token'}
         </button>
     </div>;
 }

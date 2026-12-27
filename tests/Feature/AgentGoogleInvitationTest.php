@@ -300,6 +300,34 @@ final class AgentGoogleInvitationTest extends TestCase
         $this->assertFalse(User::where('email', self::EMAIL)->exists());
     }
 
+    public function test_inviting_a_team_member_replaces_owner_links_and_keeps_owner_access_private(): void
+    {
+        $admin = User::factory()->create();
+        $admin->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+        $owner = User::factory()->create();
+        $this->business->users()->attach($owner, ['role' => 'owner']);
+        $url = route('admin.agents.invite', $this->business);
+        $this->actingAs($admin)->post($url, ['email' => self::EMAIL, 'role' => 'member'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->post(route('logout'));
+        $this->get($this->link)->assertNotFound();
+        $mail = Mail::sent(AgentWorkspaceInvitation::class)->last();
+        $this->assertTrue($mail->member);
+        $this->link = $mail->acceptUrl;
+        $this->get($this->link)->assertOk()->assertInertia(fn (Assert $page) => $page->where('member', true));
+        $this->post($this->link, ['role' => 'owner'])->assertRedirect();
+        $this->finishGoogle(session('state'))->assertRedirect(route('agents.workspace', $this->business));
+        $member = User::where('email', self::EMAIL)->sole();
+        $this->assertAuthenticatedAs($member);
+        $this->assertFalse($member->isOwnerOf($this->business));
+        $this->get(route('agents.workspace', $this->business))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('canApprove', false)->missing('connectionsUrl'));
+        $this->actingAs($admin)->delete(route('admin.agents.members.remove', [$this->business, $owner->uuid]))->assertNotFound();
+        $this->delete(route('admin.agents.members.remove', [$this->business, $member->uuid]))->assertRedirect();
+        $this->assertFalse($member->customers()->whereKey($this->business->id)->exists());
+        $this->assertTrue($owner->isOwnerOf($this->business));
+    }
+
     private function begin(): string
     {
         $this->post($this->link)->assertRedirect();

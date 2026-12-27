@@ -12,6 +12,7 @@ use Laravel\Passport\Client;
 /**
  * @property array<string, string> $assignments Hire UUID to role at the time of consent.
  * @property bool $can_investigate
+ * @property bool $can_create
  * @property-read Customer|null $customer
  * @property \Carbon\CarbonImmutable|null $last_used_at
  * @property \Carbon\CarbonImmutable|null $revoked_at
@@ -28,11 +29,20 @@ final class AgentConnection extends Model
         return [
             'assignments' => 'array',
             'can_investigate' => 'boolean',
+            'can_create' => 'boolean',
             'list_revision' => 'integer',
             'expires_at' => 'immutable_datetime',
             'last_used_at' => 'immutable_datetime',
             'revoked_at' => 'immutable_datetime',
         ];
+    }
+
+    /** Check a current Studio assignment against the specific hire approved on this connection. */
+    public function allowsCreative(AgentHire $hire): bool
+    {
+        return $this->can_create && $this->customer_id === $hire->customer_id
+            && $hire->role === 'ad_creative_producer'
+            && ($this->assignments[$hire->uuid] ?? null) === $hire->role;
     }
 
     public function scopeActive(Builder $query): Builder

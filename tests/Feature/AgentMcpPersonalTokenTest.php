@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AgentConnection;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\Mcp\Connections;
 use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Mail;
@@ -64,6 +65,8 @@ final class AgentMcpPersonalTokenTest extends TestCase
         $this->assertNull($grant->client_id);
         $this->assertFalse($grant->can_investigate);
         $this->assertFalse($issued['can_investigate']);
+        $this->assertFalse($grant->can_create);
+        $this->assertFalse($issued['can_create']);
         $this->assertSame(hash('sha256', $issued['token']), $grant->token_hash);
         $this->assertArrayNotHasKey('token_hash', $grant->toArray());
         $this->assertTrue($grant->expires_at->equalTo(now()->addDays(7)));
@@ -91,6 +94,28 @@ final class AgentMcpPersonalTokenTest extends TestCase
         $this->rpc($second['token'], 'tools/list', [])->assertOk()->assertJsonCount(7, 'result.tools');
         $this->rpc($first['token'], 'tools/list', [])->assertOk()->assertJsonCount(5, 'result.tools');
         Queue::assertNothingPushed();
+    }
+
+    public function test_personal_token_studio_access_requires_the_approved_producer_to_be_eligible_now(): void
+    {
+        $this->actingAs($this->owner);
+        $input = ['can_create' => true] + $this->input;
+        $this->postJson($this->store, $input)->assertUnprocessable()->assertJsonValidationErrors('can_create');
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'ad_creative_producer');
+        $producer = $this->business->agentHires()->where('role', 'ad_creative_producer')->sole();
+        $input['agents'] = [$producer->uuid];
+        $this->postJson($this->store, $input)->assertUnprocessable()->assertJsonValidationErrors('can_create');
+        $this->post(route('agents.setup', $this->business), ['website' => '1.1.1.1/shop', 'timezone' => 'UTC'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $issued = $this->postJson($this->store, $input)->assertCreated()
+            ->assertJsonPath('can_create', true)->assertJsonPath('can_investigate', false)->json();
+        $grant = AgentConnection::sole();
+        $this->assertTrue(app(Connections::class)->creativeHire($grant)->is($producer));
+        $producer->forceFill(['status' => 'paused'])->save();
+        $this->assertNull(app(Connections::class)->creativeHire($grant));
+        $this->postJson($this->store, $input)->assertUnprocessable()->assertJsonValidationErrors('can_create');
+        auth()->forgetGuards();
+        $this->rpc($issued['token'], 'tools/list', [])->assertOk()->assertJsonCount(5, 'result.tools');
     }
 
     public function test_only_fresh_successful_agent_lists_advance_the_test_for_that_token(): void

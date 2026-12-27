@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import Workspace from '@/Pages/Agents/Workspace';
 import CreativeStudio from '@/Pages/Agents/CreativeStudio';
+import CreativeReviews from '@/Pages/Agents/CreativeReviews';
 
 const { post, poll, binary } = vi.hoisted(() => ({ post: vi.fn(), poll: vi.fn(), binary: vi.fn() }));
 vi.mock('axios', () => ({ default: { post: binary } }));
@@ -207,5 +208,64 @@ describe('Creative Studio', () => {
             format: 'pack', overlay: 1, headline: 'Buy now', cta: 'Learn more',
         }, expect.objectContaining({ responseType: 'blob' }));
         expect(await dialog.findByRole('alert')).toHaveTextContent('Please shorten the headline.');
+    });
+});
+
+describe('Creative Review', () => {
+    const workspace = { business, workspaceUrl: '/workspace', indexUrl: '/reviews', reviews: [] };
+    const review = { uuid: 'r', version: 1, status: 'pending', person: 'Taylor', sharedAt: image.createdAt, preview: '/preview', caption: 'Our first ride' };
+
+    it('lets members find their reviews without a Studio library link', () => {
+        render(<Workspace business={business} hires={[]} enabled canApprove={false} creativeReviewsUrl="/reviews" />);
+        expect(screen.getByRole('link', { name: 'Creative Review' })).toHaveAttribute('href', '/reviews');
+        expect(screen.queryByText('Open Creative Studio')).toBeNull();
+    });
+
+    it('shares one finished draft only after a reviewer is picked and the owner confirms', () => {
+        const { rerender } = render(<CreativeStudio {...studio} assets={[image]} urls={{ ...studio.urls, reviews: '/reviews' }} />);
+        expect(screen.getByRole('link', { name: 'Share for review' })).toHaveAttribute('href', '/reviews?asset=a');
+        const composer = { uuid: 'a', caption: 'Our first ride', copy: ['Go further'], preview: '/thumb', url: '/share',
+            reviewers: [{ uuid: 't', name: 'Taylor', email: 't@example.com' }, { uuid: 'r', name: 'Rowan', email: 'r@example.com' }] };
+        rerender(<CreativeReviews {...workspace} composer={composer} />);
+        expect(screen.getByLabelText('Caption (optional)')).toHaveValue('Our first ride');
+        expect(button('Share for review')).toBeDisabled();
+        fireEvent.click(screen.getByLabelText(/Taylor/));
+        fireEvent.click(screen.getByText('Use copy from Ad Creative Producer'));
+        click('Go further');
+        expect(post).not.toHaveBeenCalled();
+        click('Share for review');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/share', { asset: 'a', caption: 'Go further', reviewers: ['t'] }, undefined);
+    });
+
+    it('explains the AI disclosure and sends only feedback for the selected draft', () => {
+        render(<CreativeReviews {...workspace} reviews={[{ ...review, feedbackUrl: '/feedback' }]} />);
+        expect(screen.getByText(/connected AI apps/)).toBeInTheDocument();
+        expect(screen.queryByText('Creative Studio')).toBeNull();
+        expect(screen.queryByText('Stop sharing this version')).toBeNull();
+        expect(button('Send feedback')).toBeDisabled();
+        fireEvent.click(screen.getByLabelText('Request changes'));
+        expect(screen.getByLabelText('What should change?')).toBeRequired();
+        type('What should change?', 'Move the bike left');
+        click('Send feedback');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/feedback', { status: 'changes_requested', comment: 'Move the bike left' }, undefined);
+    });
+
+    it('keeps revision instructions separate from feedback and requires a new share', () => {
+        const sent = { ...review, sent: true, status: 'changes_requested', comment: 'Add trees', reviseUrl: '/revision', revokeUrl: '/stop' };
+        const { rerender } = render(<CreativeReviews {...workspace} reviews={[sent]} />);
+        fireEvent.click(screen.getByText('Create a private revision'));
+        const prompt = screen.getByLabelText(/How should Ad Creative Producer/);
+        expect(prompt).toHaveValue('');
+        fireEvent.change(prompt, { target: { value: 'Add pine trees' } });
+        click('Generate private revision');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/revision', { prompt: 'Add pine trees' }, undefined);
+        rerender(<CreativeReviews {...workspace} reviews={[{ ...sent, revision: { status: 'queued' } }]} />);
+        expect(poll).toHaveBeenCalledWith(4000, { only: ['reviews'] });
+        rerender(<CreativeReviews {...workspace} reviews={[{ ...sent, revision: { status: 'ready', url: '/reviews?asset=b' } }]} />);
+        expect(screen.getByRole('link', { name: 'Review and share revision' })).toHaveAttribute('href', '/reviews?asset=b');
+        rerender(<CreativeReviews {...workspace} reviews={[{ ...sent, revisionShared: true }]} />);
+        expect(screen.getByText(/A newer version has been shared/)).toBeVisible();
+        expect(screen.queryByText('Create a private revision')).toBeNull();
+        expect(post).toHaveBeenCalledTimes(1);
     });
 });

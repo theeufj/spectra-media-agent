@@ -25,8 +25,6 @@ final class AgentMcpOAuthController extends Controller
 {
     private const AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'];
 
-    private const INVESTIGATION_SCOPES = Connections::SCOPE.' '.Connections::INVESTIGATE_SCOPE;
-
     public function resource(): JsonResponse
     {
         return response()->json([
@@ -113,10 +111,13 @@ final class AgentMcpOAuthController extends Controller
         ]);
         Inertia::encryptHistory();
 
+        $requested = explode(' ', $params['scope']);
+
         return Inertia::render('Agents/AuthorizeConnection', [
             'requestId' => $id, 'action' => route('agents.mcp.decide'), 'client' => $name,
             'redirectUri' => $params['redirect_uri'],
-            'investigationRequested' => $params['scope'] === self::INVESTIGATION_SCOPES,
+            'investigationRequested' => in_array(Connections::INVESTIGATE_SCOPE, $requested, true),
+            'creativeRequested' => in_array(Connections::CREATIVE_SCOPE, $requested, true),
             'businesses' => $connections->businesses($request->user()),
         ]);
     }
@@ -136,29 +137,31 @@ final class AgentMcpOAuthController extends Controller
             ]));
         }
 
-        $requested = $params['scope'] === self::INVESTIGATION_SCOPES;
+        $requested = explode(' ', $params['scope']);
+        $investigationRequested = in_array(Connections::INVESTIGATE_SCOPE, $requested, true);
+        $creativeRequested = in_array(Connections::CREATIVE_SCOPE, $requested, true);
         $input = $request->validate([
             'decision' => 'required|in:allow', 'business' => 'required|uuid',
             'agents' => 'required|array|list|min:1|max:7', 'agents.*' => 'required|uuid|distinct:strict',
-            'can_investigate' => $requested ? 'sometimes|boolean' : 'prohibited',
+            'can_investigate' => $investigationRequested ? 'sometimes|boolean' : 'prohibited',
+            'can_create' => $creativeRequested ? 'sometimes|boolean' : 'prohibited',
         ]);
-        // The client can request investigations, but only explicit consent can enable them.
-        $canInvestigate = $requested && ($input['can_investigate'] ?? false);
-        if (! $canInvestigate) {
-            $params['scope'] = Connections::SCOPE;
-        }
+        // Both optional scopes require an explicit client request and an independent owner opt-in.
+        $canInvestigate = $investigationRequested && ($input['can_investigate'] ?? false);
+        $canCreate = $creativeRequested && ($input['can_create'] ?? false);
+        $params['scope'] = implode(' ', Connections::scopes($canInvestigate, $canCreate));
 
         // Only the server-side, session-bound request determines the client,
         // callback, state and PKCE challenge. Revalidate it on approval.
         try {
             $auth = $server->validateAuthorizationRequest($psr->withMethod('GET')->withQueryParams($params)->withParsedBody([]));
-            $redirect = DB::transaction(function () use ($auth, $owner, $input, $connections, $server, $response, $canInvestigate) {
+            $redirect = DB::transaction(function () use ($auth, $owner, $input, $connections, $server, $response, $canInvestigate, $canCreate) {
                 $business = Customer::where('uuid', $input['business'])->firstOrFail();
-                $grant = $connections->grant($owner, $business, $auth->getClient()->getIdentifier(), $input['agents'], $canInvestigate);
+                $grant = $connections->grant($owner, $business, $auth->getClient()->getIdentifier(), $input['agents'], $canInvestigate, $canCreate);
                 $auth->setUser(new Subject($grant->uuid));
                 $auth->setAuthorizationApproved(true);
                 $location = $server->completeAuthorizationRequest($auth, $response)->getHeaderLine('Location');
-                Log::info('Agent connection approved', ['connection' => $grant->uuid, 'count' => count($grant->assignments), 'can_investigate' => $canInvestigate]);
+                Log::info('Agent connection approved', ['connection' => $grant->uuid, 'count' => count($grant->assignments), 'can_investigate' => $canInvestigate, 'can_create' => $canCreate]);
 
                 // RFC 9207 binds the callback to the issuer advertised at discovery.
                 return $location.'&'.http_build_query(['iss' => url('/')]);
@@ -208,7 +211,7 @@ final class AgentMcpOAuthController extends Controller
                 if (! $grant) {
                     throw OAuthServerException::invalidGrant();
                 }
-                $body['scope'] = $grant->can_investigate ? self::INVESTIGATION_SCOPES : Connections::SCOPE;
+                $body['scope'] = implode(' ', Connections::scopes($grant->can_investigate, $grant->can_create));
 
                 return response()->json($body)->header('Pragma', 'no-cache');
             });
@@ -219,11 +222,20 @@ final class AgentMcpOAuthController extends Controller
 
     private function normaliseScope(mixed $scope): ?string
     {
-        return match ($scope) {
-            null, Connections::SCOPE => Connections::SCOPE,
-            self::INVESTIGATION_SCOPES, Connections::INVESTIGATE_SCOPE.' '.Connections::SCOPE => self::INVESTIGATION_SCOPES,
-            default => null,
-        };
+        if ($scope === null) {
+            return Connections::SCOPE;
+        }
+        if (! is_string($scope)) {
+            return null;
+        }
+        $requested = explode(' ', $scope);
+        $ordered = array_intersect(Connections::SCOPES, $requested);
+        // Unknown, empty and repeated scopes are invalid. Read access is always required.
+        if (! in_array(Connections::SCOPE, $ordered, true) || count($ordered) !== count($requested)) {
+            return null;
+        }
+
+        return implode(' ', $ordered);
     }
 
     private function validResource(mixed $target): bool

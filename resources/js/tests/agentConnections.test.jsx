@@ -15,7 +15,7 @@ vi.mock('@inertiajs/react', async (original) => ({
 }));
 
 const agents = ['SEO Auditor', 'Tag Manager', 'Conversion Manager', 'Reporting Analyst', 'Paid Media Manager', 'Competitor Analyst', 'Ad Creative Producer']
-    .map((name, index) => ({ uuid: 'hire-' + index, name, status: index === 0 ? 'paused' : 'active' }));
+    .map((name, index) => ({ uuid: 'hire-' + index, name, status: index === 0 ? 'paused' : 'active', studio: index === 6 }));
 const business = { uuid: 'one', name: 'City Cycles', website: 'https://example.org', agents };
 const second = { uuid: 'two', name: 'River Park', agents: [{ ...agents[1], uuid: 'river-tag' }] };
 const consent = {
@@ -26,6 +26,7 @@ const setup = { business, tokenUrl: '/tokens', workspaceUrl: '/workspace', endpo
 const button = (name) => screen.getByRole('button', { name });
 const click = (name) => fireEvent.click(button(name));
 const allow = 'Allow read-only access';
+const creative = () => screen.getByRole('checkbox', { name: 'Allow Creative Studio' });
 const investigations = () => screen.getByRole('checkbox', { name: 'Allow Marketing Manager investigations' });
 
 beforeEach(() => {
@@ -86,6 +87,24 @@ describe('Agent connections', () => {
         expect(fetchJson).not.toHaveBeenCalled();
     });
 
+    it('offers the private preview prompt only for a Studio connection', () => {
+        const entry = { uuid: 'one', agents: ['Ad Creative Producer'], client: 'Claude', created_at: '2026-01-01' };
+        const connections = [entry, { ...entry, uuid: 'two', can_create: true, client: 'ChatGPT' }];
+        render(<Connections {...setup} connections={connections} />);
+        const reports = within(screen.getByRole('heading', { name: entry.client }).closest('li'));
+        const studio = within(screen.getByRole('heading', { name: 'ChatGPT' }).closest('li'));
+        fireEvent.click(reports.getByText('Questions to ask your AI'));
+        fireEvent.click(studio.getByText('Questions to ask your AI'));
+        expect(reports.queryByLabelText('Creative Studio question')).toBeNull();
+        expect(studio.getByText('Reports & Creative Studio')).toBeVisible();
+        const prompt = studio.getByLabelText('Creative Studio question').value;
+        expect(prompt).toContain('open_creative_studio');
+        expect(prompt).toContain('Do not generate, share or publish');
+        fireEvent.change(studio.getByLabelText('Agent to ask about'), { target: { value: 'Ad Creative Producer' } });
+        expect(studio.getByLabelText('Report question').value).toContain('latest completed');
+        expect(fetchJson).not.toHaveBeenCalled();
+    });
+
     it('keeps the workspace link behind the owner controls and server-provided URL', () => {
         const props = { business, enabled: true, canApprove: true, hires: [{ ...agents[0], role: 'seo_auditor', items: [] }] };
         const link = () => screen.queryByRole('link', { name: 'Connect your AI' });
@@ -110,12 +129,13 @@ describe('Agent connections', () => {
         expect(screen.getByRole('link', { name: 'Claude Connectors' })).toHaveAttribute('href', 'https://claude.ai/customize/connectors');
         expect(screen.getByText('Automatic registration (DCR)')).toBeVisible();
         expect(screen.getByText('agents:read agents:investigate')).toBeVisible();
+        expect(screen.getByText('agents:read agents:creative')).toBeVisible();
         expect(screen.getByText(/No connections to show/)).toBeVisible();
         click('Copy URL');
         expect(await screen.findByRole('status')).toHaveTextContent('Server URL copied');
         expect(writeText).toHaveBeenCalledWith(setup.endpoint);
         click('Refresh');
-        expect(router.reload).toHaveBeenCalledWith(expect.objectContaining({ only: ['connections'] }));
+        expect(router.reload).toHaveBeenCalledWith(expect.objectContaining({ only: ['connections', 'business'] }));
     });
 
     it('selects the public URL for manual copying when clipboard access is unavailable', async () => {
@@ -127,6 +147,23 @@ describe('Agent connections', () => {
         const input = screen.getByLabelText('MCP server URL');
         expect(input).toHaveFocus();
         expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(setup.endpoint);
+    });
+
+    it('keeps Studio and investigation grants separate for a personal token', async () => {
+        fetchJson.mockResolvedValueOnce({ uuid: 'private', token: 'test-token', can_create: true, expires_at: '2027-01-31T00:00:00Z' });
+        render(<Connections {...setup} />);
+        click('Other apps');
+        click('Personal token');
+        fireEvent.change(screen.getByLabelText('Connection name'), { target: { value: 'Design assistant' } });
+        expect(creative()).toBeDisabled();
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Ad Creative Producer' }));
+        expect(creative()).not.toBeChecked();
+        fireEvent.click(creative());
+        click('Create token with Creative Studio');
+        expect(await screen.findByText(/spend credits on new drafts/)).toBeVisible();
+        expect(fetchJson).toHaveBeenCalledWith('/tokens', {
+            method: 'POST', json: { name: 'Design assistant', agents: ['hire-6'], days: 30, can_investigate: false, can_create: true },
+        });
     });
 
     it('shows a token once, scopes it to selected hires and never places it in the download or router', async () => {
@@ -282,6 +319,34 @@ describe('MCP consent', () => {
             decision: 'allow', request_id: consent.requestId, business: 'one', agents: agents.map((agent) => agent.uuid),
         }, expect.any(Object));
         expect(button(allow)).toBeDisabled();
+    });
+
+    it('requires independent Studio consent and clears it when the selected business or producer changes', () => {
+        render(<AuthorizeConnection {...consent} businesses={[business, second]} creativeRequested investigationRequested />);
+        const choose = (value) => fireEvent.change(screen.getByRole('combobox', { name: 'Business' }), { target: { value } });
+        choose('one');
+        expect(creative()).toBeDisabled();
+        click('Select all');
+        expect(creative()).not.toBeChecked();
+        expect(screen.getByText(/private image previews, captions and reviewer feedback/)).toHaveTextContent('using your credits');
+        fireEvent.click(creative());
+        const producer = screen.getByRole('checkbox', { name: 'Ad Creative Producer' });
+        fireEvent.click(producer);
+        expect(creative()).toBeDisabled();
+        fireEvent.click(producer);
+        expect(creative()).not.toBeChecked();
+        fireEvent.click(creative());
+        choose('two');
+        expect(screen.queryByRole('checkbox', { name: 'Allow Creative Studio' })).toBeNull();
+        choose('one');
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Ad Creative Producer' }));
+        expect(creative()).not.toBeChecked();
+        fireEvent.click(creative());
+        click('Allow reports and Creative Studio');
+        expect(router.post).toHaveBeenCalledWith('/authorize', {
+            decision: 'allow', request_id: consent.requestId, business: 'one', agents: ['hire-6'],
+            can_investigate: false, can_create: true,
+        }, expect.any(Object));
     });
 
     it('allows a read-only grant even when investigations are requested', () => {
