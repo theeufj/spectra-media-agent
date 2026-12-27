@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Head, Link, router, usePoll } from '@inertiajs/react';
 import {
-    ArrowLeftIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon, ListBulletIcon, PaintBrushIcon, PlusIcon,
+    ArrowLeftIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon, LinkIcon, ListBulletIcon, PaintBrushIcon, PlusIcon,
 } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { BUTTON, LINK } from '@/Components/CreativeStudio/StudioControls';
 import { ChannelIcon, PRIMARY, Status, colours, states, dayLabel } from '@/Components/ContentStudio/Controls';
 import PostComposer from '@/Components/ContentStudio/PostComposer';
+import PublishingAccess, { PublishingSummary } from '@/Components/ContentStudio/PublishingAccess';
 import PostReview from '@/Components/ContentStudio/PostReview';
 
 const stamp = date => date.toISOString().slice(0,10);
@@ -87,7 +88,7 @@ function Entry({ item, show, assets, channels }) {
     </button>;
 }
 
-export default function ContentStudio({ business, indexUrl, workspaceUrl, studioUrl, month, today, timezone, channels, posts, focus, assets, copy }) {
+export default function ContentStudio({ business, indexUrl, workspaceUrl, studioUrl, month, today, timezone, channels, posts, focus, assets, copy, publishing, publishingError }) {
     const focused = posts.find(p => p.uuid === focus);
     const [selected, setSelected] = useState(focused?.day || dateFor(today, month, today));
     const [filter, setFilter] = useState('');
@@ -100,6 +101,8 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
     const entries = grouped[selectedDay] || [];
     const show = post => setDialog({uuid:post.uuid});
     const close = () => setDialog(null);
+    const manage = publishing ? () => setDialog({ access: true }) : null;
+    const accessing = publishing && (dialog?.access || publishing.pending);
     const add = day => setDialog({compose:true, day:day > today ? day : ''});
     function navigate(delta) {
         const date = new Date(month + '-01T12:00:00Z');
@@ -121,7 +124,7 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
     const title = dayLabel(month + '-01', {month:'long',year:'numeric'});
     return <AgentLayout businessUuid={business.uuid}>
         <Head title={'Content Studio · ' + business.name} />
-        {!dialog?.compose && posts.some(p => ['running','queued','review','scheduled'].includes(p.status)) && <Updates />}
+        {!accessing && !dialog?.compose && posts.some(p => ['running','queued','review','scheduled'].includes(p.status)) && <Updates />}
         <div className="-my-4 space-y-6 sm:-my-8">
             <header className="flex flex-wrap items-end justify-between gap-4">
                 <div className="min-w-0">
@@ -130,10 +133,14 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
                     <p className="mt-2 text-sm text-slate-600">Plan posts across your channels. Review each one before it goes live.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {manage && <button className={BUTTON} onClick={manage}><LinkIcon className="h-4 w-4"/>
+                        {Object.values(channels).some(target => target.bound) ? 'Manage channels' : 'Connect channels'}
+                    </button>}
                     {studioUrl && <Link href={studioUrl} className={BUTTON}><PaintBrushIcon className="h-4 w-4" />Creative Studio</Link>}
                     <button className={PRIMARY} onClick={()=>add(selectedDay)}><PlusIcon className="h-4 w-4" />New post</button>
                 </div>
             </header>
+            {!accessing && publishingError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">{publishingError}</p>}
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by channel">
                 <button className={BUTTON + (!filter ? ' ring-2 ring-inset ring-slate-700' : '')} aria-pressed={!filter} onClick={() => setFilter('')}>All channels</button>
                 {Object.entries(channels).map(([key,value]) => <button key={key} onClick={() => setFilter(filter === key ? '' : key)}
@@ -172,20 +179,15 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
                         {entries.length ? rows(entries) : <p className="rounded-xl bg-stone-50 px-4 py-8 text-center text-sm text-slate-600">No posts for this day.</p>}
                     </section>}
                     <section className={panel + ' space-y-4 p-5'}>
-                        <h2 className="font-semibold">Publishing access</h2>
-                        {Object.entries(channels).map(([key, target]) => <div className="flex items-start gap-2" key={key}>
-                            <span className={'rounded-md border p-1.5 ' + colours[key]}><ChannelIcon channel={key}/></span>
-                            <div className="text-sm"><p className="font-semibold">{target.label}</p>
-                                <p className="mt-0.5 text-xs leading-5 text-slate-600">{target.connected ? 'Ready for review' : 'Drafts only'} · {target.agent}</p></div>
-                        </div>)}
-                        {Object.values(channels).some(c=>!c.connected) && <p className="border-t border-stone-200 pt-4 text-sm leading-6 text-slate-600">Ask SiteToSpend to verify a destination and activate the listed agent to enable publishing.</p>}
+                        <PublishingSummary channels={channels} manage={manage} />
                     </section>
                 </aside>
             </div>
         </div>
-        {dialog?.compose ? <PostComposer post={viewing} duplicate={dialog.duplicate} day={dialog.day} defaults={filter}
+        {accessing ? <PublishingAccess key={publishing.pending?.id || 'manage'} channels={channels} publishing={publishing} error={publishingError} close={close} /> :
+            dialog?.compose ? <PostComposer post={viewing} duplicate={dialog.duplicate} day={dialog.day} defaults={filter}
             channels={channels} assets={assets} studioUrl={studioUrl} copy={copy} timezone={timezone} indexUrl={indexUrl} close={close} saved={saved} /> :
             viewing && <PostReview key={viewing.uuid + viewing.status} post={viewing} channels={channels} assets={assets} timezone={timezone}
-                close={close} saved={saved} edit={duplicate => setDialog({uuid:viewing.uuid,compose:true,duplicate})} />}
+                manage={manage} close={close} saved={saved} edit={duplicate => setDialog({uuid:viewing.uuid,compose:true,duplicate})} />}
     </AgentLayout>;
 }

@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\ContentPost;
 use App\Models\Customer;
+use App\Models\MarketingDestination;
 use App\Models\StudioAsset;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\MarketingActions;
+use App\Services\AgentWork\Execution\PublishingAccess;
 use App\Services\Creative\StudioContext;
 use App\Services\Creative\StudioWorkspace;
 use Carbon\CarbonImmutable;
@@ -33,7 +35,7 @@ final class ContentStudioController extends Controller
         }
     }
 
-    public function index(Request $request, Customer $customer, Destinations $destinations, StudioContext $copy): Response
+    public function index(Request $request, Customer $customer, Destinations $destinations, StudioContext $copy, PublishingAccess $access): Response
     {
         $this->owner($request, $customer);
         $query = $request->validate(['month' => ['sometimes', 'date_format:Y-m', 'regex:/^(19|20|21)[0-9]{2}-[01][0-9]$/D'], 'focus' => 'nullable|uuid']);
@@ -44,9 +46,23 @@ final class ContentStudioController extends Controller
         $end = $start->addMonth();
         $hire = $this->studio->hire($customer);
         $targets = $destinations->options($customer, true);
+        $assigned = $customer->agentHires()->where('operator_managed', true)->where('status', 'active')->pluck('role');
+        $bound = MarketingDestination::forCustomer($customer)->whereIn('channel', Destinations::SOCIAL)
+            ->whereNotNull('binding')->get()->keyBy('channel');
         $channels = [];
         foreach (Destinations::SOCIAL as $key) {
-            $channels[$key] = ['label' => $key === 'facebook' ? 'Facebook' : Destinations::CHANNELS[$key]['name'],
+            $destination = $bound->get($key);
+            $binding = $destination?->binding;
+            $channels[$key] = [
+                'assigned' => $assigned->contains(Destinations::CHANNELS[$key]['agent']),
+                'bound' => $destination !== null,
+                'revision' => $destination?->revision,
+                'destination' => ! $binding ? null : match ($key) {
+                    'instagram' => 'Instagram #'.$binding['instagram_id'],
+                    'facebook' => 'Page #'.$binding['page_id'],
+                    'google_business_profile' => 'Location #'.$binding['location_id'],
+                },
+                'label' => $key === 'facebook' ? 'Facebook' : Destinations::CHANNELS[$key]['name'],
                 'connected' => isset($targets[$key]), 'agent' => str(Destinations::CHANNELS[$key]['agent'])->headline()->replace('Seo', 'SEO')->toString()];
         }
         $base = route('agents.content.index', $customer);
@@ -54,6 +70,8 @@ final class ContentStudioController extends Controller
 
         return Inertia::render('Agents/ContentStudio', [
             'business' => $customer->only('name', 'uuid', 'website'), 'timezone' => $zone, 'today' => $today->toDateString(),
+            'publishing' => fn () => $access->view($request, $customer),
+            'publishingError' => $request->session()->get('publishingError'),
             'month' => $month, 'focus' => $query['focus'] ?? null, 'channels' => $channels,
             'indexUrl' => $base, 'workspaceUrl' => route('agents.workspace', $customer),
             'studioUrl' => $hire ? route('agents.studio.index', $customer) : null,

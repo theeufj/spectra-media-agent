@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Models\MarketingDestination;
 use App\Models\MarketingExecution;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -50,12 +51,19 @@ final class Destinations
             return null;
         }
 
+        if (isset($destination->binding['authorized_by'])) {
+            $owner = User::find($destination->binding['authorized_by']);
+            if (! $owner || $owner->banned_at || ! $owner->hasVerifiedEmail() || ! $owner->isOwnerOf($business)) {
+                return null;
+            }
+        }
+
         return $business->agentHires()->where('status', 'active')->where('role', $role)
             ->where('operator_managed', true)->find($destination->agent_hire_id);
     }
 
-    /** Operators verify the destination independently. A reporting connection never creates one. */
-    public function bind(Customer $business, string $channel, ?array $binding): void
+    /** Bind a verified operator destination or an explicit owner selection from the provider picker. */
+    public function bind(Customer $business, string $channel, #[\SensitiveParameter] ?array $binding, ?User $owner = null): void
     {
         if ($binding && $channel === 'wordpress' && (! is_int($binding['page_id'] ?? null) || ! is_string($binding['host'] ?? null)
             || parse_url((string) $business->website, PHP_URL_SCHEME) !== 'https'
@@ -66,6 +74,12 @@ final class Destinations
             throw new ExecutionBlocked('Check the audience limit.');
         }
         $target = $binding === null ? null : $this->target($channel, $binding);
+        if ($owner && $binding) {
+            if (! in_array($channel, self::SOCIAL, true) || ($channel !== 'google_business_profile' && ! isset($binding['page_token']))) {
+                throw new ExecutionBlocked('Reconnect this publishing channel.');
+            }
+            $binding['authorized_by'] = $owner->id;
+        }
         DB::transaction(function () use ($business, $channel, $binding, $target) {
             $business = Customer::lockForUpdate()->findOrFail($business->id);
             $destination = MarketingDestination::forCustomer($business)->where('channel', $channel)->lockForUpdate()->first();
@@ -106,8 +120,8 @@ final class Destinations
         $id = ['required', 'string', 'regex:/^[1-9][0-9]{0,24}$/D'];
         $fields = match ($channel) {
             'google_ads' => ['customer_id' => ['required', 'string', 'regex:/^\d{10}$/D'], 'campaign_id' => ['required', 'string', 'regex:/^[1-9]\d{0,18}$/D'], 'currency' => 'required|string|regex:/^[A-Z]{3}$/D'],
-            'facebook' => ['page_id' => $id],
-            'instagram' => ['page_id' => $id, 'instagram_id' => $id],
+            'facebook' => ['page_id' => $id, 'page_token' => 'sometimes|required|string|max:4096'],
+            'instagram' => ['page_id' => $id, 'instagram_id' => $id, 'page_token' => 'sometimes|required|string|max:4096'],
             'google_business_profile' => ['account_id' => $id, 'location_id' => $id, 'refresh_token' => 'required|string|max:4096'],
             'wordpress' => ['page_id' => 'required|integer|min:1', 'host' => 'required|string|max:253', 'username' => 'required|string|max:150', 'application_password' => 'required|string|max:256'],
             'mailchimp' => ['list_id' => 'required|string|alpha_num:ascii|max:32', 'api_key' => 'required|string|max:256', 'max_recipients' => 'required|integer|min:1|max:500'],

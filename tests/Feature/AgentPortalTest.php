@@ -50,7 +50,10 @@ class AgentPortalTest extends TestCase
         }
         $this->get('/admin')->assertRedirect(route('login'));
         $this->get('/admin/agents')->assertRedirect(route('login'));
-        $this->get('/privacy-policy')->assertOk()->assertSee('Privacy Policy')->assertSee('id="google-data"', false)->assertDontSee('googletagmanager.com');
+        $this->get('/privacy-policy')->assertOk()->assertSee('Privacy Policy')->assertSee('id="google-data"', false)
+            ->assertSee('id="publishing"', false)->assertSee('id="google-publishing"', false)
+            ->assertSee('pages_manage_posts')->assertSee('instagram_content_publish')->assertSee('business.manage')
+            ->assertSee('Confirm disconnect')->assertSee('support@sitetospend.com')->assertDontSee('googletagmanager.com');
         $this->get('/terms-of-service')->assertOk()->assertSee('Terms of Service');
         Queue::assertNothingPushed();
         Http::assertNothingSent();

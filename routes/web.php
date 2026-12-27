@@ -19,6 +19,7 @@ use App\Http\Controllers\KnowledgeCloudController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\LegalController;
 use App\Http\Controllers\MarketingExecutionController;
+use App\Http\Controllers\PublishingAccessController;
 use App\Http\Middleware\RequireAgentMcp;
 use Illuminate\Support\Facades\Route;
 
@@ -119,6 +120,15 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/{hire}/website', [AgentToolsController::class, 'website'])->name('website');
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
         Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
+    });
+    Route::controller(PublishingAccessController::class)->name('agents.publishing.')->middleware('throttle:20,1,publishing-access')->group(function () {
+        Route::get('/auth/publishing/{provider}/callback', 'callback')->whereIn('provider', ['google', 'meta'])->name('callback');
+        Route::prefix('/businesses/{customer}/agents/content/access')->group(function () {
+            Route::post('/{provider}/connect', 'connect')->whereIn('provider', ['google', 'meta'])->name('connect');
+            Route::post('/select', 'select')->name('select');
+            Route::post('/cancel', 'cancel')->name('cancel');
+            Route::post('/disconnect', 'disconnect')->name('disconnect');
+        });
     });
     Route::prefix('/businesses/{customer}/agents/content')->name('agents.content.')->middleware('throttle:65,1,agent-content')
         ->controller(\App\Http\Controllers\ContentStudioController::class)->group(function () {

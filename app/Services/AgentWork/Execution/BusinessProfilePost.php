@@ -4,17 +4,14 @@ namespace App\Services\AgentWork\Execution;
 
 use App\Models\Customer;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
-/** One owner-approved standard update on one operator-verified Google Business Profile. */
+/** One owner-approved standard update on one verified Google Business Profile. */
 final class BusinessProfilePost implements ExecutionChannel
 {
     private const POSTS = 'https://mybusiness.googleapis.com/v4/';
-
-    private const SCOPE = 'https://www.googleapis.com/auth/business.manage';
 
     public function prepare(Customer $business, #[\SensitiveParameter] array $binding, array $input): array
     {
@@ -91,7 +88,7 @@ final class BusinessProfilePost implements ExecutionChannel
             throw new RuntimeException('Google could not confirm the update. Check the location’s posts before taking further action.');
         }
 
-        // The reference uses operator-provided identifiers. Avoid retaining Google content or the private media URL.
+        // The reference uses the approved location identifier. Avoid retaining Google content or the private media URL.
         return ['reference' => 'Google Business Profile · Location #'.$binding['location_id'], 'summary' => $summary];
     }
 
@@ -156,18 +153,16 @@ final class BusinessProfilePost implements ExecutionChannel
         }
 
         try {
-            $api = $this->connect($binding);
+            $api = app(GooglePublishing::class)->refresh($binding);
             $manager = $this->read($api, "https://mybusinessaccountmanagement.googleapis.com/v1/accounts/{$account}");
             if (($manager['name'] ?? null) !== 'accounts/'.$account
-                || ! in_array($manager['role'] ?? null, ['PRIMARY_OWNER', 'OWNER', 'MANAGER'], true)) {
+                || ! GooglePublishing::canManage($manager)) {
                 throw new ExecutionBlocked('A Google Business Profile owner or manager must grant access to this account.');
             }
             $profile = $this->read($api, "https://mybusinessbusinessinformation.googleapis.com/v1/locations/{$location}", [
                 'readMask' => 'name,title,websiteUri,openInfo,metadata',
             ]);
-            if (($profile['name'] ?? null) !== 'locations/'.$location || ! is_string($profile['title'] ?? null) || ! trim($profile['title'])
-                || ($profile['metadata']['hasVoiceOfMerchant'] ?? null) !== true || ! empty($profile['metadata']['duplicateLocation'])
-                || ($profile['openInfo']['status'] ?? null) !== 'OPEN') {
+            if (($profile['name'] ?? null) !== 'locations/'.$location || ! GooglePublishing::eligible($profile)) {
                 throw new ExecutionBlocked('Confirm the assigned Google location is open, verified and in good standing.');
             }
             if (isset($payload['cta_url']) && $this->website($profile['websiteUri'] ?? null) !== $host) {
@@ -207,35 +202,6 @@ final class BusinessProfilePost implements ExecutionChannel
         }
 
         return strtolower($parts['host']);
-    }
-
-    /** Use only an explicitly bound, separate Business Profile OAuth connection. */
-    private function connect(#[\SensitiveParameter] array $binding): PendingRequest
-    {
-        $id = config('services.agent_google_business.client_id');
-        $secret = config('services.agent_google_business.client_secret');
-        $refresh = $binding['refresh_token'] ?? null;
-        foreach ([$id, $secret, $refresh] as $value) {
-            if (! is_string($value) || trim($value) === '' || trim($value) !== $value) {
-                throw new ExecutionBlocked('Connect a dedicated Google Business Profile publishing client.');
-            }
-        }
-        foreach (['agent_google_login', 'agent_google', 'agent_ads.google_ads', 'google'] as $other) {
-            if ($id === config("services.{$other}.client_id") || $secret === config("services.{$other}.client_secret")) {
-                throw new ExecutionBlocked('Use a separate Google Business Profile publishing client.');
-            }
-        }
-        $token = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5)
-            ->post('https://oauth2.googleapis.com/token', [
-                'client_id' => $id, 'client_secret' => $secret, 'refresh_token' => $refresh, 'grant_type' => 'refresh_token',
-            ]);
-        $access = $token->json('access_token');
-        if (! $token->ok() || ! is_string($access) || ! trim($access) || $token->json('token_type') !== 'Bearer'
-            || $token->json('scope') !== self::SCOPE) {
-            throw new ExecutionBlocked('Reconnect Google with just the Business Profile management permission.');
-        }
-
-        return Http::withToken($access)->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5);
     }
 
     private function read(#[\SensitiveParameter] PendingRequest $api, string $url, array $query = []): array

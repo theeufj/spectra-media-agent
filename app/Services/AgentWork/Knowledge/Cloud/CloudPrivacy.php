@@ -13,6 +13,9 @@ final class CloudPrivacy
         $path = rawurldecode((string) parse_url($url, PHP_URL_PATH));
 
         return match (true) {
+            str_contains($path, '/auth/publishing/') => '/auth/publishing/[redacted]/callback',
+            str_contains($path, '/agents/content') => '/businesses/[redacted]/agents/content',
+            str_contains($path, '/agent-post-image.jpg') => '/agent-post-image.jpg',
             str_contains($path, '/auth/agents/ads/') => '/auth/agents/ads/[redacted]/callback',
             str_contains($path, '/agents/ads/') => '/businesses/[redacted]/agents/ads',
             str_contains($path, '/auth/google/callback') => '/auth/google/callback',

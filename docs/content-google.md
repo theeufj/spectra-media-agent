@@ -2,12 +2,22 @@
 
 Content Studio can submit one English standard update to a single Google location. The owner reviews the text, destination, optional photo, optional Learn more link and submission time. The SEO Auditor assignment must be active. A reporting connection alone cannot publish.
 
-## Before enabling
+## Connect a location
 
-1. Independently verify the business owner, Google account, location ID and authority to publish. Use an approved Business Profile API project. Google describes [access prerequisites](https://developers.google.com/my-business/content/prereqs) and [API setup](https://developers.google.com/my-business/content/basic-setup). Enable Business Profile Account Management, Business Profile Business Information and Google My Business for local posts.
-2. Configure a dedicated OAuth web client using `AGENT_GOOGLE_BUSINESS_CLIENT_ID` and `AGENT_GOOGLE_BUSINESS_CLIENT_SECRET` on the web service and workers. Keep the credentials separate from login, read-only tools, Ads reporting and the platform Google client.
-3. Have an authorised Google account owner or manager sign in and consent through the dedicated client. Request offline access only for `https://www.googleapis.com/auth/business.manage`. This is a broad management scope. The adapter uses it for the location checks and the single approved update. A refresh response must confirm that exact scope. OAuth enrollment is a separate operator setup step that this adapter does not implement.
-4. Use a private secret source to supply the binding through standard input. Do not paste a refresh token into a shell command, chat or ticket. The example shows the shape with fictional IDs and a placeholder.
+1. In **Content Studio → Publishing access → Manage access**, choose **Continue with Google**. Sign in with a Google account authorised to manage the business. Google grants broad management permission across the accessible profiles. SiteToSpend requests this separately from any sign-in, analytics or advertising permissions.
+2. Check the account and location identifiers, choose one profile and click **Connect selected accounts**. Only the chosen location becomes a publishing destination. Connecting never publishes a post.
+3. If no suitable locations appear, check that Google lists the account as primary owner, owner or manager. SiteToSpend shows only open, verified locations in good standing. It skips duplicates. If the location is already connected, disconnect it first before changing it. Check pending posts before doing so.
+
+## SiteToSpend setup
+
+1. Use a Google Cloud project approved for the Business Profile APIs. Check [access requirements and quota](https://developers.google.com/my-business/content/prereqs) and [API setup](https://developers.google.com/my-business/content/basic-setup). Approval requires managing an active, verified profile for at least 60 days with a business website. Zero queries per minute means the project still needs approval. Enable Business Profile Account Management, Business Profile Business Information and Google My Business for local posts.
+2. Register the production redirect URI `https://sitetospend.com/auth/publishing/google/callback` on a dedicated OAuth web client. Configure `AGENT_GOOGLE_BUSINESS_CLIENT_ID` and `AGENT_GOOGLE_BUSINESS_CLIENT_SECRET` on the web service and workers. Use separate credentials from Google login, reporting, Google Ads, YouTube and the platform Google client.
+3. The [Google OAuth flow](https://developers.google.com/identity/protocols/oauth2/web-server) requests offline access solely to `https://www.googleapis.com/auth/business.manage`. The authorization code exchange uses S256 proof of possession. The service checks the granted scope at connection and refresh. A missing refresh token or extra scopes require a fresh connection.
+4. Discovery reads [the signed-in user's accounts](https://developers.google.com/my-business/reference/accountmanagement/rest/v1/accounts/list) and the [locations for each eligible account](https://developers.google.com/my-business/reference/businessinformation/rest/v1/accounts.locations/list). The picker uses titles for identification. Keep provider credentials server-side and store just the selected account ID, location ID and refresh token in the encrypted binding.
+
+## Optional operator setup
+
+For an independently verified destination, an operator can also supply a binding using private standard input. Keep tokens out of shell arguments, chat and tickets. The example uses placeholders.
 
 ```json
 {"account_id":"12345678901234567890","location_id":"9876543210987654321","refresh_token":"<dedicated-business-profile-grant>"}
@@ -34,6 +44,6 @@ The worker makes one [create request](https://developers.google.com/my-business/
 
 A timeout, rejection, unexpected state or mismatched readback requires manual verification in Google Business Profile. Check whether the update exists before reconciling, even if it is under review. Do not replay a write. The adapter keeps Google profile details, response bodies, token values and temporary media links out of the owner preview and receipt. It uses a digest to detect profile changes. Keep any separate caches of Google content within [Google’s storage rules](https://developers.google.com/my-business/content/policies).
 
-To disconnect, run `php artisan agents:execution-bind "$BUSINESS_UUID" google_business_profile --revoke`, remove the separate Google authorization and confirm any in-flight post directly with Google. Revocation does not remove a previously published update. Provide prompt disconnection and complete the Google-side disassociation within Google’s required seven business days.
+Use **Manage access → Disconnect → Confirm disconnect** to remove the local grant and cancel pending publications. Operators can also run `php artisan agents:execution-bind "$BUSINESS_UUID" google_business_profile --revoke`. Check any post already in progress directly with Google. Review the relevant app in [Google Account connections](https://myaccount.google.com/connections) to remove provider-side access. Check for other Google connections before revoking a shared project’s permissions. Revocation does not remove a previously published update. Provide prompt disconnection and complete the Google-side disassociation within Google’s required seven business days.
 
-Run `vendor/bin/phpunit tests/Feature/BusinessProfilePostTest.php` against the local test database. The suite fakes Google API responses and media delivery.
+Run `vendor/bin/phpunit tests/Feature/GooglePublishingTest.php tests/Feature/BusinessProfilePostTest.php` against the local test database. The suite fakes Google API responses and media delivery.

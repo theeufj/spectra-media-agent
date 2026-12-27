@@ -123,7 +123,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
                 }
 
                 $redactedUrl = match (true) {
-                    $request->is('mcp', 'mcp/*', 'businesses/*/agents/connections*', 'businesses/*/agents/investigations/*/review', 'businesses/*/agents/execution*', 'businesses/*/agents/content*', 'agent-post-image.jpg') => '/mcp/[redacted]',
+                    $request->is('mcp', 'mcp/*', 'businesses/*/agents/connections*', 'businesses/*/agents/investigations/*/review', 'businesses/*/agents/execution*', 'businesses/*/agents/content*', 'auth/publishing/*', 'agent-post-image.jpg') => '/mcp/[redacted]',
                     $request->is('agent-invitations/*') => '/agent-invitations/[redacted]',
                     $request->is('businesses/*/agents/studio', 'businesses/*/agents/studio/*') => '/businesses/[redacted]/agents/studio',
                     $request->is('auth/google/callback') => '/auth/google/callback',
@@ -131,7 +131,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
                     default => CloudPrivacy::redactedPath($request->getPathInfo()),
                 };
                 $referer = (string) $request->header('referer');
-                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agents/investigations/') || str_contains($referer, '/agents/execution') || str_contains($referer, '/agents/content') || str_contains($referer, '/agent-post-image.jpg') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback') || CloudPrivacy::redactedPath($referer) !== null;
+                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agents/investigations/') || str_contains($referer, '/agents/execution') || str_contains($referer, '/agents/content') || str_contains($referer, '/auth/publishing/') || str_contains($referer, '/agent-post-image.jpg') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback') || CloudPrivacy::redactedPath($referer) !== null;
 
                 \App\Models\ExceptionLog::create([
                     'type' => get_class($e),

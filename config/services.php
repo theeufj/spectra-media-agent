@@ -86,6 +86,12 @@ return [
         'client_secret' => env('AGENT_HUBSPOT_CLIENT_SECRET'),
     ],
 
+    // Organic posting uses owner-granted Page tokens. The system user for advertising stays separate.
+    'agent_meta_publish' => [
+        'client_id' => env('AGENT_META_PUBLISH_CLIENT_ID', env('FACEBOOK_APP_ID')),
+        'client_secret' => env('AGENT_META_PUBLISH_CLIENT_SECRET', env('FACEBOOK_APP_SECRET')),
+    ],
+
     'agent_google_business' => [
         'client_id' => env('AGENT_GOOGLE_BUSINESS_CLIENT_ID'),
         'client_secret' => env('AGENT_GOOGLE_BUSINESS_CLIENT_SECRET'),

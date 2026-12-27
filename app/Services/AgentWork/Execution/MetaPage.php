@@ -9,10 +9,10 @@ use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
-/** Resolve an operator-bound Page and freeze only owner-visible data, never access tokens or image URLs. */
+/** Resolve a verified Page and freeze only owner-visible data, never access tokens or image URLs. */
 final class MetaPage
 {
-    public static function preview(Customer $business, array $binding, array $input, bool $instagram): array
+    public static function preview(Customer $business, #[\SensitiveParameter] array $binding, array $input, bool $instagram): array
     {
         [$payload] = self::preflight($business, $binding, $input, $instagram);
 
@@ -20,7 +20,7 @@ final class MetaPage
     }
 
     /** @return array{PendingRequest, ?string} */
-    public static function approved(Customer $business, array $binding, array $payload, bool $instagram): array
+    public static function approved(Customer $business, #[\SensitiveParameter] array $binding, array $payload, bool $instagram): array
     {
         $input = ['message' => $payload['message'] ?? null];
         if (array_key_exists('image', $payload)) {
@@ -52,17 +52,19 @@ final class MetaPage
     }
 
     /** @return array{array, PendingRequest} */
-    private static function preflight(Customer $business, array $binding, array $input, bool $instagram): array
+    private static function preflight(Customer $business, #[\SensitiveParameter] array $binding, array $input, bool $instagram): array
     {
         $version = config('services.facebook.graph_version');
-        $systemToken = config('services.facebook.system_user_token');
+        // An invalid or revoked owner grant must never fall back to the platform credential.
+        $ownerGrant = array_key_exists('page_token', $binding);
+        $credential = $ownerGrant ? $binding['page_token'] : config('services.facebook.system_user_token');
         $id = $binding['page_id'] ?? null;
         $known = (string) $business->facebook_page_id;
         $instagramId = $binding['instagram_id'] ?? null;
         if (! self::validId($id) || ($instagram && ! self::validId($instagramId))
             || (ctype_digit($known) && $known !== $id)
             || ! is_string($version) || ! preg_match('/^v[1-9][0-9]{0,2}\.[0-9]$/D', $version)
-            || ! is_string($systemToken) || trim($systemToken) === '') {
+            || ! self::validToken($credential)) {
             throw new ExecutionBlocked('Check the assigned Facebook Page and platform publishing access.');
         }
 
@@ -97,13 +99,13 @@ final class MetaPage
         }
 
         try {
-            $fields = 'id,name,is_published,access_token'.($instagram ? ',instagram_business_account{id,username}' : '');
-            $response = self::graph($version, $systemToken)->get($id, ['fields' => $fields]);
-            $token = $response->json('access_token');
+            $fields = 'id,name,is_published'.($ownerGrant ? '' : ',access_token').($instagram ? ',instagram_business_account{id,username}' : '');
+            $response = self::graph($version, $credential)->get($id, ['fields' => $fields]);
+            $token = $ownerGrant ? $credential : $response->json('access_token');
             $name = $response->json('name');
             if (! $response->ok() || $response->json('id') !== $id || $response->json('is_published') !== true
                 || ! is_string($name) || trim($name) === '' || mb_strlen($name) > 300
-                || ! is_string($token) || trim($token) === '') {
+                || ! self::validToken($token)) {
                 throw new RuntimeException;
             }
             if ($instagram) {
@@ -136,6 +138,11 @@ final class MetaPage
     public static function validId(mixed $id): bool
     {
         return is_string($id) && preg_match('/^[1-9][0-9]{0,24}$/D', $id) === 1;
+    }
+
+    public static function validToken(#[\SensitiveParameter] mixed $token): bool
+    {
+        return is_string($token) && preg_match('/^[!-~]{1,4096}$/D', $token) === 1;
     }
 
     private static function graph(string $version, #[\SensitiveParameter] string $token): PendingRequest

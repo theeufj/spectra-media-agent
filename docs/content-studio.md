@@ -2,6 +2,12 @@
 
 An invited business owner opens **Content Studio** from the agent workspace or Creative Studio. Drafts belong to their author in that business. There is no public posting API or MCP approval. The calendar uses the business timezone. Each scheduled entry is a single publication.
 
+## Connect channels
+
+Choose **Connect channels** or **Manage access**. Select Facebook, Instagram or both and continue with Meta. Sign in separately for Google Business Profile. Pick the precise Page, linked professional account or location, then confirm the selection. Skipping an account leaves it disconnected. The selection expires after ten minutes and never grants permission to post without review. A disconnected channel still accepts drafts.
+
+Use **Manage access** to disconnect a destination. This cancels outstanding approvals and schedules. Check the provider for anything already in progress. Also remove the app in the provider's own settings to withdraw its wider permission.
+
 ## Plan a post
 
 1. Select a date or choose **New post**. Select one or more channels. Each gets a separate draft, so a failed publication cannot silently send the others.
@@ -25,7 +31,7 @@ Apply the Content Studio migration after the marketing execution migration. Depl
 | Facebook | Ad Creative Producer | [Text or one photo on a verified Page](content-meta.md) |
 | Google Business Profile | SEO Auditor | [A standard update with optional image and Learn more button at one verified location](content-google.md) |
 
-Publishing destinations are operator-bound per business and channel using the existing [approval infrastructure](marketing-execution.md). Separate platform access and grant setup are required. No new reporting or sign-in scopes are requested. Test with an authorised non-production destination before enabling a business. A single profile, Page or location cannot be assigned to another workspace at the same time.
+Owners can connect publishing destinations when the platform is configured. Operators can also bind independently verified destinations with the existing [approval infrastructure](marketing-execution.md). Each channel uses one destination per business. No new reporting or sign-in scopes are requested. Test with an authorised non-production destination before enabling a business. A single profile, Page or location cannot be assigned to another workspace at the same time.
 
 The image worker creates a [ten-minute signed URL](content-images.md) for the provider after approval. Validate HTTPS routing to the image endpoint and prevent query logging or caching, including at the edge. Removing image approval invalidates previous previews, even if the image is approved again.
 

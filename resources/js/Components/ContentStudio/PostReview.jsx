@@ -3,7 +3,7 @@ import { useForm } from '@inertiajs/react';
 import { BUTTON, CHECKBOX, Errors, LINK, StudioDialog } from '@/Components/CreativeStudio/StudioControls';
 import { ChannelIcon, PRIMARY, Status, dayLabel } from './Controls';
 
-export default function PostReview({ post, channels, assets, timezone, close, saved, edit }) {
+export default function PostReview({ post, channels, assets, timezone, close, saved, edit, manage }) {
     const { status, input, execution, schedule, channel } = post;
     const target = channels[channel];
     const image = assets.find(asset => asset.uuid === input.asset_uuid);
@@ -46,7 +46,9 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
         <Errors errors={form.errors} />
         <fieldset className="space-y-4" disabled={form.processing}>
             {status === 'draft' && <>
-                {!target.connected && <p className="text-sm leading-6 text-amber-900">Ask SiteToSpend to verify this destination and activate {target.agent} before review.</p>}
+                {!target.connected && <p className="text-sm leading-6 text-amber-900">{manage ? <>
+                    Check publishing access for {target.label} before review. <button className={LINK} onClick={manage}>Manage access</button>
+                </> : <>Ask SiteToSpend to verify this destination and activate {target.agent} before review.</>}</p>}
                 <div className="flex flex-wrap gap-3">
                     <button className={PRIMARY} disabled={unavailable || !target.connected} onClick={() => submit('preview')}>Preview for approval</button>
                     <button className={BUTTON} onClick={() => edit(false)}>Edit draft</button>
