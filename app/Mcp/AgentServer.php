@@ -40,6 +40,10 @@ final class AgentServer extends Server
                 follow next_call with get_marketing_investigation. Stop on waiting and explain any owner
                 approvals or data needed. Answer the original question using findings, recommendations
                 and dated evidence. Distinguish new work from reused checks and hypotheses from facts.
+                When the owner wants agents to act on recommendations, show the owner_review_url
+                returned by get_marketing_investigation. Never approve on their behalf. After they
+                confirm, read the same investigation again and follow next_call for queued follow-ups.
+                Report each result or blocker. A completed check or draft does not mean a live change.
             TEXT;
         }
     }

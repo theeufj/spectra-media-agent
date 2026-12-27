@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from '@heroicons/react/24/outline';
 import { Field, FIELD, SUBMIT } from '@/Components/Forms';
 
@@ -130,6 +130,10 @@ function Brief({ brief, business, onOpen, formatTime }) {
             {brief.via_mcp
                 ? <p className="mt-3 text-xs text-slate-600">Only the AI connection that asked can retrieve this investigation. Owners can also see it here.</p>
                 : <Sharing key={brief.uuid} business={business} brief={brief} />}
+            {brief.owner_review_url && <Link href={brief.owner_review_url}
+                className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand-dark px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-darker">
+                Review agent follow-ups <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
+            </Link>}
         </div>
 
         <ul aria-label="Specialist checks" className="mt-4 divide-y divide-stone-100 border-y border-stone-200">

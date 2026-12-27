@@ -3,6 +3,7 @@
 namespace App\Mcp;
 
 use App\Models\AgentConnection;
+use App\Models\AgentFollowUp;
 use App\Models\AgentWorkItem;
 use App\Services\AgentWork\Marketing\MarketingManager;
 use App\Services\AgentWork\Mcp\Connections;
@@ -29,7 +30,7 @@ final class InvestigationTool extends ConnectorTool
         $this->name = $ask ? 'ask_marketing_manager' : 'get_marketing_investigation';
         $this->description = $ask
             ? 'Ask a marketing question to start an investigation with relevant approved agents. May use credits for reports and creative drafts. No publishing or account changes. Use get_marketing_investigation to follow progress.'
-            : 'Check this connection’s investigation and retrieve dated evidence, findings and ranked recommendations. Waits briefly for pending work. Never starts or approves work.';
+            : 'Check this connection’s investigation, recommendations and delegated work. For follow-up requests, show the owner_review_url to the owner and read this investigation again after approval. Never starts or approves work.';
     }
 
     public function toArray(): array
@@ -74,11 +75,13 @@ final class InvestigationTool extends ConnectorTool
                 ? $manager->ask($grant, trim($args['question']), $args['request_id'] ?? null)->uuid
                 : $args['investigation_uuid'];
             $brief = $manager->answer($grant, $uuid);
-            if (! $this->ask && ($brief['status'] ?? null) === 'running') {
+            $followUps = collect($brief['priorities'] ?? [])->pluck('follow_up')->filter()
+                ->whereIn('status', ['queued', 'running'])->pluck('task_uuid')->all();
+            if (! $this->ask && (($brief['status'] ?? null) === 'running' || $followUps)) {
                 // Let short checks finish without asking the client to spend another turn per second.
                 // At most one request per connection may hold a worker open. Other reads return immediately.
-                $waited = Cache::lock('mcp:poll:'.$grant->uuid, 5)->get(function () use ($grant, $brief) {
-                    $this->waitForWork($grant, $brief['tasks']);
+                $waited = Cache::lock('mcp:poll:'.$grant->uuid, 5)->get(function () use ($grant, $brief, $followUps) {
+                    $this->waitForWork($grant, $brief['tasks'], $followUps);
 
                     return true;
                 });
@@ -99,11 +102,15 @@ final class InvestigationTool extends ConnectorTool
         }
     }
 
-    private function waitForWork(AgentConnection $grant, array $tasks): void
+    private function waitForWork(AgentConnection $grant, array $tasks, array $followUps): void
     {
         $pending = collect($tasks)->whereIn('status', ['queued', 'running'])->pluck('work_uuid');
         for ($attempt = 0; $attempt < 3; $attempt++) {
             Sleep::for(1)->second();
+            if ($followUps && AgentFollowUp::forCustomer($grant->customer_id)->whereIn('uuid', $followUps)
+                ->whereIn('status', ['queued', 'running'])->exists()) {
+                continue;
+            }
             if (! AgentWorkItem::forCustomer($grant->customer_id)->whereIn('uuid', $pending)
                 ->whereIn('status', ['queued', 'running'])->where('deadline_at', '>', now())->exists()) {
                 break;
@@ -118,7 +125,19 @@ final class InvestigationTool extends ConnectorTool
             'created_at' => $brief['created_at'], 'status' => $brief['status'], 'summary' => $brief['summary'],
             'tasks' => $brief['tasks'], 'findings' => $brief['findings'], 'recommendations' => $brief['priorities'],
         ];
-        if ($brief['status'] === 'running') {
+        $pending = false;
+        if (isset($brief['owner_review_url'])) {
+            $result['owner_review_url'] = $brief['owner_review_url'];
+            foreach ($result['recommendations'] as $i => $recommendation) {
+                unset($result['recommendations'][$i]['follow_up']['selection']);
+                if (in_array($recommendation['follow_up']['status'] ?? null, ['queued', 'running'], true)) {
+                    $pending = true;
+                }
+            }
+            $result['follow_up_counts'] = array_count_values(array_column(array_column($brief['priorities'], 'follow_up'), 'status'));
+            $result['follow_up_guidance'] = 'Only the signed-in owner can select and approve tasks at owner_review_url. Share the link when asked to act. After approval, recheck this investigation. Follow-up results are checks or drafts, never live changes. Explain any needs_input results.';
+        }
+        if ($brief['status'] === 'running' || $pending) {
             $result['next_call'] = [
                 'name' => 'get_marketing_investigation', 'arguments' => ['investigation_uuid' => $brief['uuid']],
                 'after_seconds' => 2,

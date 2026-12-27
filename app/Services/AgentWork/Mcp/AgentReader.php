@@ -201,7 +201,7 @@ final readonly class AgentReader
         ];
     }
 
-    private function text(mixed $value): string
+    public function text(mixed $value): string
     {
         // A finding can quote a full monitored URL (including query credentials)
         // or a tag identifier, even when no raw settings are returned.

@@ -15,7 +15,8 @@ const questions = {
 const manager = 'Marketing Manager';
 const investigation = 'Use SiteToSpend to call ask_marketing_manager once with the question “What should we work on first?” '
     + 'If work is still running, use get_marketing_investigation with the returned investigation_uuid as directed. '
-    + 'Give me the top recommendations, cite the supporting reports and flag gaps or approvals needed.';
+    + 'Give me the top recommendations, cite the supporting reports and flag gaps or approvals needed. '
+    + 'Include the owner review link if there are tasks I can assign. I will select and approve them in SiteToSpend.';
 
 export default function ReportPrompt({ agents, canInvestigate }) {
     const available = Object.keys(questions).filter((name) => agents.includes(name));

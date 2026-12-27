@@ -2,7 +2,9 @@
 
 namespace App\Services\AgentWork\Marketing;
 
+use App\Models\AgentFollowUp;
 use App\Models\AgentHire;
+use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
@@ -14,7 +16,7 @@ use Illuminate\Support\Collection;
 /** Derive progress from the original work, including approval, cancellation, failure and owner reviews. */
 final readonly class InvestigationReports
 {
-    public function __construct(private InvestigationGoals $goals, private InvestigationBrief $brief, private AgentReader $reader) {}
+    public function __construct(private InvestigationGoals $goals, private InvestigationBrief $brief, private AgentReader $reader, private FollowUpTasks $followUps) {}
 
     public function present(Customer $business, Collection $investigations, array $roster, bool $shared = false): array
     {
@@ -30,6 +32,10 @@ final readonly class InvestigationReports
             ->where('action', '!=', 'publish_tag')->whereIn('status', ['completed', 'partial', 'failed'])
             ->selectRaw('agent_hire_id, max(id) as last_id')->groupBy('agent_hire_id')->pluck('last_id', 'agent_hire_id');
 
+        $receipts = $shared && $investigations->contains(fn ($run) => $run->agent_connection_id !== null)
+            ? AgentFollowUp::forCustomer($business)->whereIn('agent_work_item_id', $items->pluck('id'))
+                ->get()->keyBy(fn ($task) => $task->agent_work_item_id.':'.$task->step)
+            : collect();
         $result = [];
         foreach ($investigations as $run) {
             $tasks = $reports = [];
@@ -45,7 +51,7 @@ final readonly class InvestigationReports
                     return []; // Consent or evidence changed after this brief was shared.
                 }
                 if ($status === 'completed' && $item && $hire) {
-                    $report = $this->observations($item, $hire, $shared);
+                    $report = $this->observations($item, $hire, $shared, $direct && $shared ? $run : null, $receipts);
                     if ($report === null) {
                         $status = 'partial';
                     } else {
@@ -115,7 +121,7 @@ final readonly class InvestigationReports
         return $item->status;
     }
 
-    private function observations(AgentWorkItem $item, AgentHire $hire, bool $shared): ?array
+    private function observations(AgentWorkItem $item, AgentHire $hire, bool $shared, ?AgentInvestigation $direct, Collection $receipts): ?array
     {
         $event = $item->events->firstWhere('event', 'completed');
         if (! $event?->evidence || ActionPlan::hasMissingImports($event->evidence)) {
@@ -126,10 +132,22 @@ final readonly class InvestigationReports
         $plan = $item->events->first(fn ($event) => in_array($event->event, ['plan_created', 'plan_reviewed'], true));
 
         $actions = $plan?->evidence['actions'] ?? [];
+        if ($shared) {
+            foreach ($actions as $i => $step) {
+                $actions[$i] = $this->reader->step($step);
+                if ($direct && isset($step['key'], $plan->evidence['revision'])) {
+                    $offer = $this->followUps->offer($direct, $item, $hire->role, $step, $plan->evidence['revision'],
+                        $receipts->get($item->id.':'.$step['key']));
+                    if ($offer) {
+                        $actions[$i]['follow_up'] = $offer;
+                    }
+                }
+            }
+        }
 
         return [
             'metrics' => array_map(static fn ($row) => Arr::only($row, ['label', 'value']), $public['metrics'] ?? []),
-            'findings' => $findings, 'actions' => $shared ? array_map($this->reader->step(...), $actions) : $actions,
+            'findings' => $findings, 'actions' => $actions,
             'started_at' => $item->getAttribute('started_at')?->toIso8601ZuluString(), 'finished_at' => $item->getAttribute('finished_at')?->toIso8601ZuluString(),
             'period_start' => $item->period_start, 'period_end' => $item->period_end, 'target' => $item->target,
             'timezone' => $hire->timezone,

@@ -75,6 +75,7 @@ describe('Agent connections', () => {
         expect(readOnly.getByLabelText('Report question').value).toContain('latest completed');
         const prompt = enabled.getByLabelText('Investigation question').value;
         expect(prompt).toContain('ask_marketing_manager');
+        expect(prompt).toContain('owner review link');
         expect(prompt).toContain('get_marketing_investigation');
         expect(prompt).toContain('investigation_uuid');
         fireEvent.click(enabled.getByRole('button', { name: 'Copy question' }));

@@ -40,10 +40,20 @@ final readonly class MarketingManager
             }
         }
 
+        $briefs = $this->reports->present($business, $recent, $roster);
+        $active = AgentConnection::forCustomer($business)->active()->where('user_id', $owner->id)
+            ->where('can_investigate', true)->whereIn('id', $recent->pluck('agent_connection_id')->filter())->pluck('id');
+        foreach ($briefs as $i => $brief) {
+            $run = $recent[$i];
+            if ($brief['priorities'] && $run->requested_by === $owner->id && $active->contains($run->agent_connection_id)) {
+                $briefs[$i]['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
+            }
+        }
+
         return [
             'goals' => array_map(fn ($goal) => $this->goals->preview($goal, $roster), InvestigationGoals::keys()),
             'suggestion' => $this->goals->suggest($agents, $roster),
-            'investigations' => $this->reports->present($business, $recent, $roster),
+            'investigations' => $briefs,
         ];
     }
 
@@ -187,7 +197,12 @@ final readonly class MarketingManager
         $run = AgentInvestigation::forCustomer($business)->where('agent_connection_id', $grant->id)
             ->where('requested_by', $grant->user_id)->where('uuid', $uuid)->first();
 
-        return $run ? $this->brief($business, $run, $this->connections->hires($business, $grant)) : null;
+        $brief = $run ? $this->brief($business, $run, $this->connections->hires($business, $grant)) : null;
+        if ($brief && array_column($brief['priorities'], 'follow_up')) {
+            $brief['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
+        }
+
+        return $brief;
     }
 
     private function brief(Customer $business, AgentInvestigation $run, Collection $allowed): ?array

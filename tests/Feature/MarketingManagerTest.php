@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RunAgentFollowUp;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentConnection;
+use App\Models\AgentFollowUp;
 use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
@@ -14,6 +16,7 @@ use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
@@ -180,6 +183,130 @@ final class MarketingManagerTest extends TestCase
             ->assertJsonPath('result.structuredContent.recommendations', [])->assertJsonMissingPath('result.structuredContent.tasks.0.metrics');
         $this->seo->forceFill(['status' => 'cancelled'])->save();
         $this->mcp($token, $get, ['investigation_uuid' => $id])->assertJsonPath('result.isError', true);
+    }
+
+    private function followUpReview(): array
+    {
+        $token = $this->issue([$this->seo->uuid, $this->tags->uuid], true);
+        $this->finish($this->seo, [['title' => 'Search description', 'severity' => 'warning']]);
+        $this->finish($this->tags, [['title' => 'Tag script not found', 'severity' => 'warning']]);
+        $result = $this->mcp($token, 'ask_marketing_manager', ['question' => 'Review performance across all seven agents.'])
+            ->assertJsonPath('result.isError', false)
+            ->assertJsonMissingPath('result.structuredContent.recommendations.0.follow_up.selection')
+            ->json('result.structuredContent');
+        $url = $result['owner_review_url'];
+        $page = $this->get($url)->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertHeader('Cache-Control', 'no-store, private')->viewData('page');
+        $this->assertSame('Agents/FollowUps', $page['component']);
+        $choices = collect($page['props']['brief']['priorities'])->pluck('follow_up.selection', 'role')->all();
+        $this->assertCount(2, $choices);
+        Queue::assertNotPushed(RunAgentFollowUp::class);
+
+        return [$token, $url, $choices, ['investigation_uuid' => $result['investigation_uuid']]];
+    }
+
+    public function test_owner_can_delegate_selected_mcp_follow_ups_and_read_the_actual_output_once(): void
+    {
+        [$token, $url, $choices, $args] = $this->followUpReview();
+        $get = 'get_marketing_investigation';
+        $this->mcp($token, $get, $args + ['approved' => true])->assertJsonPath('result.isError', true);
+        $this->post($url, ['selections' => [$choices['seo_auditor'], str_repeat('a', 64)]])->assertSessionHasErrors('selections');
+        $this->assertDatabaseCount('agent_follow_ups', 0);
+        $selection = ['selections' => [$choices['seo_auditor']]];
+        $this->post($url, $selection)->assertSessionHasNoErrors()->assertRedirect($url);
+        $this->post($url, $selection)->assertSessionHasNoErrors();
+        Queue::assertPushed(RunAgentFollowUp::class, 1);
+        $task = AgentFollowUp::sole();
+        $this->assertSame($this->owner->id, $task->approved_by);
+        $this->assertSame('search_snippet', $task->step);
+        Sleep::fake();
+        $this->mcp($token, $get, $args)->assertJsonPath('result.structuredContent.next_call.name', $get)
+            ->assertJsonPath('result.structuredContent.follow_up_counts.queued', 1);
+        Http::fake(['https://1.1.1.1/shop' => Http::response('<h1>Book repairs</h1><p>Choose a service time.</p>')]);
+        $job = new RunAgentFollowUp($this->business->id, $task->id);
+        app()->call([$job, 'handle']);
+        app()->call([$job, 'handle']);
+        Http::assertSentCount(1);
+        $this->assertSame('completed', $task->refresh()->status);
+        $this->assertStringNotContainsString('Book repairs', $task->getRawOriginal('result'));
+        $result = $this->mcp($token, $get, $args)->assertJsonMissingPath('result.structuredContent.next_call')
+            ->json('result.structuredContent');
+        $rows = collect($result['recommendations'])->keyBy('role');
+        $this->assertSame('awaiting_approval', $rows['tag_manager']['follow_up']['status']);
+        $this->assertSame('approved', $rows['seo_auditor']['status']);
+        $this->assertSame('completed', $rows['seo_auditor']['follow_up']['status']);
+        $this->assertContains('Draft title — Book repairs', $rows['seo_auditor']['follow_up']['result']['evidence']);
+        $this->assertSame($task->uuid, $rows['seo_auditor']['follow_up']['task_uuid']);
+        $this->assertSame(1, $this->seo->workItems()->count());
+        $other = $this->issue([$this->seo->uuid], true);
+        $this->mcp($other, $get, $args)->assertJsonPath('result.isError', true);
+        $this->mcp($other, 'ask_marketing_manager', ['question' => 'Why is SEO traffic down?'])
+            ->assertDontSee('Book repairs')->assertJsonMissingPath('result.structuredContent.owner_review_url');
+    }
+
+    public function test_follow_up_requires_the_originating_owner_and_a_current_review_even_for_preapproved_steps(): void
+    {
+        [, $url, $choices] = $this->followUpReview();
+        $input = ['selections' => array_values($choices)];
+        $coworker = User::factory()->create();
+        $this->business->users()->attach($coworker, ['role' => 'owner']);
+        $this->actingAs($coworker)->get($url)->assertNotFound();
+        $this->post($url, $input)->assertNotFound();
+        $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $coworker->id])->post($url, $input)->assertForbidden();
+        session()->forget('impersonate_user_id');
+        $item = $this->seo->workItems()->sole();
+        app(ActionPlans::class)->decide($this->owner, $this->business, $item, 1, 'search_snippet', 'approve');
+        $this->post($url, $input)->assertSessionHasErrors('selections');
+        $this->assertDatabaseCount('agent_follow_ups', 0);
+        $new = $this->get($url)->viewData('page')['props']['brief']['priorities'];
+        $this->post($url, ['selections' => collect($new)->pluck('follow_up.selection')->all()])->assertSessionHasNoErrors();
+        Queue::assertPushed(RunAgentFollowUp::class, 2);
+        $this->assertSame(2, ActionPlans::snapshot($item)['revision']);
+        $this->tags->forceFill(['status' => 'paused'])->save();
+        app(ActionPlans::class)->decide($this->owner, $this->business, $item, 2, 'search_snippet', 'dismiss');
+        foreach (AgentFollowUp::all() as $task) {
+            $job = new RunAgentFollowUp($this->business->id, $task->id);
+            app()->call([$job, 'handle']);
+        }
+        $this->assertSame(2, AgentFollowUp::where('status', 'cancelled')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_dispatcher_recovers_undelivered_approvals_but_never_restarts_running_or_expired_tasks(): void
+    {
+        [, $url, $choices] = $this->followUpReview();
+        $this->post($url, ['selections' => array_values($choices)])->assertSessionHasNoErrors();
+        $running = AgentFollowUp::where('step', 'search_snippet')->sole();
+        $running->update(['status' => 'running']);
+        $dispatch = new \App\Jobs\Scheduled\DispatchAgentWork;
+        Queue::fake();
+        $this->travel(6)->minutes();
+        app()->call([$dispatch, 'handle']);
+        Queue::assertPushed(RunAgentFollowUp::class, 1);
+        Queue::assertNotPushed(RunAgentFollowUp::class, fn ($job) => $job->taskId === $running->id);
+        $this->travel(10)->minutes();
+        app()->call([$dispatch, 'handle']);
+        Queue::assertPushed(RunAgentFollowUp::class, 1);
+        $this->assertSame(2, AgentFollowUp::where('status', 'expired')->count());
+    }
+
+    public function test_revoking_the_connection_stops_follow_up_before_provider_access_or_result_storage(): void
+    {
+        [, $url, $choices] = $this->followUpReview();
+        $this->post($url, ['selections' => array_values($choices)])->assertSessionHasNoErrors();
+        Http::fake(function () {
+            AgentConnection::sole()->forceFill(['revoked_at' => now()])->save();
+
+            return Http::response('<h1>Discard this</h1><p>Never return the result.</p>');
+        });
+        foreach (['search_snippet', 'check_installation'] as $key) {
+            $task = AgentFollowUp::where('step', $key)->sole();
+            app()->call([new RunAgentFollowUp($this->business->id, $task->id), 'handle']);
+            $this->assertSame('cancelled', $task->refresh()->status);
+            $this->assertNull($task->result);
+        }
+        Http::assertSentCount(1);
+        $this->get($url)->assertNotFound();
     }
 
     public function test_distinct_request_ids_can_reuse_checks_and_retries_do_not_consume_the_hourly_limit(): void

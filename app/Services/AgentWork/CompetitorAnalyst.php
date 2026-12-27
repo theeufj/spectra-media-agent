@@ -99,7 +99,7 @@ final class CompetitorAnalyst implements RunnableAgent
     }
 
     /** Bounded excerpts, never the full page or embedded scripts. */
-    private function observations(PublicPage $page): array
+    public function observations(PublicPage $page): array
     {
         $doc = $page->readableDocument();
         $observations = [

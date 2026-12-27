@@ -98,6 +98,72 @@ final class GoogleToolReader
         return $totals['current'] + (isset($totals['previous']) ? ['prior' => $totals['previous']] : []);
     }
 
+    /** Only fixed channel and device buckets. Never request referrers, campaign names, page lists or query strings. */
+    public function trafficMix(AgentToolGrant $grant, string $start, string $end, bool $landingOnly = false): array
+    {
+        if (! config('agent_work.enabled') || ($grant->credentials['insights'] ?? null) !== true) {
+            throw new WorkUnavailable('ga4_access', 'Expanded Analytics access is required for traffic comparisons.');
+        }
+
+        $request = [
+            'dateRanges' => GoogleFunnel::periods($start, $end),
+            'dimensions' => [['name' => 'sessionDefaultChannelGroup'], ['name' => 'deviceCategory']],
+            'metrics' => [['name' => 'sessions'], ['name' => 'keyEvents']],
+            'limit' => 512,
+        ];
+        if ($landingOnly) {
+            $url = (string) Customer::whereKey($grant->customer_id)->value('website');
+            $host = parse_url($url, PHP_URL_HOST);
+            if (! $host) {
+                throw new WorkUnavailable('ga4_access', 'No business website was configured.');
+            }
+            $request['dimensionFilter'] = ['andGroup' => ['expressions' => [
+                ['filter' => ['fieldName' => 'hostName', 'stringFilter' => ['matchType' => 'EXACT', 'value' => $host]]],
+                ['filter' => ['fieldName' => 'landingPage', 'stringFilter' => ['matchType' => 'EXACT',
+                    'value' => parse_url($url, PHP_URL_PATH) ?: '/', 'caseSensitive' => true]]],
+            ]]];
+        }
+        $data = $this->read($grant, 'ga4', $request);
+        $rows = $data['rows'] ?? [];
+        $headers = is_array($data['dimensionHeaders'] ?? null) ? array_column($data['dimensionHeaders'], 'name') : [];
+        $invalid = new WorkUnavailable('ga4_mix', 'Analytics returned missing or incomplete segment data.');
+        if (! $rows || ! is_array($rows) || count($rows) > 512 || ($data['rowCount'] ?? count($rows)) !== count($rows)
+            || ! is_array($data['metricHeaders'] ?? null) || array_column($data['metricHeaders'], 'name') !== ['sessions', 'keyEvents']
+            || count($headers) !== 3 || ! array_all($headers, static fn ($value) => is_string($value)) || array_diff(['sessionDefaultChannelGroup', 'deviceCategory', 'dateRange'], $headers)
+            || ! empty($data['metadata']['samplingMetadatas']) || ! empty($data['metadata']['subjectToThresholding'])
+            || ! empty($data['metadata']['dataLossFromOtherRow'])) {
+            throw $invalid;
+        }
+        $channels = ['Direct', 'Organic Search', 'Organic Social', 'Organic Video', 'Organic Shopping', 'Paid Search',
+            'Paid Social', 'Paid Video', 'Paid Shopping', 'Paid Other', 'Cross-network', 'Display', 'Email', 'Affiliates',
+            'Referral', 'Audio', 'SMS', 'Mobile Push Notifications', 'Unassigned'];
+        $buckets = $seen = [];
+        foreach ($rows as $row) {
+            $dimensions = is_array($row['dimensionValues'] ?? null) ? array_column($row['dimensionValues'], 'value') : [];
+            $sessions = $row['metricValues'][0]['value'] ?? null;
+            $events = $row['metricValues'][1]['value'] ?? null;
+            if (count($dimensions) !== 3 || ! array_all($dimensions, static fn ($value) => is_string($value))
+                || ! is_string($sessions) || ! preg_match('/^\d{1,15}$/D', $sessions)
+                || ! is_numeric($events) || $events < 0 || $events > 1e15 || ! is_finite((float) $events)) {
+                throw $invalid;
+            }
+            $labels = array_combine($headers, $dimensions);
+            $period = $labels['dateRange'];
+            if (! in_array($period, ['current', 'previous'], true) || isset($seen[$period][$labels['sessionDefaultChannelGroup']][$labels['deviceCategory']])) {
+                throw $invalid;
+            }
+            $seen[$period][$labels['sessionDefaultChannelGroup']][$labels['deviceCategory']] = true;
+            $channel = in_array($labels['sessionDefaultChannelGroup'], $channels, true) ? $labels['sessionDefaultChannelGroup'] : 'Other channel';
+            $device = in_array($labels['deviceCategory'], ['desktop', 'mobile', 'tablet', 'smart tv'], true) ? $labels['deviceCategory'] : 'other device';
+            $bucket = $channel.' / '.$device;
+            $buckets[$bucket][$period] ??= ['sessions' => 0, 'events' => 0.0];
+            $buckets[$bucket][$period]['sessions'] += (int) $sessions;
+            $buckets[$bucket][$period]['events'] += (float) $events;
+        }
+
+        return $buckets;
+    }
+
     /** A closed funnel is a separate opt-in from the GA4 totals, even on the same property. */
     public function conversionReport(AgentToolGrant $grant, string $start, string $end, string $funnel): array
     {
@@ -112,9 +178,19 @@ final class GoogleToolReader
         return $report->report($this->read($grant, 'ga4', $report->request()));
     }
 
-    public function searchConsole(AgentToolGrant $grant, string $start, string $end): array
+    public function searchConsole(AgentToolGrant $grant, string $start, string $end, ?string $page = null): array
     {
-        $result = $this->read($grant, 'search_console', ['startDate' => $start, 'endDate' => $end]);
+        $request = ['startDate' => $start, 'endDate' => $end];
+        if ($page !== null) {
+            if (! config('agent_work.enabled') || parse_url($page, PHP_URL_USER) !== null
+                || strpbrk($page, '?#') !== false || Customer::whereKey($grant->customer_id)->value('website') !== $page) {
+                throw new WorkUnavailable('google_access', 'Check the approved business page before requesting page totals.');
+            }
+            $request['dimensionFilterGroups'] = [['filters' => [
+                ['dimension' => 'page', 'operator' => 'equals', 'expression' => $page],
+            ]]];
+        }
+        $result = $this->read($grant, 'search_console', $request);
         $row = $result['rows'][0] ?? [];
         foreach (['clicks', 'impressions', 'ctr', 'position'] as $key) {
             if (! is_numeric($row[$key] ?? null)) {

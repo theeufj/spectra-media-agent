@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
 use App\Http\Controllers\AgentConnectionController;
+use App\Http\Controllers\AgentFollowUpController;
 use App\Http\Controllers\AgentHubSpotController;
 use App\Http\Controllers\AgentInvestigationController;
 use App\Http\Controllers\AgentInvitationController;
@@ -49,6 +50,10 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
     Route::middleware([RequireAgentMcp::class, 'throttle:30,1,mcp-owner'])->group(function () {
         Route::get('/mcp/authorize', [AgentMcpOAuthController::class, 'consent'])->name('agents.mcp.authorize');
         Route::post('/mcp/authorize', [AgentMcpOAuthController::class, 'decide'])->name('agents.mcp.decide');
+        Route::get('/businesses/{customer}/agents/investigations/{investigation}/review', [AgentFollowUpController::class, 'show'])
+            ->whereUuid('investigation')->name('agents.follow-ups.show');
+        Route::post('/businesses/{customer}/agents/investigations/{investigation}/review', [AgentFollowUpController::class, 'approve'])
+            ->whereUuid('investigation')->name('agents.follow-ups.approve');
         Route::get('/businesses/{customer}/agents/connections', [AgentConnectionController::class, 'index'])->name('agents.connections.index');
         Route::post('/businesses/{customer}/agents/connections/tokens', [AgentConnectionController::class, 'storeToken'])
             ->middleware('throttle:5,1,mcp-tokens')->name('agents.connections.tokens.store');

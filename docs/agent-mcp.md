@@ -22,7 +22,7 @@ Tokens default to read-only. Choose **Allow Marketing Manager investigations** b
 
 The approving owner can use **Test** next to a connection at any time. The first status response sets a baseline. A new successful, nonempty agent list from that connection advances its counter. Discovery and activity from another connection do not count. If the test times out after 90 seconds, check the selected app, business, agent access and credentials before retrying.
 
-An owner can use **Revoke** under **Approved connections**. Revocation prevents further reads, questions and refreshes. It does not cancel previously requested work. The app may retain previous results. OAuth approvals last up to 90 days and may require reconnection after 30 days without a refresh. To change the selection, revoke and reconnect. A new hire needs new approval. Pausing an agent preserves its history. Cancelling it removes access to that assignment.
+An owner can use **Revoke** under **Approved connections**. Revocation prevents further reads, questions and refreshes. Ordinary investigation reports already requested can finish. Follow-up workers check for revocation before starting and before saving any results. The app may retain previous results. OAuth approvals last up to 90 days and may require reconnection after 30 days without a refresh. To change the selection, revoke and reconnect. A new hire needs new approval. Pausing an agent preserves its history. Cancelling it removes access to that assignment.
 
 ## What a connected app can read
 
@@ -62,11 +62,35 @@ The response contains an `investigation_uuid`, the focus, status, participating 
 
 - For `running`, follow `next_call` with `get_marketing_investigation` and the same `investigation_uuid`. The read waits up to three seconds. After six pending reads, give the user the ID so they can resume later.
 - For `waiting`, stop polling. The owner can review requests or supply missing data in the workspace. Retrieve the same investigation after approval.
-- For `completed`, `partial` or `unavailable`, stop. Explain missing evidence and avoid conclusions from failed or stale work. A successful report can have no outstanding actions.
+- For `completed`, `partial` or `unavailable`, stop unless `next_call` indicates a pending follow-up. Explain missing evidence and avoid conclusions from failed or stale work. A successful report can have no outstanding actions.
 
 The optional `request_id` is a UUID for reliable retries. Without one, an identical question on this connection reuses its investigation for five minutes. The existing worker also reuses matching open requests or successful checks from the past five minutes. A business can start up to 12 new MCP investigations per rolling hour across its connections. Reads and retries do not count.
 
 The question is encrypted in the workspace and visible to business owners. Avoid including secrets. Only the originating connection can retrieve its investigation by ID. It does not change the owner’s portal brief sharing setting. Other apps can still read individual reports for agents already shared with them.
+
+## Delegate recommendations
+
+Ask your AI app to “Show me the tasks the agents can do from that investigation and give me the owner review link.” Use `get_marketing_investigation` with the same ID. Keep using the app and connection that asked the original question. Existing investigation permissions are sufficient.
+
+1. Open the `owner_review_url` in the response. The owner who authorised the connection signs in to SiteToSpend. The same review is available from Marketing Manager in the business workspace. A link or a chat reply alone cannot authorise work.
+2. Read the task descriptions. Choose individual checks and drafts, then select **Approve and assign selected tasks**. The owner approves the plan steps and authorises those specific follow-ups together. An earlier **Approve step** decision alone does not queue a task.
+3. Return to the chat and ask “Check the same investigation. What did each agent finish, what evidence did they find and what still needs me?” The app reads the same investigation ID. It can also show the owner review link again. The web review page updates automatically while tasks are queued or running. You can also select **Refresh status**.
+
+The original report status and the follow-up status are separate. For each supported recommendation, `follow_up` describes the proposed work. A submitted task has a `task_uuid`. Follow `next_call` for queued or running tasks. Stop polling when there is no next call. A result may include evidence and a next step even when its status is `needs_input`. For example, an agent can compare tag installation with the published container while still needing a test journey to verify consent. Only the original investigation connection can read these results over MCP.
+
+| Agent | Examples of work available for approval |
+| --- | --- |
+| Tag Manager | Compare source and rendered scripts, check the connected container and run an existing isolated test journey when configured |
+| Conversion Manager | Recheck the approved GA4 funnel and isolate unmatched and repeated confirmations by export row |
+| Reporting Analyst | Compare channel and device segments with expanded GA4 access and check advertising coverage |
+| Paid Media Manager | Check recent activity by approved advertising account and flag missing days |
+| SEO Auditor | Check indexing directives, read page-specific Search Console totals and draft a snippet |
+| Competitor Analyst | Compare offer and enquiry signals on the two approved rendered pages |
+| Ad Creative Producer | Screen claims against the assigned brief and page, then prepare a controlled headline comparison |
+
+The review only offers tasks with a defined handler. The agents cannot change a site, submit a live enquiry, publish tags, launch ads or change budgets through this flow. Completing a task does not mark the underlying recommendation implemented. Use the existing plan controls to record actual implementation and measure outcomes.
+
+A change to the report, assignment, approval or connection can invalidate the request. The same step on the same report cannot be dispatched twice, including when two questions reused that report. Lost queue deliveries are retried by the scheduled dispatcher. A worker never repeats a running task. Pending tasks expire after 15 minutes. Review access and obtain a fresh report before retrying failed, expired or cancelled work.
 
 ## Deployment
 
