@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RunAgentFollowUp;
 use App\Jobs\RunAgentWork;
+use App\Models\AgentFollowUp;
 use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
@@ -111,6 +113,87 @@ final class AgentExpandedAccessTest extends TestCase
         $grant = AgentToolGrant::forCustomer($this->business)->where('tool', 'clarity')->sole();
         $this->assertSame($hires->pluck('id')->all(), $grant->hire_ids);
         $this->assertArrayNotHasKey('insightIds', $grant->credentials);
+    }
+
+    public function test_owner_can_delegate_twelve_recommendations_across_all_seven_agents_in_one_approval(): void
+    {
+        $this->setupAllSeven();
+        $this->share('events', ['events_csv' => "source,reference\nprovider,hidden-1\nprovider,hidden-2\nwebsite,hidden-2\nwebsite,hidden-2\nwebsite,hidden-3"]);
+        config(['passport.private_key' => 'unused', 'passport.public_key' => 'unused',
+            'browsershot.renderer_url' => 'https://renderer.test', 'browsershot.renderer_token' => 'hidden-token']);
+        Http::fake(['https://renderer.test/render' => Http::response(['result' => '<h1>Local service</h1><p>Book today.</p>'])]);
+        $owner = auth()->user();
+        $hires = app(Connections::class)->hires($this->business);
+        $token = $this->postJson(route('agents.connections.tokens.store', $this->business), [
+            'name' => 'Test', 'days' => 7, 'agents' => $hires->keys()->all(), 'can_investigate' => true,
+        ])->assertCreated()->json('token');
+        $queue = Queue::fake();
+        $call = function ($name, $arguments) use ($token) {
+            auth()->forgetGuards();
+
+            return $this->postJson('/mcp', [
+                'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => compact('name', 'arguments'),
+            ], ['Authorization' => 'Bearer '.$token])->assertOk()->assertDontSee('hidden-')
+                ->assertJsonPath('result.isError', false)->json('result.structuredContent');
+        };
+        $start = $call('ask_marketing_manager', ['question' => 'Review performance across all seven agents. What should we prioritise to improve conversions?']);
+        $work = app(AgentWork::class);
+        $traffic = ['GA4 sessions' => '52', 'GA4 key events' => '0'];
+        $ads = ['Google Ads activity' => 'No recorded activity', 'Microsoft Advertising activity' => 'No recorded activity'];
+        foreach ($hires as $hire) {
+            $item = $hire->workItems()->where('status', 'queued')->sole();
+            $claimed = $work->claim($this->business->id, $hire->id, $item->id);
+            $metrics = match ($hire->role) {
+                'seo_auditor' => ['Search impressions' => '35', 'Search clicks' => '0'],
+                'tag_manager' => ['Tag IDs' => '0'],
+                'conversion_manager' => $traffic + ['Missing website event' => '1', 'Website only' => '1', 'Duplicate rows' => '1'],
+                'reporting_analyst' => $traffic + $ads,
+                'paid_media_manager' => $ads,
+                'competitor_analyst' => ['Changed signals' => '1'],
+                'ad_creative_producer' => ['Headlines' => '2', 'Descriptions' => '1'],
+                default => $this->fail('Unexpected role '.$hire->role),
+            };
+            $findings = $hire->role === 'ad_creative_producer' ? [
+                ['title' => 'Headline 1', 'detail' => 'Bicycle servicing', 'severity' => 'info'],
+                ['title' => 'Headline 2', 'detail' => 'Request a quote', 'severity' => 'info'],
+                ['title' => 'Description 1', 'detail' => 'Book a repair.', 'severity' => 'info'],
+            ] : [];
+            $this->assertTrue($work->complete($claimed, fn () => ['title' => 'Check', 'summary' => 'Test data',
+                'metrics' => array_map(fn ($label, $value) => compact('label', 'value'), array_keys($metrics), $metrics),
+                'findings' => $findings,
+            ]));
+        }
+        $get = 'get_marketing_investigation';
+        $args = ['investigation_uuid' => $start['investigation_uuid']];
+        $answer = $call($get, $args);
+        $url = $answer['owner_review_url'];
+        $review = $this->actingAs($owner)->get($url)->assertOk()->viewData('page')['props']['brief'];
+        $selected = collect($review['priorities'])->pluck('follow_up.selection')->filter()->values()->all();
+        $this->assertCount(12, $selected);
+        $this->post($url, ['selections' => $selected])->assertSessionHasNoErrors()->assertRedirect($url);
+        Queue::assertPushed(RunAgentFollowUp::class, 12);
+        auth()->forgetGuards();
+        foreach ($queue->pushed(RunAgentFollowUp::class) as $job) {
+            app()->call([$job, 'handle']);
+        }
+        $latest = $call($get, $args);
+        $this->assertSame($answer['tasks'], $latest['tasks']);
+        $this->assertArrayNotHasKey('next_call', $latest);
+        $this->assertCount(12, $latest['recommendations']);
+        $this->assertCount(7, array_unique(array_column($latest['recommendations'], 'role')));
+        foreach ($latest['recommendations'] as $row) {
+            $this->assertSame('approved', $row['status']);
+            $this->assertContains($row['follow_up']['status'], ['completed', 'needs_input']);
+            $this->assertNotEmpty($row['follow_up']['result']['summary']);
+            $this->assertNotEmpty($row['follow_up']['result']['next_step']);
+        }
+        $receipts = AgentFollowUp::forCustomer($this->business)->get()->keyBy('step');
+        $this->assertStringContainsString('Screened 2 headlines', $receipts['review_draft']->result['summary']);
+        $this->assertSame('completed', $receipts['test_headlines']->status);
+        $this->assertSame('completed', $receipts['duplicate_rows']->status);
+        $this->assertSame('needs_input', $receipts['check_installation']->status);
+        $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
+        $this->assertDatabaseMissing('agent_work_items', ['customer_id' => $this->business->id, 'action' => 'publish_tag']);
     }
 
     public function test_mcp_question_dispatches_all_seven_workers_and_returns_their_recommendations_and_evidence(): void

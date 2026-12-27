@@ -11,7 +11,7 @@ final class InvestigationBrief
 {
     private const PRIORITY_FIELDS = [
         'title', 'action', 'evidence', 'impact', 'confidence', 'priority', 'effort',
-        'status', 'due_at', 'outcome', 'focused',
+        'status', 'due_at', 'outcome', 'focused', 'follow_up',
     ];
 
     public function compose(string $goal, array $reports, array $tasks): array

@@ -2,8 +2,10 @@
 
 namespace App\Jobs\Scheduled;
 
+use App\Jobs\RunAgentFollowUp;
 use App\Jobs\RunAgentWork;
 use App\Jobs\SyncAgentDocument;
+use App\Models\AgentFollowUp;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Services\AgentWork\AgentCatalogue;
@@ -33,6 +35,20 @@ final class DispatchAgentWork implements ShouldQueue
 
         // Recover lost dispatches and interrupted workers, without rerunning
         // a provider call whose outcome is unknown. Claims are exclusive.
+        AgentFollowUp::whereIn('status', ['queued', 'running'])->where('created_at', '<=', now()->subMinutes(5))
+            ->eachById(function (AgentFollowUp $task) {
+                try {
+                    if ($task->created_at->lt(now()->subMinutes(15))) {
+                        AgentFollowUp::forCustomer($task->customer_id)->whereKey($task->id)
+                            ->whereIn('status', ['queued', 'running'])->update(['status' => 'expired', 'finished_at' => now()]);
+                    } elseif ($task->status === 'queued') {
+                        RunAgentFollowUp::dispatch($task->customer_id, $task->id);
+                    }
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            });
+
         AgentWorkItem::whereIn('agent_hire_id', AgentHire::where('operator_managed', true)->select('id'))
             ->whereIn('status', AgentWorkItem::OPEN_STATUSES)
             ->where('updated_at', '<=', now()->subMinutes(5))
