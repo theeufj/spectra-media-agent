@@ -230,3 +230,148 @@ describe('Recurring marketing plans', () => {
         expect(screen.getByText(/Instagram · Needs fresh copy/)).toBeVisible();
     });
 });
+
+describe('Marketing plan permissions', () => {
+    const actions = agents.map((agent, i) => ({ id: 'action-' + i, description: 'Check for ' + agent.name }));
+    const team = agents.map((agent, i) => ({ ...agent, actions: [actions[i]] }));
+    const budgetTarget = { ref: 'binding-1', account: '123', campaign: '456', currency: 'AUD' };
+    const guarded = {
+        ...settings,
+        automation: { actions: [actions[0].id], max_follow_ups: 3, blocked_terms: ['Guaranteed'], required_terms: ['Conditions apply'] },
+        budget_guard: { ...budgetTarget, pause_above: '75.25' },
+    };
+    const draft = { ...plan, status: 'draft', settings: guarded, next_at: null, runs: [], queue: [] };
+    const permissions = overrides => page({ agents: team, budgetTarget, plan: null, ...overrides });
+    const prepare = () => {
+        render(permissions());
+        select('What do you want to achieve?', settings.objective);
+    };
+    const follow = () => check('Run selected follow-ups automatically');
+    const pause = () => check('Allow Paid Media Manager to pause this campaign');
+
+    it('keeps each type of permission off by default, including when a campaign is eligible', () => {
+        prepare();
+        expect(follow()).not.toBeChecked();
+        expect(pause()).not.toBeChecked();
+        fireEvent.click(button('Save and preview'));
+        const saved = post.mock.calls[0][1];
+        for (const field of ['automation', 'budget_guard', 'budget_target', 'pause_above', 'approve_pause', 'approve_automatic']) {
+            expect(saved).not.toHaveProperty(field);
+        }
+    });
+
+    it('sends selected task identifiers, per-run maximum and distinct brand phrases without a campaign grant', () => {
+        prepare();
+        fireEvent.click(follow());
+        expect(button('Save and preview')).toBeDisabled();
+        expect(screen.queryByText('Check for SEO Auditor')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByText('Ad Creative Producer', { selector: 'summary' }));
+        fireEvent.click(check('Check for Ad Creative Producer'));
+        select('Maximum automatic follow-ups per investigation', '3');
+        fireEvent.click(screen.getByText(/Brand rules for private copy/));
+        select('Must include', ' Conditions apply  \n');
+        select('Must avoid', 'Guaranteed\n\nFree forever');
+        fireEvent.click(button('Save and preview'));
+        const saved = post.mock.calls[0][1];
+        expect(saved.automation).toEqual({ ...guarded.automation, blocked_terms: ['Guaranteed', 'Free forever'] });
+        expect(saved).not.toHaveProperty('budget_target');
+        expect(saved).not.toHaveProperty('approve_automatic');
+    });
+
+    it('clears permissions when the corresponding agents get removed and never reselects them', () => {
+        render(permissions({ plan: draft }));
+        fireEvent.click(button('Edit plan'));
+        expect(follow()).toBeChecked();
+        expect(pause()).toBeChecked();
+        fireEvent.click(screen.getByText(/Choose agents · 7 selected/));
+        for (const name of ['Ad Creative Producer', 'Paid Media Manager']) {
+            fireEvent.click(check(name));
+            fireEvent.click(check(name));
+        }
+        expect(follow()).not.toBeChecked();
+        expect(pause()).not.toBeChecked();
+        fireEvent.click(button('Save and preview'));
+        const saved = post.mock.calls[0][1];
+        expect(saved.automation).toEqual({ required_terms: ['Conditions apply'], blocked_terms: ['Guaranteed'], actions: [] });
+        expect(saved).not.toHaveProperty('budget_guard');
+        expect(saved).not.toHaveProperty('budget_target');
+        expect(saved).not.toHaveProperty('pause_above');
+    });
+
+    it('allows selecting more tasks than the investigation limit and clearing a single group', () => {
+        const all = Array.from({ length: 21 }, (_, i) => ({ id: 'action-' + i, description: 'Unique task ' + i }));
+        render(permissions({ agents: team.map((agent, i) => i === 0 ? { ...agent, actions: all } : agent) }));
+        select('What do you want to achieve?', settings.objective);
+        fireEvent.click(follow());
+        fireEvent.click(screen.getByText('Ad Creative Producer', { selector: 'summary' }));
+        fireEvent.click(button('Select all Ad Creative Producer tasks'));
+        expect(screen.getByText('21 selected')).toBeVisible();
+        fireEvent.click(button('Clear Ad Creative Producer tasks'));
+        expect(button('Save and preview')).toBeDisabled();
+        fireEvent.click(button('Select all Ad Creative Producer tasks'));
+        select('Maximum automatic follow-ups per investigation', '20');
+        fireEvent.click(button('Save and preview'));
+        expect(post.mock.calls[0][1].automation).toMatchObject({ actions: all.map(task => task.id), max_follow_ups: 20 });
+    });
+
+    it('supports a separate budget check using the exact bound target and decimal string', () => {
+        prepare();
+        expect(screen.getByText(/Google Ads account 123 · Campaign 456/)).toBeVisible();
+        fireEvent.click(pause());
+        select('Pause above (AUD)', '75.25');
+        expect(screen.getByText(/Actual charges can exceed/)).toBeVisible();
+        fireEvent.click(button('Save and preview'));
+        const saved = post.mock.calls[0][1];
+        expect(saved).toMatchObject({ budget_target: budgetTarget.ref, pause_above: '75.25' });
+        expect(saved).not.toHaveProperty('automation');
+        expect(saved).not.toHaveProperty('approve_pause');
+    });
+
+    it.each([['draft', 'Activate plan'], ['paused', 'Resume plan']])('requires both confirmations for a %s plan', (status, name) => {
+        render(permissions({ plan: { ...draft, status } }));
+        for (const text of [/Up to 3 per investigation/, /Check for Ad Creative Producer/, /Pause campaign above AUD 75.25/,
+            /Actual charges can be higher/, /Must include · Conditions apply/, /Must avoid · Guaranteed/]) {
+            expect(screen.getByText(text)).toBeVisible();
+        }
+        expect(button(name)).toBeDisabled();
+        fireEvent.click(check(/Allow these follow-ups/));
+        expect(button(name)).toBeDisabled();
+        fireEvent.click(check(/Allow Paid Media Manager/));
+        expect(post).not.toHaveBeenCalled();
+        fireEvent.click(button(name));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/marketing-plan/activate',
+            { revision: 1, approve_automatic: true, approve_pause: true }, expect.any(Object));
+    });
+
+    it('blocks activation after a task definition or the reviewed destination changes', () => {
+        const changedTask = team.map((agent, i) => i === 0 ? { ...agent, actions: [{ ...actions[i], id: 'changed' }] } : agent);
+        const { rerender } = render(permissions({ agents: changedTask, plan: draft }));
+        expect(screen.queryByText('Activate plan')).toBeNull();
+        rerender(permissions({ budgetTarget: { ...budgetTarget, ref: 'binding-2' }, plan: draft }));
+        expect(screen.queryByText('Activate plan')).toBeNull();
+        fireEvent.click(button('Edit plan'));
+        expect(pause()).not.toBeChecked();
+        expect(screen.queryByLabelText('Pause above (AUD)')).toBeNull();
+    });
+
+    it('separates automatic activity and outstanding decisions, including delayed campaign results', () => {
+        const result = {
+            ...run, status: 'completed', automation: { status: 'processed', assigned: 2, review: 1 },
+            budget_result: 'queued', content_results: { instagram: 'brand_review' },
+        };
+        const queue = [
+            { ...plan.queue[0], automatic: true, status: 'needs_input' },
+            { ...plan.queue[1], reason: 'Automatic task limit reached.' },
+        ];
+        const { rerender } = render(permissions({ plan: { ...plan, settings: guarded, queue, runs: [result] } }));
+        expect(usePoll).toHaveBeenCalledWith(10000, { only: ['plan'] });
+        for (const text of [/Needs your input · Automatic follow-up/, /Automatic task limit reached/, /2 assigned · 1 left for review/,
+            /Google Ads · Pause queued/, /Instagram · Review copy against your brand rules/]) expect(screen.getByText(text)).toBeVisible();
+        usePoll.mockClear();
+        rerender(permissions({ plan: { ...plan, settings: guarded, queue, runs: [{ ...result, budget_result: 'unconfirmed' }] } }));
+        expect(screen.getByText(/Pause unconfirmed/)).toBeVisible();
+        expect(usePoll).not.toHaveBeenCalled();
+        fireEvent.click(button('Pause plan'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/marketing-plan/pause', { revision: 1 }, expect.any(Object));
+    });
+});

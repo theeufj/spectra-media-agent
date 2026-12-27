@@ -27,7 +27,7 @@ final readonly class PerformanceFollowUp
 
     public function __construct(private AgentTools $tools, private GoogleToolReader $google, private DirectAdAccess $direct, private ManagedAdRead $managed) {}
 
-    public function describe(string $role, string $key): ?string
+    public static function describe(string $role, string $key): ?string
     {
         return match ($role) {
             'conversion_manager' => match ($key) {
@@ -42,14 +42,21 @@ final readonly class PerformanceFollowUp
                 'report_ad_coverage' => 'Recheck daily advertising totals and separate missing days from verified business results.',
                 default => null,
             },
-            'paid_media_manager' => $key === 'verify_delivery' ? 'Check recent days with recorded spend or clicks for each approved account. No campaign or budget changes.' : null,
+            'paid_media_manager' => match ($key) {
+                'verify_delivery' => 'Check recent days with recorded spend or clicks for each approved account. No campaign or budget changes.',
+                'budget_overrun' => 'Compare recorded spend with the approved daily target and identify peak dates. No campaign or budget changes.',
+                'refresh_spend' => 'Check the assigned performance source for seven closed days and identify gaps before comparing spend.',
+                'google_dates' => 'Recheck seven closed days of Google Ads totals and flag missing dates.',
+                'microsoft_dates' => 'Recheck seven closed UTC days of Microsoft Advertising totals and flag missing dates.',
+                default => null,
+            },
             default => null,
         };
     }
 
     public function run(AgentHire $hire, AgentWorkItem $item, string $key, array $report): array
     {
-        if (! $this->describe($hire->role, $key) || self::ACTIONS[$hire->role] !== $item->action
+        if (! self::describe($hire->role, $key) || self::ACTIONS[$hire->role] !== $item->action
             || $item->customer_id !== $hire->customer_id || $item->agent_hire_id !== $hire->id
             || $item->scope_version !== $hire->scope_version || $hire->status !== 'active') {
             throw new \InvalidArgumentException('This recommendation requires its original active assignment.');
@@ -69,7 +76,7 @@ final readonly class PerformanceFollowUp
 
         return match ($key) {
             'verify_key_event', 'traffic_without_lift', 'compare_traffic' => $this->analytics($hire, $item, $key, $metrics, $grants['ga4'] ?? null),
-            'verify_delivery', 'report_ad_coverage' => $this->delivery($hire, $key, $metrics, $grants),
+            'verify_delivery', 'report_ad_coverage', 'budget_overrun', 'refresh_spend', 'google_dates', 'microsoft_dates' => $this->delivery($hire, $key, $metrics, $grants),
             default => $this->reconcile($hire, $item, $key, $grants['events'] ?? null),
         };
     }
@@ -201,14 +208,42 @@ final readonly class PerformanceFollowUp
         return $this->result(count($rows)." of {$count} distinct {$source} references have no counterpart.", $evidence, $next);
     }
 
+    private function spendSources(string $key, array $grants, bool $saved): array
+    {
+        $sources = array_intersect_key(['google_ads' => 'Google Ads', 'microsoft_ads' => 'Microsoft Advertising'], $grants);
+        if (! $sources && $saved) {
+            $sources = ['performance' => 'Saved daily export'];
+        }
+
+        // Match ToolReport's source selection. Never apply one target to two accounts or
+        // substitute an upload for an inaccessible provider-specific investigation.
+        return match ($key) {
+            'google_dates' => array_intersect_key($sources, ['google_ads' => true]),
+            'microsoft_dates' => array_intersect_key($sources, ['microsoft_ads' => true]),
+            default => $sources,
+        };
+    }
+
     private function delivery(AgentHire $hire, string $key, array $metrics, array $grants): array
     {
         $evidence = [];
         $window = CarbonImmutable::today($hire->timezone)->subDay()->toDateString().':'.$hire->timezone;
-        $sources = array_intersect_key(['google_ads' => 'Google Ads', 'microsoft_ads' => 'Microsoft Advertising'], $grants);
         $saved = ! empty($hire->settings['invited']) ? ($grants['performance']->credentials['performance_csv'] ?? null) : ($hire->settings['performance_csv'] ?? null);
-        if (! $sources && $saved) {
-            $sources = ['performance' => 'Saved daily export'];
+        $sources = $this->spendSources($key, $grants, is_string($saved) && filled($saved));
+        $checkDates = in_array($key, ['refresh_spend', 'google_dates', 'microsoft_dates', 'budget_overrun'], true);
+        if ($checkDates && count($sources) !== 1) {
+            return $this->result('A single matching performance source is required.', [],
+                'Check the original account and authorise a separate report for each currency and reporting period.', true);
+        }
+        $target = null;
+        if ($key === 'budget_overrun') {
+            $daily = ! empty($hire->settings['invited'])
+                ? ($grants['budget']->credentials['daily_budget'] ?? null) : ($hire->settings['daily_budget'] ?? null);
+            if ((! is_string($daily) && ! is_int($daily)) || ! preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D', (string) $daily)
+                || ($target = PerformanceWindow::cents((string) $daily)) < 1) {
+                return $this->result('The approved daily target is missing or invalid.', [],
+                    'Confirm a positive daily target in the account currency before comparing spend.', true);
+            }
         }
         $incomplete = $unavailable = false;
         foreach ($sources as $tool => $name) {
@@ -225,17 +260,32 @@ final readonly class PerformanceFollowUp
                         ? $this->direct->export($business, $hire, $grant, $window)
                         : $this->managed->export($business, $grant, $window);
                 }
+                // An empty export must never trigger PerformanceWindow's unrelated local snapshot fallback.
                 if (! trim($csv)) {
                     throw new WorkUnavailable('unavailable', 'No usable ad totals.');
                 }
                 $context = clone $hire;
                 $context->settings = ['performance_csv' => $csv, 'performance_source' => $tool];
+                if ($checkDates && $tool === 'microsoft_ads') {
+                    $context->timezone = 'UTC';
+                }
                 $days = PerformanceWindow::forHire($context);
                 $active = count(array_filter($days->days, fn ($day) => $day['spend'] > 0 || $day['clicks'] > 0));
                 $coverage = count($days->days);
                 $incomplete = $incomplete || $days->warnings !== [];
                 $evidence[] = "{$name}, {$days->period} — {$coverage} of 7 days reported, {$active} with spend or clicks."
                     .($days->warnings ? ' Partial or historical window.' : '');
+                if ($checkDates) {
+                    $today = CarbonImmutable::today($context->timezone);
+                    $expected = array_map(fn ($i) => $today->subDays($i)->toDateString(), range(7, 1));
+                    $missing = array_diff($expected, array_keys($days->days));
+                    if ($missing) {
+                        $incomplete = true;
+                        $evidence[] = 'Missing closed dates in '.$context->timezone.' — '.implode(', ', $missing).'.';
+                    } elseif (! $incomplete && $target !== null) {
+                        return $this->overrun($days, $target, $evidence);
+                    }
+                }
             } catch (WorkUnavailable|ValidationException $e) {
                 $incomplete = true;
                 $code = $e instanceof WorkUnavailable ? $e->issueCode : null;
@@ -250,6 +300,12 @@ final readonly class PerformanceFollowUp
         if (! $sources) {
             return $this->result('Ad delivery data is unavailable.', [], 'Connect an advertising account or share a daily performance export.', true);
         }
+        if ($checkDates) {
+            return $incomplete
+                ? $this->result('Seven closed days could not be verified. Missing amounts were not counted as zero.', $evidence,
+                    'Refresh the selected source and verify missing or unfinished dates before comparing spend.', true)
+                : $this->result('All seven closed days have recorded totals.', $evidence, 'Compare these dates with the corresponding account statement.');
+        }
         if ($key === 'report_ad_coverage') {
             foreach (['GA4 sessions', 'GA4 key events', 'HubSpot won deals', 'Confirmed sales'] as $label) {
                 if (isset($metrics[$label])) {
@@ -263,6 +319,30 @@ final readonly class PerformanceFollowUp
 
         return $this->result('Checked daily delivery signals. Campaign intent and eligibility require confirmation.', $evidence,
             'Confirm the intended campaign dates and account status. If delivery was expected, check eligibility, billing and impressions before changing bids.', true);
+    }
+
+    private function overrun(PerformanceWindow $window, int $target, array $evidence): array
+    {
+        $excess = [];
+        $total = 0;
+        foreach ($window->days as $date => $day) {
+            $total += $day['spend'];
+            if ($day['spend'] > $target) {
+                $excess[$date] = $day['spend'] - $target;
+            }
+        }
+        $plan = count($window->days) * $target;
+        $evidence[] = 'Daily target '.PerformanceWindow::money($target).'. Recorded spend '.PerformanceWindow::money($total)
+            .' against '.PerformanceWindow::money($plan).' planned in the source currency.';
+        arsort($excess, SORT_NUMERIC);
+        foreach ($excess as $date => $amount) {
+            $evidence[] = $date.' — '.PerformanceWindow::money($target + $amount).' spent, '.PerformanceWindow::money($amount).' above the daily target.';
+        }
+
+        return $this->result($total > $plan
+            ? 'Recorded spend exceeded the seven-day plan by '.PerformanceWindow::money($total - $plan).'.'
+            : 'The latest seven closed days did not exceed the overall target.', $evidence,
+            'Check campaign change history on the highest spending dates. The target is a comparison only. No budgets or campaigns changed.');
     }
 
     private function result(string $summary, array $evidence, string $next, bool $needsInput = false): array

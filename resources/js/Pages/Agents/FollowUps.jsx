@@ -62,6 +62,8 @@ function FollowUp({ item, agent, checked, busy, onChange }) {
             </span>
         </div>
         <h2 className="mt-2 text-base font-semibold">{title}</h2>
+        {task?.automatic && <p className="mt-2 text-sm font-medium text-slate-700">Automatically assigned by your marketing plan</p>}
+        {task?.reason && <p className="mt-2 text-amber-900">{task.reason}</p>}
         {available ? <label className="mt-2 flex cursor-pointer items-start gap-3 py-2 leading-6">
             <input type="checkbox" aria-label={'Select ' + agent + ' · ' + title} aria-describedby={descriptionId}
                 className={CHECKBOX + ' mt-1 shrink-0'}
@@ -146,6 +148,9 @@ function Review({ brief, client }) {
         {brief.objective && <p className="text-lg font-semibold">{brief.objective}</p>}
         <p className="leading-6 text-slate-700">{brief.summary}</p>
         {!client && <PlanFindings brief={brief} agents={agents} />}
+        {!client && brief.priorities.some(item => item.follow_up?.automatic) && <p className="leading-6 text-slate-700">
+            Automatic follow-ups cover specific checks and drafts. A completed task leaves the decision to implement its recommendation with you.
+        </p>}
         {!!available.length && <p className="rounded-xl border border-stone-200 bg-stone-100 px-4 py-3 leading-6">
             Choose the tasks you want agents to run using existing access. {client ? client + ' can read the results.' : 'These follow-up results stay in SiteToSpend.'}
             Approval won’t publish anything, change ads or your site, submit forms or mark a recommendation as implemented.

@@ -26,6 +26,7 @@ final readonly class MarketingManager
         private InvestigationReports $reports,
         private Connections $connections,
         private InvestigationQuestion $questions,
+        private PlanPermissions $permissions,
     ) {}
 
     public function workspace(User $owner, Customer $business, Collection $hires, array $agents): array
@@ -46,12 +47,12 @@ final readonly class MarketingManager
         $briefs = $this->reports->present($business, $recent, $roster);
         $active = AgentConnection::forCustomer($business)->active()->where('user_id', $owner->id)
             ->where('can_investigate', true)->whereIn('id', $recent->pluck('agent_connection_id')->filter())->pluck('id');
+        $canReview = $plan && $plan->status === 'active' && $plan->user_id === $owner->id
+            && $this->permissions->matches($plan, $business, MarketingPlans::selected($roster, $plan->team));
         foreach ($briefs as $i => $brief) {
             $run = $recent[$i];
             $briefs[$i]['via_plan'] = $run->marketing_plan_id !== null;
-            if ($run->marketing_plan_id && $run->marketing_plan_id === $plan?->id && $plan->status === 'active'
-                && $plan->revision === $run->plan_revision && $plan->user_id === $owner->id
-                && MarketingPlans::matches($plan, $business, MarketingPlans::selected($roster, $plan->team))) {
+            if ($canReview && $run->marketing_plan_id === $plan->id && $plan->revision === $run->plan_revision) {
                 $briefs[$i]['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
             }
             if ($brief['priorities'] && $run->requested_by === $owner->id && $active->contains($run->agent_connection_id)) {
@@ -177,7 +178,7 @@ final readonly class MarketingManager
             && $plan->status === 'active', 404);
         $requestId = (string) Str::uuid();
         $selected = MarketingPlans::selected($roster, $plan->team);
-        abort_unless(MarketingPlans::matches($plan, $business, $selected), 404);
+        abort_unless($this->permissions->matches($plan, $business, $selected), 404);
         $delegations = $this->gather($owner, $business, InvestigationGoals::roles($round['goal']), $selected, $requestId, false, true);
 
         return AgentInvestigation::create([
@@ -185,6 +186,8 @@ final readonly class MarketingManager
             'marketing_plan_id' => $plan->id, 'plan_revision' => $plan->revision, 'planned_for' => $round['date'],
             'plan_reason' => $round['focus'], 'goal' => $round['goal'], 'objective' => $plan->settings['objective'],
             'delegations' => $delegations, 'share_with_ai' => false,
+            'automation_status' => ! empty($plan->settings['automation']['actions']) ? 'waiting' : null,
+            'budget_result' => ! empty($plan->settings['budget_guard']) ? 'checking' : null,
             'content_results' => ! empty($plan->settings['channels']) && isset($delegations['ad_creative_producer']['work_uuid']) ? null : [],
         ]);
     }

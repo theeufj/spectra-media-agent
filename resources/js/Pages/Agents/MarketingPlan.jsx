@@ -3,6 +3,7 @@ import { Head, Link, router, usePoll } from '@inertiajs/react';
 import { ArrowLeftIcon, CalendarDaysIcon, ChevronDownIcon, PencilSquareIcon } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import PlanEditor, { channels, hourLabel, weekdays } from '@/Components/Agents/PlanEditor';
+import { PermissionReview, restrictPermissions } from '@/Components/Agents/PlanPermissions';
 import { BUTTON, Errors, LINK } from '@/Components/CreativeStudio/StudioControls';
 import { dayLabel, PRIMARY } from '@/Components/ContentStudio/Controls';
 
@@ -15,10 +16,18 @@ const STATES = {
     closed: 'Closed', dismissed: 'Dismissed', awaiting_data: 'Awaiting results', improved: 'Improved', worsened: 'Worsened',
     unchanged: 'Unchanged', confirmed: 'Owner confirmed improvement', no_improvement: 'Owner reported no improvement',
     drafted: 'Draft ready', needs_copy: 'Needs fresh copy', needs_agent: 'Check assignment',
+    brand_review: 'Review copy against your brand rules. No draft saved.',
 };
 const FOLLOW_UP = {
     completed: 'Check complete', needs_input: 'Needs your input', failed: 'Failed', expired: 'Expired',
     queued: 'Queued', running: 'In progress', cancelled: 'Cancelled',
+};
+const BUDGET = {
+    checking: 'Checking average daily budget', within_limit: 'Average daily budget within limit', already_paused: 'Already paused',
+    queued: 'Pause queued', running: 'Pausing campaign', succeeded: 'Campaign paused', cancelled: 'Pause cancelled',
+    blocked: 'Check blocked. Review the campaign and access.', expired: 'Check expired. Review the campaign.',
+    unconfirmed: 'Pause unconfirmed. Check the campaign in Google Ads before taking further action.',
+    confirmed_applied: 'Operator verified the campaign pause', confirmed_absent: 'Operator verified no change',
 };
 const when = (value, zone) => new Date(value).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone });
 const date = day => dayLabel(day, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -63,8 +72,10 @@ function ReviewQueue({ plan, timezone }) {
         {plan.queue.length ? <ol className="divide-y divide-stone-200">
             {plan.queue.map((item, i) => <li key={i} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1 basis-52">
-                    <p className="text-xs font-semibold text-slate-600">{item.agent} · {FOLLOW_UP[item.status] ?? STATES[item.status]}</p>
+                    <p className="text-xs font-semibold text-slate-600">{item.agent} · {FOLLOW_UP[item.status] ?? STATES[item.status]}
+                        {item.automatic && ' · Automatic follow-up'}</p>
                     <h3 className="mt-1 font-semibold">{item.title}</h3>
+                    {item.reason && <p className="mt-1 text-amber-900">{item.reason}</p>}
                     {item.outcome && <p className={'mt-1 ' + (item.outcome === 'worsened' ? 'font-medium text-amber-900' : 'text-slate-700')}>{STATES[item.outcome]}</p>}
                     {item.metric && item.baseline != null && item.current != null &&
                         <p className="mt-1 text-slate-700">{item.metric} · {item.baseline} → {item.current}</p>}
@@ -90,34 +101,51 @@ function History({ plan }) {
                 <p className="text-slate-600">{run.completed} of {run.total} reports complete · {run.priorities} {run.priorities === 1 ? 'priority' : 'priorities'}</p>
                 {run.incomplete > 0 && <p className="text-amber-900">Missing or incomplete data in {run.incomplete} {run.incomplete === 1 ? 'report' : 'reports'}. Check the sources before acting.</p>}
                 {run.outdated > 0 && <p className="text-slate-600">{run.outdated} {run.outdated === 1 ? 'report is' : 'reports are'} no longer current. Only current reports count towards this review.</p>}
+                {run.automation && <p className={run.automation.status === 'expired' ? 'text-amber-900' : 'text-slate-700'}>
+                    {run.automation.status === 'waiting' ? 'Waiting to assign automatic follow-ups'
+                        : run.automation.status === 'expired' ? 'Automatic follow-ups expired. Review this investigation.'
+                            : 'Automatic follow-ups · ' + run.automation.assigned + ' assigned · ' + run.automation.review + ' left for review'}
+                </p>}
+                {run.budget_result && <p className={['unconfirmed', 'blocked', 'expired'].includes(run.budget_result) ? 'font-medium text-amber-900' : 'text-slate-700'}>
+                    Google Ads · {BUDGET[run.budget_result] ?? 'Review campaign status'}
+                </p>}
                 {pendingDraft(run) && <p className="text-slate-600">Waiting for the private draft check</p>}
                 {Object.entries(run.content_results ?? {}).map(([key, result]) =>
-                    <p key={key} className="text-slate-600">{channels[key]} · {STATES[result]}</p>)}
+                    <p key={key} className={result === 'brand_review' ? 'font-medium text-amber-900' : 'text-slate-600'}>{channels[key]} · {STATES[result]}</p>)}
                 {run.review_url && <Link href={run.review_url} className={LINK + ' inline-flex min-h-10 items-center'}>Review follow-ups</Link>}
             </li>)}
         </ol>
     </section>;
 }
 
-function Overview({ plan, planUrl, business, agents, goals, contentUrl, executionUrl, edit }) {
+function Overview({ plan, planUrl, business, agents, goals, budgetTarget, contentUrl, executionUrl, edit }) {
     const [busy, setBusy] = useState(false);
     const [errors, setErrors] = useState({});
     const [runSlot, setRunSlot] = useState(null);
+    const [approvals, setApprovals] = useState({});
     const { status, next_at, settings, can_edit, revision } = plan;
     const active = status === 'active';
     const selected = agents.filter(agent => agent.ref && settings.team.includes(agent.ref));
-    const changed = plan.access_changed || selected.length !== settings.team.length || selected.some(agent => !agent.available);
+    const actions = settings.automation?.actions ?? [];
+    const pause = settings.budget_guard?.ref;
+    const current = restrictPermissions({ actions, budget_target: pause }, selected, budgetTarget);
+    const changed = plan.access_changed || selected.length !== settings.team.length || selected.some(agent => !agent.available)
+        || current.actions.length !== actions.length || (pause && current.budget_target !== pause);
     const reviewing = !changed && can_edit && ['paused', 'draft'].includes(status);
+    const authorised = (!actions.length || approvals.approve_automatic) && (!pause || approvals.approve_pause);
     const early = active && !changed && can_edit && plan.can_run && next_at;
     const confirming = early && runSlot === next_at;
     const time = next_at && when(next_at, business.timezone);
-    const interval = plan.runs.some(run => run.status === 'running') ? 10000
-        : plan.runs.some(run => run.status === 'waiting' || pendingDraft(run)) ? 60000 : null;
+    const running = plan.queue.some(item => ['queued', 'running'].includes(item.status))
+        || plan.runs.some(run => run.status === 'running' || ['checking', 'queued', 'running'].includes(run.budget_result));
+    const interval = running ? 10000 : plan.runs.some(run => run.status === 'waiting' || pendingDraft(run)
+        || (run.review_url && run.automation?.status === 'waiting')) ? 60000 : null;
     function decide(action) {
-        if (busy || !can_edit) return;
+        if (busy || !can_edit || (action === 'activate' && (!reviewing || !authorised))) return;
         setBusy(true);
         setErrors({});
-        router.post(planUrl + '/' + action, { revision, ...(action === 'run' ? { next_at: runSlot } : {}) }, {
+        router.post(planUrl + '/' + action, { revision, ...(action === 'run' ? { next_at: runSlot } : {}),
+            ...(action === 'activate' ? approvals : {}) }, {
             onError: setErrors, onFinish: () => { setBusy(false); setRunSlot(null); },
         });
     }
@@ -134,6 +162,9 @@ function Overview({ plan, planUrl, business, agents, goals, contentUrl, executio
                 </button>}
             </div>
             <h2 className="text-2xl font-semibold tracking-tight">{settings.objective}</h2>
+            {plan.runs.some(run => run.budget_result === 'unconfirmed') && <p role="alert" className="rounded-xl bg-amber-50 p-4 font-medium text-amber-900">
+                An automatic pause needs verification. Check the campaign in Google Ads before taking further action.
+            </p>}
             <div className="space-y-1 text-slate-700">
                 <p><strong>Focus</strong> · {goals.find(goal => goal.key === settings.goal)?.label}</p>
                 {settings.offer && <p><strong>Offer</strong> · {settings.offer}</p>}
@@ -153,19 +184,22 @@ function Overview({ plan, planUrl, business, agents, goals, contentUrl, executio
                     </li>)}
                 </ul>
             </details>
+            <PermissionReview settings={settings} members={selected} reviewing={reviewing} busy={busy}
+                approvals={approvals} setApprovals={setApprovals} />
             {(plan.reason || changed) && <p className="rounded-lg bg-amber-50 p-3 text-amber-900" role="alert">
-                {plan.reason || 'Assignments or access changed. Edit the plan and review the team again.'}
+                {plan.reason || 'Assignments or access changed. Edit the plan and review your permissions again.'}
             </p>}
             <Errors errors={errors} />
             {!can_edit ? <p className="text-slate-600">Only the owner who created this plan can change the schedule.</p> :
                 reviewing ? <div className="flex flex-wrap items-center justify-between gap-4 border-t border-stone-200 pt-4">
                     <p className="min-w-0 flex-1 basis-80 leading-6">Weekly checks repeat until paused. Normal generation costs may apply.
                         Connected AI apps can still read reports you already allow. The plan stays private.
-                        Agents need separate approval to publish, spend or change live accounts.</p>
-                    <button disabled={busy} onClick={() => decide('activate')} className={PRIMARY}>{status === 'draft' ? 'Activate plan' : 'Resume plan'}</button>
+                        Agents need separate approval to publish, spend or make {pause ? 'other ' : ''}live changes.</p>
+                    <button disabled={busy || !authorised} onClick={() => decide('activate')} className={PRIMARY}>{status === 'draft' ? 'Activate plan' : 'Resume plan'}</button>
                 </div> : active && <div className="flex flex-wrap items-center gap-3 border-t border-stone-200 pt-4">
                     {confirming ? <>
-                        <p className="mr-auto min-w-0 flex-1 basis-72">Run the check for {time} now? This uses that week’s slot. Normal generation costs may apply.</p>
+                        <p className="mr-auto min-w-0 flex-1 basis-72">Run the check for {time} now? This uses that week’s slot. Normal generation costs may apply.
+                            {pause && ' The campaign pause rule also applies to this check.'}</p>
                         <button className={BUTTON} disabled={busy} onClick={() => setRunSlot(null)}>Cancel</button>
                         <button className={PRIMARY} disabled={busy} onClick={() => decide('run')}>Confirm early run</button>
                     </> : <>
@@ -174,7 +208,8 @@ function Overview({ plan, planUrl, business, agents, goals, contentUrl, executio
                                 <CalendarDaysIcon aria-hidden="true" className="h-5 w-5 shrink-0 text-brand-darker" />
                                 {next_at ? 'Next investigation · ' + time : 'Weekly investigations active'}
                             </p>
-                            <p className="mt-1 text-xs text-slate-600">Pausing cancels outstanding checks started by this plan.</p>
+                            <p className="mt-1 text-xs text-slate-600">Pausing cancels outstanding checks started by this plan.
+                                {pause && ' A campaign change already in progress may finish. Paused campaigns stay paused.'}</p>
                         </div>
                         <button className={BUTTON} disabled={busy} onClick={() => decide('pause')}>Pause plan</button>
                         {early && <button className={PRIMARY} disabled={busy} onClick={() => setRunSlot(next_at)}>Run next check now</button>}

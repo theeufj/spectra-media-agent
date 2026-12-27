@@ -72,9 +72,15 @@ final readonly class PlanContent
 
                 continue;
             }
+            $caption = $this->caption($channel, $copy);
+            if (! BrandRules::allows($caption, $plan->settings['automation'] ?? [])) {
+                $results[$channel] = 'brand_review';
+
+                continue;
+            }
             ContentPost::create([
                 'customer_id' => $business->id, 'user_id' => $plan->user_id, 'revision' => 1,
-                'channel' => $channel, 'content' => ['message' => $this->caption($channel, $copy)],
+                'channel' => $channel, 'content' => ['message' => $caption],
                 'publish_at' => null,
             ]);
             $results[$channel] = 'drafted';

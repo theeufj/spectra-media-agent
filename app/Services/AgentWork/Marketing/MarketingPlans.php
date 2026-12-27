@@ -2,16 +2,20 @@
 
 namespace App\Services\AgentWork\Marketing;
 
+use App\Jobs\CheckPlanBudget;
+use App\Models\AgentFollowUp;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\MarketingPlan;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\Execution\PlanBudgetGuard;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -25,6 +29,9 @@ final readonly class MarketingPlans
         private InvestigationGoals $goals,
         private ActionPlans $outcomes,
         private PlanContent $content,
+        private PlanPermissions $permissions,
+        private PlanBudgetGuard $budgetGuard,
+        private PlanFollowUps $followUps,
     ) {}
 
     public function roster(Customer $business, bool $lock = false): array
@@ -73,14 +80,21 @@ final readonly class MarketingPlans
             abort_unless($plan !== null, 404);
             if ($operation === 'activate' && in_array($plan->status, ['draft', 'paused'], true)) {
                 $selected = self::selected($this->roster($business, true), $plan->team);
-                if (! self::matches($plan, $business, $selected)) {
+                if (! $this->permissions->matches($plan, $business, $selected)) {
                     throw ValidationException::withMessages(['team' => 'The team, permissions or business settings changed. Edit and review the plan again.']);
+                }
+                if (! empty($plan->settings['automation']['actions']) && ($input['approve_automatic'] ?? false) !== true) {
+                    throw ValidationException::withMessages(['approve_automatic' => 'Confirm the selected automatic tasks before starting this plan.']);
+                }
+                if (! empty($plan->settings['budget_guard']) && ($input['approve_pause'] ?? false) !== true) {
+                    throw ValidationException::withMessages(['approve_pause' => 'Confirm permission to pause the specified Google Ads campaign.']);
                 }
                 $plan->next_at = $this->calendar->next($plan, CarbonImmutable::now());
                 $plan->first_slot = $plan->next_at->setTimezone($plan->timezone)->toDateString();
                 $plan->status = 'active';
                 $plan->revision++;
                 $plan->save();
+                $this->logPermissions($plan, 'activated');
             } elseif ($operation === 'pause' && $plan->status === 'active') {
                 $this->stop($plan, 'paused');
             } elseif ($operation === 'run' && $plan->status === 'active' && $plan->next_at) {
@@ -118,6 +132,8 @@ final readonly class MarketingPlans
                 'currency' => $business->billingCurrency(), 'goal' => $input['goal'], 'weekday' => (int) $input['weekday'], 'hour' => (int) $input['hour'],
                 'budget_cents' => self::hundredths($input['budget'] ?? null), 'margin_bps' => self::hundredths($input['margin_percent'] ?? null),
                 'promotions' => $input['promotions'] ?? [], 'channels' => $channels,
+                'automation' => $this->permissions->settings($input['automation'] ?? [], $selected),
+                'budget_guard' => $this->budgetGuard->save($business, $input, $selected),
                 'modes' => array_map(fn ($entry) => $entry['work']['mode'], $selected),
             ],
         ])->save();
@@ -131,18 +147,6 @@ final readonly class MarketingPlans
         [$whole,$fraction] = array_pad(explode('.', $amount), 2, '');
 
         return (int) $whole * 100 + (int) str_pad($fraction, 2, '0');
-    }
-
-    public static function matches(MarketingPlan $plan, Customer $business, array $selected): bool
-    {
-        $settings = $plan->settings;
-        $modes = $settings['modes'] ?? [];
-        $current = array_map(fn ($entry) => $entry['work']['mode'], $selected);
-        ksort($modes);
-        ksort($current);
-
-        return $current !== [] && count($selected) === count($plan->team) && $plan->timezone === ($business->timezone ?: 'UTC')
-            && ($settings['currency'] ?? null) === $business->billingCurrency() && $modes === $current;
     }
 
     public function canRun(MarketingPlan $plan): bool
@@ -201,7 +205,7 @@ final readonly class MarketingPlans
     private function process(Customer $business, MarketingPlan $plan, User $owner, bool $early): void
     {
         $selected = self::selected($this->roster($business, true), $plan->team);
-        if (! self::matches($plan, $business, $selected)) {
+        if (! $this->permissions->matches($plan, $business, $selected)) {
             $this->stop($plan, 'blocked', 'A selected assignment, permission or business setting changed. Update the plan and review the team.');
 
             return;
@@ -217,14 +221,37 @@ final readonly class MarketingPlans
             }
             $run->update(['content_results' => $this->content->prepare($business, $plan, $run)]);
         }
+        foreach ($plan->runs()->forCustomer($business)->where('plan_revision', $plan->revision)
+            ->where('automation_status', 'waiting')->lockForUpdate()->get() as $run) {
+            $this->followUps->process($owner, $business, $plan, $run, $selected);
+        }
         if (! $plan->next_at || (! $early && $plan->next_at->isFuture())) {
             return;
         }
         $round = $this->schedule($plan, $selected)[0];
-        $this->manager->schedule($owner, $business, $plan, $round, $selected);
+        $run = $this->manager->schedule($owner, $business, $plan, $round, $selected);
+        if ($run->budget_result === 'checking') {
+            CheckPlanBudget::dispatch($business->id, $run->id)->afterCommit();
+        }
         $plan->last_slot = $round['date'];
         $plan->next_at = $this->calendar->next($plan, CarbonImmutable::now());
         $plan->save();
+    }
+
+    private function logPermissions(MarketingPlan $plan, string $operation): void
+    {
+        $settings = $plan->settings;
+        if (empty($settings['automation']['actions']) && empty($settings['budget_guard'])) {
+            return;
+        }
+        // Keep source identifiers, campaign details and brand wording out of application logs.
+        $context = [
+            'plan_id' => $plan->id, 'revision' => $plan->revision, 'owner_id' => $plan->user_id,
+            'selected_tasks' => count($settings['automation']['actions'] ?? []),
+            'limit' => $settings['automation']['max_follow_ups'] ?? null,
+            'campaign_pause' => ! empty($settings['budget_guard']),
+        ];
+        DB::afterCommit(fn () => Log::info('Marketing plan permissions '.$operation, $context));
     }
 
     private function stop(MarketingPlan $plan, string $status, ?string $reason = null): void
@@ -236,6 +263,12 @@ final readonly class MarketingPlans
     /** Only withdraw requests this revision actually created. Ordinary checks and reused work remain independent. */
     private function cancelOutstanding(MarketingPlan $plan): void
     {
+        $this->logPermissions($plan, 'revoked');
+        $this->budgetGuard->cancel($plan);
+        $runs = $plan->runs()->forCustomer($plan->customer_id)->where('plan_revision', $plan->revision);
+        (clone $runs)->where('automation_status', 'waiting')->update(['automation_status' => 'expired']);
+        AgentFollowUp::forCustomer($plan->customer_id)->whereIn('agent_investigation_id', $runs->select('id'))
+            ->whereIn('status', ['queued', 'running'])->update(['status' => 'cancelled', 'finished_at' => now()]);
         $keys = $plan->runs()->forCustomer($plan->customer_id)->where('plan_revision', $plan->revision)
             ->where('created_at', '>=', now()->subWeek())->pluck('request_id')->map(fn ($id) => 'plan:'.$id);
         $items = AgentWorkItem::forCustomer($plan->customer_id)->where('trigger', 'scheduled')->whereIn('request_key', $keys)

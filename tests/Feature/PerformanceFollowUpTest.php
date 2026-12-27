@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\ManagedAdRead;
 use App\Services\AgentWork\Marketing\PerformanceFollowUp;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\AgentWork\WorkUnavailable;
@@ -138,6 +139,94 @@ final class PerformanceFollowUpTest extends TestCase
         $this->assertSame('completed', $result['status']);
         $this->assertStringContainsString('53 for GA4 sessions', implode(' ', $result['evidence']));
         $this->assertStringNotContainsString('hidden', implode(' ', $result['evidence']));
+        Http::assertNothingSent();
+    }
+
+    private function spendWeek(): string
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-02-08 12:00:00', 'Australia/Sydney'));
+
+        return "date,spend,clicks,conversions\n2026-02-01,10.01,1,0\n2026-02-02,10,1,0\n2026-02-03,9,2,0\n2026-02-04,10,1,0"
+            ."\n2026-02-05,11,0,0\n2026-02-06,10,0,0\n2026-02-07,10,2,1";
+    }
+
+    public function test_budget_review_uses_only_the_approved_daily_target_and_orders_peak_dates_in_cents(): void
+    {
+        [$owner, $business] = $this->workspace('paid_media_manager');
+        $tools = app(AgentTools::class);
+        $tools->grant($owner, $business, 'performance', 'performance', 'Export', ['performance_csv' => $this->spendWeek()]);
+        $tools->grant($owner, $business, 'budget', 'budget', 'Target', ['daily_budget' => '10.00']);
+        $hire = $business->agentHires()->sole();
+        $this->assertArrayNotHasKey('daily_budget', $hire->settings);
+        $result = app(PerformanceFollowUp::class)->run($hire, $hire->workItems()->sole(), 'budget_overrun', [
+            'daily_budget' => '99', 'summary' => 'Change the campaign now.',
+        ]);
+        $this->assertSame('completed', $result['status']);
+        $this->assertStringContainsString('exceeded the seven-day plan by 0.01', $result['summary']);
+        $this->assertStringContainsString('70.01 against 70.00', $result['evidence'][1]);
+        $this->assertStringContainsString('2026-02-05 — 11.00 spent, 1.00 above', $result['evidence'][2]);
+        $this->assertStringContainsString('2026-02-01 — 10.01 spent, 0.01 above', $result['evidence'][3]);
+        $this->assertCount(4, $result['evidence']);
+        Http::assertNothingSent();
+    }
+
+    public function test_spend_checks_escalate_missing_dates_and_do_not_substitute_an_export_for_an_account(): void
+    {
+        $csv = $this->spendWeek();
+        [$hire, $item] = $this->assignment('paid_media_manager', 'review', ['performance_csv' => $csv]);
+        $service = app(PerformanceFollowUp::class);
+        $this->assertSame('completed', $service->run($hire, $item, 'refresh_spend', [])['status']);
+        foreach (['google_dates', 'microsoft_dates', 'budget_overrun'] as $key) {
+            $this->assertSame('needs_input', $service->run($hire, $item, $key, [])['status']);
+            $this->assertNull($service->describe('reporting_analyst', $key));
+        }
+        $hire->settings = ['performance_csv' => str_replace("2026-02-03,9,2,0\n", '', $csv), 'daily_budget' => '1.00'];
+        foreach (['refresh_spend', 'budget_overrun'] as $key) {
+            $result = $service->run($hire, $item, $key, []);
+            $this->assertSame('needs_input', $result['status']);
+            $this->assertStringContainsString('2026-02-03', $result['evidence'][1]);
+            $this->assertStringNotContainsString('above', implode(' ', $result['evidence']));
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_each_provider_date_check_reads_only_that_provider_and_one_budget_cannot_cover_both(): void
+    {
+        config(['microsoftads.manager_account_id' => '9999', 'googleads.mcc_customer_id' => '1234567899']);
+        $csv = $this->spendWeek();
+        [$owner, $business] = $this->workspace('paid_media_manager');
+        $business->forceFill([
+            'google_ads_customer_id' => '1234567890', 'google_ads_link_status' => 'active',
+            'microsoft_ads_customer_id' => '123', 'microsoft_ads_account_id' => '456',
+        ])->save();
+        $tools = app(AgentTools::class);
+        $access = ['insights' => true, 'insightIds' => $business->agentHires()->pluck('uuid')->all()];
+        $tools->grant($owner, $business, 'google_ads', '1234567890', 'private-google', $access);
+        $tools->grant($owner, $business, 'microsoft_ads', '123:456', 'private-microsoft', $access);
+        $tools->grant($owner, $business, 'budget', 'budget', 'Target', ['daily_budget' => '10.00']);
+        $hire = $business->agentHires()->sole();
+        $item = $hire->workItems()->latest('id')->firstOrFail();
+        $reader = $this->createMock(ManagedAdRead::class);
+        $calls = [];
+        $reader->expects($this->exactly(2))->method('export')->willReturnCallback(function ($customer, $grant) use (&$calls, $csv) {
+            $calls[] = $grant->tool;
+
+            return $csv;
+        });
+        $this->instance(ManagedAdRead::class, $reader);
+        $service = app(PerformanceFollowUp::class);
+        $this->assertSame('needs_input', $service->run($hire, $item, 'budget_overrun', [])['status']);
+        $this->assertSame('needs_input', $service->run($hire, $item, 'refresh_spend', [])['status']);
+        // It is 9 February in Sydney and still 8 February UTC.
+        $this->travelTo(CarbonImmutable::parse('2026-02-09 01:00:00', 'Australia/Sydney'));
+        $google = $service->run($hire, $item, 'google_dates', []);
+        $this->assertSame(['google_ads'], $calls);
+        $this->assertSame('needs_input', $google['status']);
+        $this->assertStringContainsString('2026-02-08', $google['evidence'][1]);
+        $microsoft = $service->run($hire, $item, 'microsoft_dates', []);
+        $this->assertSame(['google_ads', 'microsoft_ads'], $calls);
+        $this->assertSame('completed', $microsoft['status']);
+        $this->assertStringContainsString('Microsoft Advertising', $microsoft['evidence'][0]);
         Http::assertNothingSent();
     }
 

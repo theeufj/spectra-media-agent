@@ -19,13 +19,13 @@ final class AgentFollowUp extends Model
 
     protected $fillable = [
         'customer_id', 'agent_investigation_id', 'agent_work_item_id', 'approved_by',
-        'step', 'description', 'selection', 'plan_revision', 'status',
+        'automatic', 'step', 'description', 'selection', 'plan_revision', 'status',
     ];
 
-    protected $hidden = ['result', 'selection', 'approved_by', 'agent_investigation_id', 'agent_work_item_id', 'customer_id'];
+    protected $hidden = ['result', 'automatic', 'selection', 'approved_by', 'agent_investigation_id', 'agent_work_item_id', 'customer_id'];
 
     protected function casts(): array
     {
-        return ['result' => 'encrypted:array', 'finished_at' => 'immutable_datetime'];
+        return ['automatic' => 'boolean', 'result' => 'encrypted:array', 'finished_at' => 'immutable_datetime'];
     }
 }

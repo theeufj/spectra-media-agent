@@ -45,6 +45,16 @@ final class MarketingPlanController extends Controller
             'promotions.*' => ['array:date,title'],
             'promotions.*.date' => ['required', 'date_format:Y-m-d'],
             'promotions.*.title' => ['required', 'string', 'max:100'],
+            'automation' => ['sometimes', 'array:actions,max_follow_ups,blocked_terms,required_terms'],
+            'automation.actions' => ['sometimes', 'array', 'list', 'max:30'],
+            'automation.actions.*' => ['required', 'string', 'distinct:strict', 'regex:/^[a-f0-9]{64}$/D'],
+            'automation.max_follow_ups' => ['sometimes', 'integer', 'min:1', 'max:20'],
+            'automation.blocked_terms' => ['sometimes', 'array', 'list', 'max:20'],
+            'automation.required_terms' => ['sometimes', 'array', 'list', 'max:20'],
+            'automation.blocked_terms.*' => ['required', 'string', 'distinct:ignore_case', 'max:100'],
+            'automation.required_terms.*' => ['required', 'string', 'distinct:ignore_case', 'max:100'],
+            'budget_target' => ['nullable', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'pause_above' => ['nullable', 'string', 'regex:/^[0-9]{1,8}(?:\.[0-9]{1,2})?$/D'],
             'channels' => ['sometimes', 'array', 'list', 'max:3'],
             'channels.*' => ['required', 'string', 'distinct:strict', Rule::in(Destinations::SOCIAL)],
         ]);
@@ -52,7 +62,10 @@ final class MarketingPlanController extends Controller
 
     public function activate(Request $request, Customer $customer): RedirectResponse
     {
-        return $this->change($request, $customer, 'activate');
+        return $this->change($request, $customer, 'activate', [
+            'approve_automatic' => ['sometimes', 'boolean'],
+            'approve_pause' => ['sometimes', 'boolean'],
+        ]);
     }
 
     public function pause(Request $request, Customer $customer): RedirectResponse

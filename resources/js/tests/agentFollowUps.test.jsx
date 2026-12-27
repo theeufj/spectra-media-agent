@@ -74,6 +74,20 @@ describe('Marketing Manager follow-ups', () => {
         expect(post).not.toHaveBeenCalled();
     });
 
+    it('labels automatic work, explains skipped tasks and only offers manual approval for the latter', () => {
+        const priorities = [
+            { ...tag, follow_up: { ...tag.follow_up, status: 'completed', automatic: true } },
+            { ...draft, follow_up: { ...draft.follow_up, reason: 'Automatic task limit reached.' } },
+        ];
+        render(<FollowUps business={business} client={null} workspaceUrl="/plan" brief={{ ...brief, via_mcp: false, priorities }} />);
+        expect(screen.getByText('Automatically assigned by your marketing plan')).toBeVisible();
+        expect(screen.getByText('Automatic task limit reached.')).toBeVisible();
+        expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+        fireEvent.click(check(/Test headlines/));
+        fireEvent.click(submit());
+        expect(post).toHaveBeenCalledExactlyOnceWith('/review/study', { selections: ['copy-v1'] }, expect.any(Object));
+    });
+
     it('refreshes in-progress plan checks and collapses the list when every report is current', () => {
         const plan = status => <FollowUps business={business} client={null} workspaceUrl="/plan" brief={{
             ...brief, tasks: [{ ...tracking, status, task: 'Check the page.' }], priorities: [],
