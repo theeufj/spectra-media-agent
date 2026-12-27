@@ -388,6 +388,33 @@ describe('inviting a business', () => {
         });
     });
 
+    it('tracks only chosen clients and links to the next agent without counting a pending invitation', () => {
+        const client = { ...business, agent_invite_only: true, users_count: 1, active_count: 1 };
+        const clients = [client, { ...client, uuid: 'two', name: 'Sample shop' }, { ...client, uuid: 'three', name: 'New client' }];
+        const { rerender } = render(<Operations businesses={clients} />);
+        expect(screen.getByText('0 of 5 clients onboarded')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Track client City Cycles' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.pilot/one', { track: true });
+
+        const agents = [{ uuid: 'seo', name: 'SEO Auditor', status: 'reported' }, { uuid: 'conversion', name: 'Conversion Manager', status: 'setup' }];
+        rerender(<Operations businesses={clients} pilot={{
+            one: { owner: 'accepted', agents },
+            three: { owner: 'invited', agents },
+        }} />);
+        expect(screen.getByText('1 of 5 clients onboarded')).toBeInTheDocument();
+        expect(screen.getByText('Owner verified · 2 assigned · 1 set up · 1 reporting')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Weekly review for City Cycles' })).toHaveAttribute('href', '/admin.agents.weekly-review/one');
+        expect(screen.queryByRole('link', { name: 'Weekly review for Sample shop' })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: /Ask the owner to connect sources · Conversion Manager/ }))
+            .toHaveAttribute('href', '/admin.agents.show/one#hire-conversion');
+        expect(screen.getByRole('link', { name: /Follow up on the owner invitation/ })).toHaveAttribute('href', '/admin.agents.show/three');
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Sample' } });
+        expect(screen.getByText('1 of 5 clients onboarded')).toBeInTheDocument();
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Stop tracking City Cycles' }));
+        expect(post).toHaveBeenLastCalledWith('/admin.agents.pilot/one', { track: false });
+    });
+
     it('shows the invitation before manual setup and clears it when cancelled', () => {
         render(<Operations businesses={[{ ...business, users_count: 0, active_count: 0, pending_count: 2, website: null, agent_invite_only: true }]} roles={roles} />);
         expect(screen.getByText('Awaiting business setup')).toBeInTheDocument();
@@ -962,6 +989,32 @@ describe('owner imports', () => {
         expect(post).toHaveBeenLastCalledWith('/agents.ads.start/one,microsoft_ads', {
             consent: true, insights: true, insightIds: expanded.insightIds,
         }, expect.anything());
+    });
+
+    it('only opts the selected Paid Media Manager into campaign review on a saved direct Google Ads connection', () => {
+        const ad = source('google_ads', 'Google Ads', {
+            connected: true, current: true, connection: 'grant', directAvailable: true, direct: true, resource: 'Store',
+            agents: ['Paid Media Manager'], recipientIds: ['paid'], campaignReviewer: 'paid',
+        });
+        const { rerender } = render(<Workspace {...props} tools={[ad]} />);
+        click('Manage tool access');
+        const checkbox = () => screen.getByRole('checkbox', { name: /Include campaign review/ });
+        expect(checkbox()).not.toBeChecked();
+        fireEvent.click(checkbox());
+        expect(post).not.toHaveBeenCalled();
+        click('Share Google Ads with agents');
+        expect(post).toHaveBeenLastCalledWith('/agents.tools.authorize/one,google_ads', {
+            connection: 'grant', consent: true, recipientIds: ['paid'], campaignReviewFor: 'paid',
+        }, expect.anything());
+        rerender(<Workspace {...props} tools={[{ ...ad, connection: 'approved', campaignReview: true }]} />);
+        expect(checkbox()).toBeChecked();
+        fireEvent.click(checkbox());
+        click('Share Google Ads with agents');
+        expect(post).toHaveBeenLastCalledWith('/agents.tools.authorize/one,google_ads', {
+            connection: 'approved', consent: true, recipientIds: ['paid'],
+        }, expect.anything());
+        rerender(<Workspace {...props} tools={[{ ...ad, direct: false }]} />);
+        expect(screen.queryByRole('checkbox', { name: /Include campaign review/ })).not.toBeInTheDocument();
     });
 
     it('shows the ad sign-in error even if another source is already connected', () => {

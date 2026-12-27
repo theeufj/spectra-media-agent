@@ -16,7 +16,9 @@ const review = {
     created_at: '2026-12-27T01:00:00Z', expires_at: '2026-12-27T01:15:00Z',
     preview: { 'Current title': 'Services', 'New title': 'Bicycle repairs' },
 };
-const page = (props = {}) => <Execution business={business} channels={channels} previewUrl="/preview" workspaceUrl="/workspace" history={[]} {...props} />;
+const page = (props = {}) => <Execution business={business} channels={channels} previewUrl="/preview" draftsUrl="/drafts" workspaceUrl="/workspace" history={[]} {...props} />;
+const json = (body, status = 200) => new globalThis.Response(JSON.stringify({ checked_at: review.created_at, ...body }), { status });
+const drafts = { drafts: [{ id: 'd123', subject: 'Bike repairs', count: 17 }], limit: 25, more: false };
 const button = (name) => screen.getByRole('button', { name });
 const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const select = (channel) => change(/^Destination/, channel);
@@ -40,14 +42,16 @@ describe('Owner live actions', () => {
         }
     });
 
-    it('clears previous channel fields and previews only the final destination without approval', () => {
+    it('clears previous channel fields and previews only the final destination without approval', async () => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(drafts));
         render(page());
         change(/^Campaign change/, 'ENABLED');
         change(/^Maximum acceptable/, '20');
         select('facebook');
         change('Post text', 'New opening hours');
         select('mailchimp');
-        change('Mailchimp campaign ID', 'draft');
+        await screen.findByText(/Bike repairs · 17/);
+        change(/^Mailchimp draft/, 'd123');
         select('google_ads');
         expect(screen.getByLabelText(/^Campaign change/)).toHaveValue('');
         expect(screen.queryByLabelText(/^Maximum acceptable/)).toBeNull();
@@ -59,6 +63,54 @@ describe('Owner live actions', () => {
         expect(router.post).toHaveBeenCalledExactlyOnceWith('/preview', {
             channel: 'wordpress', input: { title: 'Bike repairs' }, task: null,
         }, expect.anything());
+    });
+
+    it('shows bound Mailchimp drafts and only previews an explicit selection', async () => {
+        const get = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(json({ ...drafts, more: true }))
+            .mockResolvedValueOnce(json({ ...drafts, drafts: [] }))
+            .mockResolvedValueOnce(json(drafts));
+        render(page());
+        select('mailchimp');
+        await screen.findByText(/Bike repairs · 17/);
+        expect(get).toHaveBeenCalledWith('/drafts?page=1', expect.objectContaining({ cache: 'no-store' }));
+        expect(button('Preview only')).toBeDisabled();
+        change(/^Mailchimp draft/, 'd123');
+        expect(button('Preview only')).toBeEnabled();
+        fireEvent.click(button('Older drafts'));
+        await screen.findByText(/No matching drafts/);
+        expect(get).toHaveBeenCalledWith('/drafts?page=2', expect.anything());
+        expect(button('Preview only')).toBeDisabled();
+        fireEvent.click(button('Newer drafts'));
+        await screen.findByText(/Bike repairs · 17/);
+        expect(button('Preview only')).toBeDisabled();
+        change(/^Mailchimp draft/, 'd123');
+        expect(router.post).not.toHaveBeenCalled();
+        fireEvent.click(button('Preview only'));
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/preview', {
+            channel: 'mailchimp', input: { campaign_id: 'd123' }, task: null,
+        }, expect.anything());
+    });
+
+    it('reads delivery and engagement only when requested and drops old figures on errors', async () => {
+        const get = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(json({ status: 'sending', sent: 5, count: 17 }))
+            .mockResolvedValueOnce(json({ status: 'sent', sent: 17, hard: 1, soft: 0, clicks: 7, unsubscribed: 1, complaints: 0 }))
+            .mockResolvedValueOnce(json({ message: 'private provider text' }, 404));
+        render(page({ history: [{ ...review, status: 'succeeded', channel: 'mailchimp', label: channels.mailchimp, resultsUrl: '/receipt' }] }));
+        expect(get).not.toHaveBeenCalled();
+        fireEvent.click(button('Check email results'));
+        await screen.findByText(/5 of 17 sent/);
+        fireEvent.click(button('Refresh email results'));
+        await screen.findByText('Unique clickers');
+        expect(screen.getByText('7')).toBeInTheDocument();
+        expect(screen.getByText('Not tracked')).toBeInTheDocument();
+        fireEvent.click(button('Refresh email results'));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Could not read Mailchimp');
+        expect(screen.queryByText('Unique clickers')).toBeNull();
+        expect(screen.queryByText('private provider text')).toBeNull();
+        expect(get.mock.calls.every(([url, init]) => url === '/receipt' && !init.method)).toBe(true);
+        expect(router.post).not.toHaveBeenCalled();
     });
 
     it('links a recommendation to the preview and offers only destinations supplied for that task', () => {

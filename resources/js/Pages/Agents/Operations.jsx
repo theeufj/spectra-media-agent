@@ -64,7 +64,93 @@ function InviteBusiness({ roles, onCancel, onManual }) {
     );
 }
 
-export default function Operations({ businesses, exceptions = [], roles = [] }) {
+function TrackClient({ business, tracked }) {
+    const { post, processing } = useForm({ track: !tracked });
+    return <button type="button" disabled={processing}
+        aria-label={(tracked ? 'Stop tracking ' : 'Track client ') + business.name}
+        className="mx-5 mb-4 shrink-0 rounded-lg border border-stone-300 px-3 py-2 text-sm font-medium hover:bg-stone-50 disabled:opacity-60 sm:mb-0"
+        onClick={() => post(route('admin.agents.pilot', business.uuid), { preserveScroll: true })}>
+        {tracked ? 'Stop tracking' : 'Track client'}
+    </button>;
+}
+
+const ownerStages = { accepted: 'Owner verified', missing: 'No owner', expired: 'Invitation expired', invited: 'Owner invited' };
+
+const onboardingSteps = {
+    retry: 'Check the last run and retry',
+    waiting_for_data: 'Review missing data',
+    awaiting_approval: 'Follow up with the owner for approval',
+    blocked: 'Check action permissions',
+    setup: 'Ask the owner to connect sources',
+    run: 'Start the first report',
+    paused: 'Review paused assignment',
+    queued: 'Check queued report',
+    running: 'Check report in progress',
+    reported: 'View report',
+};
+
+function nextStep(business, { owner, agents }) {
+    if (owner === 'expired') return ['Resend the expired invitation in Business access'];
+    if (owner === 'missing') return ['Invite an owner in Business access'];
+    if (owner !== 'accepted') return ['Follow up on the owner invitation'];
+    if (!business.website) return ['Ask the owner to finish website setup'];
+    if (!agents.length) return ['Assign the first agent'];
+    for (const [status, step] of Object.entries(onboardingSteps)) {
+        const agent = agents.find(candidate => candidate.status === status);
+        if (agent) return [step + ' · ' + agent.name, agent.uuid];
+    }
+    return ['Review assignments'];
+}
+
+function ClientOnboarding({ businesses, pilot }) {
+    const target = 5;
+    const clients = businesses.filter(business => pilot[business.uuid]).map(business => {
+        const { owner, agents } = pilot[business.uuid];
+        const ready = agents.filter(agent => !['setup', 'paused', 'blocked'].includes(agent.status)).length;
+        const reported = agents.filter(agent => agent.status === 'reported').length;
+        const onboarded = owner === 'accepted' && !!business.website && reported > 0;
+        const [step, hire] = nextStep(business, pilot[business.uuid]);
+        return { business, agents, ready, reported, onboarded, step, hire, owner };
+    }).sort((a, b) => Number(a.onboarded) - Number(b.onboarded));
+    const total = clients.filter(client => client.onboarded).length;
+
+    return <section className="mt-8 overflow-hidden rounded-2xl border border-stone-200 bg-white">
+        <div className="p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">Client onboarding</h2>
+                <span className="font-semibold text-emerald-800">{total} of {target} clients onboarded</span>
+            </div>
+            <div role="progressbar" aria-label="Client onboarding goal" aria-valuenow={Math.min(target, total)}
+                aria-valuemin={0} aria-valuemax={target} className="my-3 h-2 overflow-hidden rounded-full bg-stone-100">
+                <div className="h-full rounded-full bg-emerald-600" style={{ width: Math.min(100, total * 100 / target) + '%' }} />
+            </div>
+            <p className="text-sm leading-6 text-slate-600">
+                Choose <strong>Track client</strong> below for each new business. A client counts when a verified owner has set up the website and at least one active agent has a usable report from its current sources. Tracking never changes access or sends email.
+            </p>
+        </div>
+        {clients.map(({ business, agents, ready, reported, onboarded, step, hire, owner }) => (
+            <div key={business.uuid} className="flex flex-wrap items-center gap-4 border-t border-stone-200 p-5 text-sm sm:px-6">
+                <Link href={route('admin.agents.show', business.uuid) + (hire ? '#hire-' + hire : '')}
+                    className="group flex min-w-0 flex-1 basis-96 flex-wrap items-center gap-3">
+                    <div className="mr-auto min-w-0 flex-1 basis-72">
+                        <h3 className="break-words text-base font-semibold">{business.name}</h3>
+                        <p className="mt-1 text-slate-600">
+                            {ownerStages[owner]} · {agents.length} assigned · {ready} set up · {reported} reporting
+                        </p>
+                    </div>
+                    {onboarded && <span className="rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-800">Onboarded</span>}
+                    <span className="flex items-center gap-2 font-semibold text-brand-dark group-hover:underline">{step} <ArrowRightIcon className="h-4 w-4 shrink-0" /></span>
+                </Link>
+                <Link href={route('admin.agents.weekly-review', business.uuid)}
+                    className="rounded-lg border border-stone-300 px-3 py-2 font-medium hover:bg-stone-50">
+                    Weekly review <span className="sr-only">for {business.name}</span>
+                </Link>
+            </div>
+        ))}
+    </section>;
+}
+
+export default function Operations({ businesses, exceptions = [], roles = [], pilot = {} }) {
     const [creating, setCreating] = useState(businesses.length ? null : 'invite');
     const [search, setSearch] = useState('');
     const { data, setData, post, processing, errors } = useForm({
@@ -103,6 +189,7 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
                     <button type="button" onClick={() => setCreating('invite')}>Back to invitation</button>
                 </div>
             </form>}
+            {businesses.some(business => business.agent_invite_only) && <ClientOnboarding businesses={businesses} pilot={pilot} />}
             {exceptions.length > 0 && <Exceptions exceptions={exceptions} />}
             {businesses.length > 0 && <>
                 <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
@@ -113,17 +200,20 @@ export default function Operations({ businesses, exceptions = [], roles = [] }) 
                 <div className="mt-4 divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
                     {!matches.length && <p className="p-5">No matching businesses.</p>}
                     {matches.map((business) => (
-                        <Link key={business.uuid} href={route('admin.agents.show', business.uuid)}
-                            className="flex flex-wrap items-center gap-4 rounded-xl p-5 hover:bg-stone-50">
-                            <div className="mr-auto min-w-0 flex-1 basis-60">
-                                <h3 className="break-words font-semibold">{business.name}</h3>
-                                <p className="mt-1 truncate text-sm text-slate-600">{business.website || (business.agent_invite_only ? 'Awaiting business setup' : '')}</p>
-                            </div>
-                            <span className="text-sm text-slate-600">{business.users_count} {business.users_count === 1 ? 'member' : 'members'}</span>
-                            <span className="rounded-full bg-stone-100 px-3 py-1.5 text-sm font-medium">{business.active_count} active</span>
-                            {business.pending_count > 0 && <span className="text-sm font-medium text-amber-800">{business.pending_count} awaiting setup</span>}
-                            <ArrowRightIcon className="h-5 w-5 text-brand-dark" />
-                        </Link>
+                        <div key={business.uuid} className="sm:flex sm:items-center">
+                            <Link href={route('admin.agents.show', business.uuid)}
+                                className="flex min-w-0 flex-1 flex-wrap items-center gap-4 rounded-xl p-5 hover:bg-stone-50">
+                                <div className="mr-auto min-w-0 flex-1 basis-60">
+                                    <h3 className="break-words font-semibold">{business.name}</h3>
+                                    <p className="mt-1 truncate text-sm text-slate-600">{business.website || (business.agent_invite_only ? 'Awaiting business setup' : '')}</p>
+                                </div>
+                                <span className="text-sm text-slate-600">{business.users_count} {business.users_count === 1 ? 'member' : 'members'}</span>
+                                <span className="rounded-full bg-stone-100 px-3 py-1.5 text-sm font-medium">{business.active_count} active</span>
+                                {business.pending_count > 0 && <span className="text-sm font-medium text-amber-800">{business.pending_count} awaiting setup</span>}
+                                <ArrowRightIcon className="h-5 w-5 text-brand-dark" />
+                            </Link>
+                            {business.agent_invite_only && <TrackClient key={!!pilot[business.uuid]} business={business} tracked={!!pilot[business.uuid]} />}
+                        </div>
                     ))}
                 </div>
             </>}

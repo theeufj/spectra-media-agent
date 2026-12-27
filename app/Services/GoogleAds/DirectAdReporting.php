@@ -13,11 +13,17 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
-/** Only the owner's bearer token and two fixed read queries. Never build an MCC client here. */
+/** Only the owner's bearer token and fixed read queries. Never build an MCC client here. */
 final class DirectAdReporting
 {
     private const ACCOUNT_QUERY = 'SELECT customer.id, customer.descriptive_name, customer.manager, '
         .'customer.test_account, customer.status FROM customer LIMIT 1';
+
+    private const CAMPAIGN_QUERY = 'SELECT customer.id, customer.status, customer.test_account, customer.manager, '
+        .'customer.time_zone, customer.currency_code, campaign.id, campaign.status, '
+        .'metrics.cost_micros, metrics.clicks, metrics.conversions FROM campaign '
+        ."WHERE campaign.status IN ('ENABLED', 'PAUSED') AND segments.date DURING LAST_7_DAYS "
+        .'ORDER BY metrics.cost_micros DESC, campaign.id ASC LIMIT 5';
 
     /** @return list<array{id: string, name: string}> */
     public function discover(#[\SensitiveParameter] string $accessToken): array
@@ -78,11 +84,7 @@ final class DirectAdReporting
     public function export(Customer $business, AgentToolGrant $grant, #[\SensitiveParameter] string $accessToken): string
     {
         try {
-            $id = $grant->resource_id;
-            if ($grant->tool !== 'google_ads' || ! $business->id || $business->id !== $grant->customer_id
-                || ($grant->credentials['direct'] ?? null) !== true || ! preg_match('/^[0-9]{10}$/D', $id)) {
-                throw new WorkUnavailable('google_ads_access', 'Review the selected Google Ads account.');
-            }
+            $id = $this->account($business, $grant);
             $requestedAt = CarbonImmutable::now();
             $response = $this->client(Http::acceptJson(), $accessToken)
                 ->post('customers/'.$id.'/googleAds:search', ['query' => DailyAccountReport::DIRECT_QUERY]);
@@ -111,6 +113,76 @@ final class DirectAdReporting
         } catch (\Throwable) {
             // Never expose request headers, account identifiers or provider responses to a report.
             throw new WorkUnavailable('google_ads_unavailable', 'Google Ads could not return a complete report. Check account access and try again.');
+        }
+    }
+
+    private function account(Customer $business, AgentToolGrant $grant): string
+    {
+        $id = $grant->resource_id;
+        if ($grant->tool !== 'google_ads' || ! $business->id || $business->id !== $grant->customer_id
+            || ($grant->credentials['direct'] ?? null) !== true || ! preg_match('/^[0-9]{10}$/D', $id)) {
+            throw new WorkUnavailable('google_ads_access', 'Review the selected Google Ads account.');
+        }
+
+        return $id;
+    }
+
+    /** Return only validated, anonymous findings. No names, resource paths or campaign IDs leave this reader. */
+    public function campaignReview(Customer $business, AgentToolGrant $grant, #[\SensitiveParameter] string $accessToken): array
+    {
+        try {
+            $id = $this->account($business, $grant);
+            if (blank($grant->credentials['campaign_review_for'] ?? null)) {
+                throw new \UnexpectedValueException;
+            }
+            $requestedAt = CarbonImmutable::now();
+            $response = $this->client(Http::acceptJson(), $accessToken)
+                ->post('customers/'.$id.'/googleAds:search', ['query' => self::CAMPAIGN_QUERY]);
+            $rows = $this->results($response);
+            if (count($rows) > 5) {
+                throw new \UnexpectedValueException;
+            }
+            $seen = $findings = [];
+            $timezone = null;
+            $currency = $business->currency_code ? $business->billingCurrency() : null;
+            $previous = PHP_INT_MAX;
+            foreach ($rows as $row) {
+                $account = $row['customer'] ?? [];
+                $campaign = $row['campaign'] ?? [];
+                $metrics = $row['metrics'] ?? [];
+                $campaignId = $campaign['id'] ?? null;
+                $code = $account['currencyCode'] ?? null;
+                $zone = $account['timeZone'] ?? null;
+                $cost = $metrics['costMicros'] ?? null;
+                $clicks = $metrics['clicks'] ?? null;
+                $conversions = $metrics['conversions'] ?? null;
+                if (! $this->advertiser($account, $id) || ! is_string($campaignId) || ! preg_match('/^[1-9][0-9]{0,18}$/D', $campaignId)
+                    || isset($seen[$campaignId]) || ! in_array($campaign['status'] ?? null, ['ENABLED', 'PAUSED'], true)
+                    || ! is_string($code) || ! preg_match('/^[A-Z]{3}$/D', $code) || ($currency && $currency !== $code)
+                    || ! in_array($zone, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true) || ($timezone && $timezone !== $zone)
+                    || ! $this->unsignedInteger($cost) || $cost >= 999_999_999_995_000 || $cost > $previous
+                    || ! $this->unsignedInteger($clicks) || $clicks > 999_999_999
+                    || (! is_int($conversions) && ! is_float($conversions)) || ! is_finite($conversions) || $conversions < 0 || $conversions >= 999_999_999.995) {
+                    throw new \UnexpectedValueException;
+                }
+                $timezone = $zone;
+                $currency = $code;
+                $seen[$campaignId] = true;
+                $previous = (int) $cost;
+                $today = $requestedAt->setTimezone($zone)->startOfDay();
+                if (! $today->isToday()) {
+                    throw new \UnexpectedValueException;
+                }
+                $period = $today->subWeek()->toDateString().' to '.$today->subDay()->toDateString().' ('.$zone.')';
+                $findings[] = CampaignReview::finding(count($seen), $period, $code, $campaign['status'] === 'PAUSED',
+                    (int) $cost, (int) $clicks, $conversions);
+            }
+
+            return $findings ?: [['severity' => 'info', 'title' => 'Google Ads campaign review',
+                'detail' => 'No enabled or paused campaign rows were returned for the last seven completed days.',
+                'recommendation' => 'Check campaign filters and dates in Google Ads before making changes.']];
+        } catch (\Throwable) {
+            throw new WorkUnavailable('google_campaigns_data', 'Google Ads campaign results could not be verified.');
         }
     }
 

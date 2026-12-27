@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, Link, useForm, usePoll } from '@inertiajs/react';
 import { ArrowLeftIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { BUTTON, Errors, LINK } from '@/Components/CreativeStudio/StudioControls';
+import { fetchJson } from '@/utils/http';
 
 const BOX = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7';
 const LABEL = 'block space-y-2 font-semibold text-slate-800';
@@ -12,7 +13,7 @@ const PROMPTS = {
     google_ads: 'Only the selected campaign status can change. Enabling it can start spending immediately at its existing budget.',
     wordpress: 'Enter only the fields you want to change on the published page. The theme controls where the excerpt appears.',
     facebook: 'The text will appear publicly on the selected Facebook Page. Use plain text without links.',
-    mailchimp: 'Enter an existing regular Mailchimp draft ID. Sending reaches the approved subscribed audience immediately and cannot be undone.',
+    mailchimp: 'Choose an unscheduled regular draft for your full subscribed audience. Preview checks the draft and recipients. Sending needs separate approval and cannot be undone.',
 };
 const ACTIONS = { google_ads: 'Apply campaign change', wordpress: 'Update published page', facebook: 'Publish post', mailchimp: 'Send email' };
 const STATUS = {
@@ -54,7 +55,89 @@ function DraftOptions({ context, channel, input, choose }) {
     </div>;
 }
 
-function Preview({ channels, previewUrl, context }) {
+// Keep Mailchimp reads local to this view, outside browser history and the approval form.
+function useMailchimp(url, version) {
+    const [result, setResult] = useState({});
+    useEffect(() => {
+        if (!url) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        fetchJson(url, { signal, cache: 'no-store' }).then(data => {
+            if (!data?.checked_at) throw new Error();
+            if (!signal.aborted) setResult({ url, version, data });
+        }).catch(error => {
+            if (signal.aborted) return;
+            const message = error.status === 422 ? error.body?.message : error.status === 429
+                ? 'Please wait a minute before checking Mailchimp again.'
+                : 'Could not read Mailchimp. Check your sign-in, agent assignment and connection.';
+            setResult({ url, version, error: message });
+        });
+        return () => controller.abort();
+    }, [url, version]);
+    return url === result.url && version === result.version ? result : { loading: !!url };
+}
+
+function MailchimpDrafts({ url, value, choose }) {
+    const [page, setPage] = useState(1);
+    const [version, setVersion] = useState(0);
+    const { loading, data, error } = useMailchimp(url && (url + '?page=' + page), version);
+    const load = next => {
+        choose('');
+        setPage(next);
+        setVersion(version + 1);
+    };
+    return <div className="space-y-3">
+        {loading && <p role="status">Finding Mailchimp drafts…</p>}
+        {error && <p role="alert" className="text-amber-900">{error}</p>}
+        {data && (data.drafts.length ?
+            <label className={LABEL}>Mailchimp draft
+                <select className={FIELD} value={value || ''} required onChange={event => choose(event.target.value)}>
+                    <option value="">Select a draft</option>
+                    {data.drafts.map(draft => <option key={draft.id} value={draft.id}>
+                        {draft.subject} · {draft.count} subscribed · #{draft.id}
+                    </option>)}
+                </select>
+            </label> :
+            <p role="status">No matching drafts on this page. Save a regular email in Mailchimp for the entire connected audience of up to {data.limit} subscribers.</p>)}
+        {!loading && <div className="flex flex-wrap items-center gap-4 text-sm">
+            {page > 1 && <button type="button" className={LINK} onClick={() => load(page - 1)}>Newer drafts</button>}
+            {data?.more && <button type="button" className={LINK} onClick={() => load(page + 1)}>Older drafts</button>}
+            <button type="button" className={LINK} onClick={() => load(1)}>Refresh drafts</button>
+        </div>}
+    </div>;
+}
+
+function MailchimpResults({ url }) {
+    const [version, setVersion] = useState(0);
+    const { loading, data, error } = useMailchimp(version ? url : null, version);
+    return <section className="space-y-3 rounded-xl bg-stone-50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-semibold">Mailchimp results</h4>
+            <button type="button" className={LINK} disabled={loading} onClick={() => setVersion(version + 1)}>
+                {loading ? 'Checking results…' : version ? 'Refresh email results' : 'Check email results'}
+            </button>
+        </div>
+        {error && <p role="alert" className="text-amber-900">{error}</p>}
+        {data && <div role="status" className="space-y-3">
+            <p className="text-sm text-slate-600">Checked {date(data.checked_at)}</p>
+            {data.status === 'sending' ? <p>Mailchimp is still sending. {data.sent} of {data.count} sent. Check again later.</p> : <>
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {Object.entries({
+                        Sent: data.sent, 'Hard bounces': data.hard, 'Soft bounces': data.soft,
+                        'Unique opens': data.opens, 'Unique clickers': data.clicks,
+                        Unsubscribes: data.unsubscribed, Complaints: data.complaints,
+                    }).map(([label, count]) => <div key={label}>
+                        <dt className="text-sm text-slate-600">{label}</dt>
+                        <dd className="font-semibold">{count ?? 'Not tracked'}</dd>
+                    </div>)}
+                </dl>
+                <p className="text-sm text-slate-600">Mailchimp totals can change. Sent counts do not confirm inbox delivery. Privacy features can affect recorded opens.</p>
+            </>}
+        </div>}
+    </section>;
+}
+
+function Preview({ channels, previewUrl, draftsUrl, context }) {
     const [channel, select] = useState(Object.keys(channels)[0]);
     const form = useForm({ input: {} });
     const { input } = form.data;
@@ -64,7 +147,7 @@ function Preview({ channels, previewUrl, context }) {
     });
     const submit = event => {
         event.preventDefault();
-        if (form.processing) return;
+        if (form.processing || (channel === 'mailchimp' && !input.campaign_id)) return;
         const values = Object.fromEntries(Object.entries(input).filter(([, v]) => v.trim() !== ''));
         form.transform(() => ({ channel, input: values, task: context?.uuid ?? null }));
         form.post(previewUrl, {
@@ -107,9 +190,8 @@ function Preview({ channels, previewUrl, context }) {
             {channel === 'facebook' && <label className={LABEL}>Post text
                 <textarea rows={5} className={FIELD} required maxLength={2000} {...field('message')} />
             </label>}
-            {channel === 'mailchimp' && <label className={LABEL}>Mailchimp campaign ID
-                <input className={FIELD} required maxLength={32} {...field('campaign_id')} />
-            </label>}
+            {channel === 'mailchimp' && <MailchimpDrafts url={draftsUrl} value={input.campaign_id}
+                choose={id => form.setData('input', { campaign_id: id })} />}
             {channel === 'wordpress' && <>
                 <label className={LABEL}>New page title
                     <input className={FIELD} required={!input.excerpt} maxLength={160} {...field('title')} />
@@ -120,7 +202,7 @@ function Preview({ channels, previewUrl, context }) {
             </>}
         </fieldset>
         <Errors errors={form.errors} />
-        <button className={BUTTON} disabled={form.processing} type="submit">{form.processing ? 'Checking destination…' : 'Preview only'}</button>
+        <button className={BUTTON} disabled={form.processing || (channel === 'mailchimp' && !input.campaign_id)} type="submit">{form.processing ? 'Checking destination…' : 'Preview only'}</button>
     </form>;
 }
 
@@ -135,7 +217,7 @@ function Operation({ item }) {
     return <article tabIndex={-1} id={'review-' + item.uuid} className={BOX + ' scroll-mt-8 space-y-4'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-lg font-semibold">{item.label}</h3>
-            <p className={'text-sm font-semibold ' + (item.status === 'succeeded' ? 'text-emerald-800' : 'text-amber-900')}>{STATUS[item.status]}</p>
+            <p className={'text-sm font-semibold ' + (item.status === 'succeeded' ? 'text-emerald-800' : 'text-amber-900')}>{item.resultsUrl ? 'Send accepted' : STATUS[item.status]}</p>
         </div>
         <p className="text-sm text-slate-600">{date(item.created_at)}{item.linked && ' · Linked to an investigation'}</p>
         <details open={review}>
@@ -146,7 +228,11 @@ function Operation({ item }) {
                     <dd dir="auto" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words">{value}</dd>
                 </div>)}</dl>
         </details>
-        {item.receipt && <div className="break-words"><p>{item.receipt.summary}</p><p className="text-sm text-slate-600">{item.receipt.reference}</p></div>}
+        {item.receipt && <div className="break-words">
+            {item.resultsUrl && <h4 className="font-semibold">At send time</h4>}
+            <p>{item.receipt.summary}</p><p className="text-sm text-slate-600">{item.receipt.reference}</p>
+        </div>}
+        {item.resultsUrl && <MailchimpResults url={item.resultsUrl} />}
         {review && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="mb-3 text-sm">Approval expires {date(item.expires_at)}. Confirm the exact destination, content, permissions and impact above.</p>
             <label className="flex cursor-pointer items-start gap-3 font-semibold">
@@ -163,7 +249,7 @@ function Operation({ item }) {
     </article>;
 }
 
-export default function Execution({ business, channels, context, previewUrl, workspaceUrl, history }) {
+export default function Execution({ business, channels, context, previewUrl, draftsUrl, workspaceUrl, history }) {
     return <AgentLayout businessUuid={business.uuid}>
         <Head title={'Live actions · ' + business.name} />
         <div className="mx-auto max-w-3xl space-y-6 break-words">
@@ -183,7 +269,7 @@ export default function Execution({ business, channels, context, previewUrl, wor
                     : 'After approval, the original AI connection can read this action’s channel and status.'}</p>
             </div>}
             {history.some(item => ['running','queued'].includes(item.status)) && <Updates />}
-            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid])} channels={channels} previewUrl={previewUrl} context={context} />
+            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid])} channels={channels} previewUrl={previewUrl} draftsUrl={draftsUrl} context={context} />
                 : <p>No eligible destination is connected. Contact SiteToSpend to set up a verified destination.</p>}
             <h2 className="text-2xl font-semibold">Your reviews and results</h2>
             {!history.length && <p className="text-slate-600">Preview a change to see its full details here.</p>}

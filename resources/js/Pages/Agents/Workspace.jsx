@@ -10,6 +10,7 @@ import {
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
 import { Citation } from '@/Components/Agents/KnowledgeSources';
+import OwnerReviews from '@/Components/Agents/OwnerReviews';
 import AssignmentForm from './AssignmentForm';
 import DataSources from './DataSources';
 import AgentAccess from './AgentAccess';
@@ -226,7 +227,7 @@ function StaffTime({ business, item, enabled }) {
 }
 
 function Request({ item, timezone, canApprove, busy, post, inspecting }) {
-    if (item.status === 'awaiting_approval') return <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+    if (item.status === 'awaiting_approval') return <section id={'request-' + item.uuid} tabIndex={-1} className="scroll-mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5">
         <h3 className="font-semibold">{TITLES[item.action]} needs business approval</h3>
         {item.period && <p className="mt-2 text-sm font-semibold">{version(item)}</p>}
         <p className="mt-2 break-all text-sm">{item.target}</p>
@@ -396,11 +397,12 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, contentUrl, executionUrl, connectionsUrl, ownerWorkspaceUrl, manager }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, contentUrl, executionUrl, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
         if (operator && enabled && sourceToken) return 'sources';
+        if (business.website && !choices && !Object.keys(errors).length && hires.some(hire => window.location.hash === '#hire-' + hire.uuid)) return 'work';
         if (showTools && (!business.website || choices || !tools.some((tool) => tool.current)
             || !hires.some((hire) => hire.status === 'active') || hires.some((hire) => hire.status === 'pending')
             || errors.google_access || errors.hubspot_access || errors.ads_access || errors.recipientIds || errors.connection || errors.insights
@@ -464,6 +466,9 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-brand-darker">{operator ? 'Manage workspace' : 'Your agent workspace'}</p>
                     <h1 className="mt-2 break-words text-4xl font-semibold tracking-tight">{showTools && !business.website ? 'Welcome to SiteToSpend' : business.name}</h1>
+                    {weeklyReviewUrl && <Link href={weeklyReviewUrl} className="mt-3 inline-flex min-h-9 items-center gap-2 text-sm font-semibold text-brand-darker hover:underline">
+                        <ChartBarIcon className="h-4 w-4" aria-hidden="true" />Weekly review<ChevronRightIcon className="h-3 w-3" aria-hidden="true" />
+                    </Link>}
                     <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
                 </div>
                 {!operator && enabled && canApprove && <div className="flex flex-wrap gap-2">
@@ -494,6 +499,12 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
             </header>
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
+            {ownerReviews && !operator && enabled && canApprove && business.website && !choices && <OwnerReviews
+                counts={ownerReviews} hires={active} investigations={investigations} contentUrl={contentUrl} executionUrl={executionUrl}
+                onRequest={(hire, work) => {
+                    flushSync(() => pick(hire));
+                    reveal(document.getElementById('request-' + work));
+                }} />}
             {showTools && (view === 'tools' || !business.website) ? <div className="mx-auto max-w-3xl">
                 <AgentAccess key={business.uuid} tools={tools} choices={choices}
                     googleGroupAvailable={googleGroupAvailable} hires={active} business={business} studioUrl={studioUrl} onDone={hires.length ? () => setView('work') : null} />

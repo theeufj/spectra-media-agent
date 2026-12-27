@@ -33,6 +33,7 @@ final class ToolReport
         $adSources = array_intersect_key(['google_ads' => 'Google Ads', 'microsoft_ads' => 'Microsoft Advertising'], $grants);
         $bothAccounts = count($adSources) === 2;
         $inactive = [];
+        $reviewGrant = null;
         $spendRole = in_array($hire->role, ['reporting_analyst', 'paid_media_manager'], true);
         $hasSpend = $hasClarity = false;
         // Read the role's primary source first on a cold cache. Preserve the
@@ -137,6 +138,9 @@ final class ToolReport
                             $inputs['performance_csv'] = $csv;
                             $inputs['performance_source'] = $tool;
                         }
+                        if (DirectAdAccess::canReviewCampaigns($hire, $grant)) {
+                            $reviewGrant = $grant;
+                        }
                         $hasSpend = true;
                         break;
                     case 'performance':
@@ -226,6 +230,19 @@ final class ToolReport
         if ($priority) {
             array_unshift($findings, $priority);
         }
+        // Account imports take priority. Partial campaign data never invalidates proven totals.
+        if ($reviewGrant) {
+            try {
+                if ($item->started_at && self::outOfTime($hire->role, 'google_campaigns', now()->diffInSeconds($item->started_at, absolute: true))) {
+                    throw new WorkUnavailable('deferred', 'Campaign review deferred.');
+                }
+                array_push($findings, ...$this->directAds->campaignReview($business, $hire, $reviewGrant));
+            } catch (WorkUnavailable $e) {
+                $findings[] = ['severity' => 'warning', 'title' => 'Import deferred · Google Ads campaign review unavailable',
+                    'detail' => $e->issueCode === 'deferred' ? 'Earlier imports took longer than expected.' : 'Campaign results could not be verified. Account totals are shown separately.',
+                    'recommendation' => 'Refresh Google Ads to retry before making campaign decisions.'];
+            }
+        }
         $report['metrics'] = [...$report['metrics'], ...$metrics];
         $report['findings'] = [...$report['findings'], ...$findings];
 
@@ -249,6 +266,7 @@ final class ToolReport
         $seconds = match ($tool) {
             'google_ads', 'microsoft_ads' => 35,
             'ga4' => 23,
+            'google_campaigns' => 15,
             'hubspot', 'search_console', 'gtm' => 15,
             'clarity' => 10,
             default => 0,

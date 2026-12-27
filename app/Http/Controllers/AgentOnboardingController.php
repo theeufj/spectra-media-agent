@@ -15,6 +15,7 @@ use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Marketing\MarketingManager;
 use App\Services\AgentWork\Outcomes\ActionPlans;
+use App\Services\AgentWork\OwnerReviewCounts;
 use App\Services\Creative\StudioWorkspace;
 use App\Services\Reporting\ReportPdfService;
 use Illuminate\Http\RedirectResponse;
@@ -88,10 +89,15 @@ final class AgentOnboardingController extends Controller
                     ? route('agents.workspace', $customer) : null,
             ] : []),
             'business' => $customer->only(['uuid', 'name', 'website', 'timezone']),
+            'weeklyReviewUrl' => $enabled && $customer->website && $customer->agent_invite_only && ! $customer->hasAdvertising()
+                && ($operator || $owner) && ! $request->session()->has('impersonate_user_id') && ! $user->banned_at
+                ? route($operator ? 'admin.agents.weekly-review' : 'agents.weekly-review.show', $customer) : null,
             'canInvite' => $operator && ! $customer->hasAdvertising(),
             'operator' => $operator,
             'enabled' => $enabled,
             'canApprove' => $owner,
+            'ownerReviews' => fn () => $knowledge && $customer->website
+                ? app(OwnerReviewCounts::class)->forOwner($user, $customer) : null,
             'hires' => $agents,
             'manager' => fn () => $knowledge ? $manager->workspace($user, $customer, $hires, $agents->all()) : null,
             'roles' => $operator ? $this->catalogue->options() : [],
