@@ -5,6 +5,8 @@ namespace App\Console;
 use App\Console\Commands\ArchiveActivityLogsCommand;
 use App\Console\Commands\BindAgentGtm;
 use App\Console\Commands\BindAgentSearchConsole;
+use App\Console\Commands\BindMarketingDestination;
+use App\Console\Commands\ReconcileMarketingAction;
 use App\Console\Commands\SyncAgentHubSpot;
 use App\Console\Commands\SyncAgentPerformance;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
@@ -21,6 +23,8 @@ final class Kernel extends ConsoleKernel
                 ArchiveActivityLogsCommand::class,
                 BindAgentGtm::class,
                 BindAgentSearchConsole::class,
+                BindMarketingDestination::class,
+                ReconcileMarketingAction::class,
                 SyncAgentHubSpot::class,
                 SyncAgentPerformance::class,
             ]);

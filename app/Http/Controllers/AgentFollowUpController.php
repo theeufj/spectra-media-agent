@@ -18,6 +18,14 @@ final class AgentFollowUpController extends Controller
         $grant = $delegate->connection($request->user(), $customer, $investigation);
         $brief = $manager->answer($grant, $investigation->uuid);
         abort_unless($brief !== null, 404);
+        $channels = app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer);
+        foreach ($brief['priorities'] as $index => $row) {
+            $followUp = $row['follow_up'] ?? null;
+            if ($row['status'] === 'approved' && in_array($followUp['status'] ?? null, ['completed', 'needs_input'], true)
+                && array_any(array_keys($channels), fn ($key) => \App\Services\AgentWork\Execution\Destinations::CHANNELS[$key]['agent'] === $row['role'])) {
+                $brief['priorities'][$index]['action_url'] = route('agents.execution.index', [$customer, 'task' => $followUp['task_uuid']]);
+            }
+        }
         Inertia::encryptHistory();
 
         return Inertia::render('Agents/FollowUps', [

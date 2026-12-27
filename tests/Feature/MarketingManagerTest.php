@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ExecuteMarketingAction;
 use App\Jobs\RunAgentFollowUp;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentConnection;
@@ -10,9 +11,13 @@ use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Models\MarketingExecution;
 use App\Models\User;
 use App\Services\Agents\AgentIssue;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Execution\Destinations;
+use App\Services\AgentWork\Execution\ExecutionChannel;
+use App\Services\AgentWork\Execution\WordPressPage;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\WorkspaceInvitations;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -242,6 +247,72 @@ final class MarketingManagerTest extends TestCase
         $this->mcp($other, $get, $args)->assertJsonPath('result.isError', true);
         $this->mcp($other, 'ask_marketing_manager', ['question' => 'Why is SEO traffic down?'])
             ->assertDontSee('Book repairs')->assertJsonMissingPath('result.structuredContent.owner_review_url');
+    }
+
+    public function test_owner_reviews_an_exact_change_separately_from_follow_up_and_mcp_only_receives_status(): void
+    {
+        [$token, $url, $choices, $args] = $this->followUpReview();
+        $this->post($url, ['selections' => [$choices['seo_auditor']]])->assertSessionHasNoErrors();
+        $task = AgentFollowUp::sole();
+        Http::fake(['https://1.1.1.1/shop' => Http::response('<h1>Book repairs</h1><p>Choose a service time.</p>')]);
+        app()->call([new RunAgentFollowUp($this->business->id, $task->id), 'handle']);
+        $this->assertSame('completed', $task->refresh()->status);
+        $this->get($url)->assertOk()->assertDontSee('action_url');
+        $this->assertDatabaseCount('marketing_executions', 0);
+
+        app(Destinations::class)->bind($this->business, 'wordpress', [
+            'page_id' => 42, 'host' => '1.1.1.1', 'username' => 'ops', 'application_password' => 'test-secret',
+        ]);
+        $driver = new class implements ExecutionChannel
+        {
+            public int $calls = 0;
+
+            public function prepare(Customer $business, array $binding, array $input): array
+            {
+                return ['preview' => ['Title' => $input['title']], 'payload' => $input];
+            }
+
+            public function execute(Customer $business, array $binding, array $payload): array
+            {
+                $this->calls++;
+
+                return ['reference' => 'private-receipt', 'summary' => $payload['title']];
+            }
+        };
+        app()->bind(WordPressPage::class, fn () => $driver);
+        $brief = $this->get($url)->assertOk()->viewData('page')['props']['brief'];
+        $link = collect($brief['priorities'])->firstWhere('role', 'seo_auditor')['action_url'];
+        $props = $this->get($link)->assertOk()->viewData('page')['props'];
+        $this->assertSame(['wordpress' => 'WordPress page'], $props['channels']);
+        $this->assertContains('Draft title — Book repairs', $props['context']['result']['evidence']);
+        $this->post(route('agents.execution.preview', $this->business), ['channel' => 'wordpress',
+            'task' => $task->uuid, 'input' => ['title' => 'Confidential page title']])->assertSessionHasNoErrors()->assertRedirect();
+        $action = MarketingExecution::sole();
+        $this->assertSame('review', $action->status);
+        $this->assertStringNotContainsString('Confidential', $action->getRawOriginal('preview'));
+        $this->get(route('agents.execution.index', $this->business))->assertOk()->assertDontSee('test-secret')->assertSee('Confidential page title');
+        $decide = route('agents.execution.decide', [$this->business, $action]);
+        $this->post($decide, ['decision' => 'approve'])->assertSessionHasErrors('confirm');
+        $this->mcp($token, 'get_marketing_investigation', $args + ['decision' => 'approve'])->assertJsonPath('result.isError', true);
+        Queue::assertNotPushed(ExecuteMarketingAction::class);
+        $this->assertSame(0, $driver->calls);
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            $this->post($decide, ['decision' => 'approve', 'confirm' => true])->assertSessionHasNoErrors();
+        }
+        Queue::assertPushed(ExecuteMarketingAction::class, 1);
+        $job = new ExecuteMarketingAction($this->business->id, $action->id);
+        app()->call([$job, 'handle']);
+        app()->call([$job, 'handle']);
+        $this->assertSame(1, $driver->calls);
+        $this->assertSame('succeeded', $action->refresh()->status);
+        $this->assertNull($action->payload);
+        $this->assertSame('private-receipt', $action->receipt['reference']);
+        $rows = $this->mcp($token, 'get_marketing_investigation', $args)
+            ->assertDontSee('Confidential')->assertDontSee('private-receipt')->assertDontSee('test-secret')
+            ->assertDontSee('action_url')->json('result.structuredContent.recommendations');
+        $actions = collect($rows)->firstWhere('role', 'seo_auditor')['follow_up']['live_actions'];
+        $this->assertSame('succeeded', $actions[0]['status']);
+        $this->assertSame('wordpress', $actions[0]['channel']);
     }
 
     public function test_follow_up_requires_the_originating_owner_and_a_current_review_even_for_preapproved_steps(): void

@@ -18,6 +18,7 @@ use App\Http\Controllers\CreativeStudioController;
 use App\Http\Controllers\KnowledgeCloudController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\LegalController;
+use App\Http\Controllers\MarketingExecutionController;
 use App\Http\Middleware\RequireAgentMcp;
 use Illuminate\Support\Facades\Route;
 
@@ -115,6 +116,11 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/{hire}/website', [AgentToolsController::class, 'website'])->name('website');
         Route::post('/tools/{tool}', [AgentToolsController::class, 'share'])->name('tools.share');
         Route::delete('/tools/{tool}', [AgentToolsController::class, 'disconnect'])->name('tools.disconnect');
+    });
+    Route::prefix('/businesses/{customer}/agents/execution')->name('agents.execution.')->middleware('throttle:35,1,marketing-execution')->group(function () {
+        Route::get('/', [MarketingExecutionController::class, 'index'])->name('index');
+        Route::post('/', [MarketingExecutionController::class, 'preview'])->middleware('throttle:6,1,marketing-previews')->name('preview');
+        Route::post('/{execution}', [MarketingExecutionController::class, 'decide'])->whereUuid('execution')->name('decide');
     });
     Route::post('/businesses/{customer}/agents/investigations', [AgentInvestigationController::class, 'store'])
         ->middleware('throttle:8,1,agent-investigations')->name('agents.investigations.store');

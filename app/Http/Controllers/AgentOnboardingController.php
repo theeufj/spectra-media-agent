@@ -63,6 +63,8 @@ final class AgentOnboardingController extends Controller
             $access = [
                 'connectionsUrl' => \App\Http\Middleware\RequireAgentMcp::available($request) && ! $user->banned_at
                     ? route('agents.connections.index', $customer) : null,
+                'executionUrl' => app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer)
+                    ? route('agents.execution.index', $customer) : null,
                 'knowledgeUrl' => route('agents.knowledge.index', $customer),
                 'studioUrl' => app(StudioWorkspace::class)->hire($customer) ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer, $user),

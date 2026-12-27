@@ -46,6 +46,8 @@ function FollowUp({ item, agent, checked, busy, onChange }) {
             </ul>}
             {result.next_step && <p><strong>Next step</strong> · {result.next_step}</p>}
         </div>}
+        {task?.live_actions?.map((action, i) => <p key={i} className="mt-3 text-sm font-semibold">Separate live action · {action.channel} · {action.status}</p>)}
+        {item.action_url && <div className="mt-4"><Link className={LINK} href={item.action_url}>Preview a separate live action</Link></div>}
         {task?.finished_at && <time dateTime={task.finished_at} className="mt-2 block text-xs text-slate-600">{date(task.finished_at)}</time>}
     </li>;
 }

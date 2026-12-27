@@ -30,6 +30,7 @@ final class DispatchAgentWork implements ShouldQueue
             return;
         }
 
+        \App\Jobs\ExecuteMarketingAction::expire();
         app(NativeImports::class)->dispatchDue();
         SyncAgentDocument::dispatchDue();
 

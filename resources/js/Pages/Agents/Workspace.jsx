@@ -396,7 +396,7 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, connectionsUrl, ownerWorkspaceUrl, manager }) {
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, knowledgeUrl, executionUrl, connectionsUrl, ownerWorkspaceUrl, manager }) {
     const { flash = {}, errors = {} } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -467,6 +467,9 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     <p className="mt-2 break-all text-sm text-slate-600">{business.website}</p>
                 </div>
                 {!operator && enabled && canApprove && <div className="flex flex-wrap gap-2">
+                    {executionUrl && <Link className={BUTTON} href={executionUrl}>
+                        <ClipboardDocumentListIcon className="h-4 w-4" />Live actions
+                    </Link>}
                     {knowledgeUrl && <Link className={BUTTON} href={knowledgeUrl}>
                         <BookOpenIcon className="h-4 w-4" />Business Knowledge
                     </Link>}
