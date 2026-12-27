@@ -7,12 +7,16 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
     const { status, input, execution, schedule, channel } = post;
     const target = channels[channel];
     const image = assets.find(asset => asset.uuid === input.asset_uuid);
-    const unavailable = (channel === 'instagram' || !!input.asset_uuid) && !image;
+    const imageUrl = post.reviewImageUrl || image?.imageUrl;
+    const [loaded, setLoaded] = useState(null);
+    const [failed, setFailed] = useState(null);
+    const unavailable = (channel === 'instagram' || !!input.asset_uuid) && (!image || !imageUrl || failed === imageUrl);
+    const awaitingPhoto = !!image && loaded !== imageUrl;
     const [confirm, setConfirm] = useState(false);
     const [removing, setRemoving] = useState(false);
     const form = useForm({});
     const submit = action => {
-        if (form.processing || (action === 'approve' && !confirm)) return;
+        if (form.processing || (action === 'approve' && (!confirm || unavailable || awaitingPhoto))) return;
         const decision = action === 'approve' || action === 'cancel';
         form.transform(() => decision ? {
             execution_uuid: execution.uuid, decision: action, confirm: action === 'approve' && confirm,
@@ -27,7 +31,8 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
             <span className="inline-flex items-center gap-2 font-semibold"><ChannelIcon channel={channel} />{target.label}</span>
             <Status status={status} />
         </div>
-        {image && <img className="max-h-80 w-full rounded-lg bg-stone-50 object-contain" alt={image.title} src={image.imageUrl} />}
+        {image && imageUrl && <img key={imageUrl} className="max-h-80 w-full rounded-lg bg-stone-50 object-contain"
+            alt={image.title} src={imageUrl} onLoad={() => setLoaded(imageUrl)} onError={() => setFailed(imageUrl)} />}
         {unavailable && ['draft','review'].includes(status) && <p className="text-sm text-amber-900">Choose an available, approved Creative Studio image before publishing.</p>}
         {status === 'review' ? <dl className="divide-y divide-stone-200 rounded-xl border border-stone-200 px-4">
             {Object.entries(execution.preview).map(([key,value]) => <div key={key} className="py-3">
@@ -69,7 +74,7 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
             {status === 'unconfirmed' && <p className="text-sm text-amber-900">This may already be live. Check the provider with SiteToSpend before posting again.</p>}
             {status === 'scheduled' && <p className="text-sm text-slate-600">Publication starts at the approved time. Cancel before the worker starts to prevent it.</p>}
             <div className="flex flex-wrap gap-3">
-                {status === 'review' && <button className={PRIMARY} disabled={!target.connected || unavailable || !confirm}
+                {status === 'review' && <button className={PRIMARY} disabled={!target.connected || unavailable || awaitingPhoto || !confirm}
                     onClick={() => submit('approve')}>{schedule ? 'Approve and schedule' : 'Approve and publish now'}</button>}
                 {['review','scheduled','queued'].includes(status) && <button className={BUTTON} onClick={() => submit('cancel')}>
                     {status === 'review' ? 'Cancel review' : 'Cancel publication'}

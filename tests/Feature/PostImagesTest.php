@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\PostImages;
 use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\Creative\StudioImages;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -143,6 +144,53 @@ final class PostImagesTest extends TestCase
         $this->assertThrows(fn () => $this->images->url($this->business, $image), ExecutionBlocked::class);
         $this->get($url)->assertNotFound();
         $this->get($this->images->url($this->business, $this->snapshot()))->assertOk();
+    }
+
+    #[TestWith([895, 1120, true])]
+    #[TestWith([895, 1119, true])]
+    #[TestWith([896, 1120, false])]
+    #[TestWith([894, 1120, false])]
+    #[TestWith([1911, 1000, false])]
+    #[TestWith([1, 2, false])]
+    public function test_instagram_only_adjusts_photos_with_a_one_pixel_portrait_shortfall(int $width, int $height, bool $export): void
+    {
+        $bytes = UploadedFile::fake()->image('portrait.jpg', $width, $height)->get();
+        Storage::disk(self::DISK)->put($this->asset->path(), $bytes);
+        $original = $this->snapshot();
+        $this->assertSame($bytes, $this->images->verifiedBytes($this->business, $original));
+        $instagram = $this->images->snapshot($this->business, $this->asset->uuid, true);
+        if ($export) {
+            $this->assertSame([1080, 1350], [$instagram['width'], $instagram['height']]);
+            $this->assertNotSame($original['digest'], $instagram['digest']);
+        } else {
+            $this->assertSame($original, $instagram);
+        }
+    }
+
+    public function test_portrait_approval_binds_source_and_export_even_if_only_one_changes(): void
+    {
+        $disk = Storage::disk(self::DISK);
+        $original = UploadedFile::fake()->image('portrait.jpg', 895, 1120)->get();
+        $disk->put($this->asset->path(), $original);
+        $image = $this->images->snapshot($this->business, $this->asset->uuid, true);
+        $url = $this->images->url($this->business, $image);
+        $approved = $this->images->verifiedBytes($this->business, $image);
+        $this->get($url)->assertOk()->assertContent($approved);
+
+        // A JPEG comment changes only the source bytes and is stripped on export.
+        $changed = substr_replace($original, "\xff\xfe\x00\x03X", 2, 0);
+        $disk->put($this->asset->path(), $changed);
+        $this->assertSame($approved, app(StudioImages::class)->export($changed, 'portrait', []));
+        $this->get($url)->assertNotFound();
+        $disk->put($this->asset->path(), $original);
+        $this->get($url)->assertOk();
+
+        // Even an encoder change alone must invalidate the previously approved delivery.
+        $renderer = $this->createMock(StudioImages::class);
+        $renderer->method('export')->willReturn(substr_replace($approved, "\xff\xfe\x00\x03X", 2, 0));
+        $this->instance(StudioImages::class, $renderer);
+        $this->get($url)->assertNotFound();
+        $this->assertThrows(fn () => $this->images->url($this->business, $image), ExecutionBlocked::class);
     }
 
     #[TestWith(['paused'])]

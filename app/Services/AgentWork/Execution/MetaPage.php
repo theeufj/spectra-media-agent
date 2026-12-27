@@ -48,7 +48,7 @@ final class MetaPage
 
     public static function imageLabel(array $image): string
     {
-        return $image['width'].' × '.$image['height'].' px · '.$image['uuid'];
+        return $image['width'].' × '.$image['height'].' px · '.(isset($image['variant']) ? '4:5 portrait export · ' : '').$image['uuid'];
     }
 
     /** @return array{array, PendingRequest} */
@@ -91,7 +91,7 @@ final class MetaPage
             if (! is_string($uuid) || ! Str::isUuid($uuid)) {
                 throw new ExecutionBlocked('Select a Creative Studio image.');
             }
-            $image = app(PostImages::class)->snapshot($business, $uuid);
+            $image = app(PostImages::class)->snapshot($business, $uuid, $instagram);
             if ($instagram && ($image['width'] * 5 < $image['height'] * 4 || $image['width'] * 100 > $image['height'] * 191)) {
                 throw new ExecutionBlocked('Choose an Instagram photo with an aspect ratio between 4:5 and 1.91:1.');
             }

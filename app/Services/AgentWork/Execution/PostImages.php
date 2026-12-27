@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\StudioAsset;
 use App\Models\User;
 use App\Services\Creative\StudioFiles;
+use App\Services\Creative\StudioImages;
 use App\Services\Creative\StudioWorkspace;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -17,14 +18,16 @@ class PostImages
 {
     private const LIFETIME = 600;
 
+    private const PORTRAIT = 'instagram-portrait';
+
     private const UNAVAILABLE = 'Choose a current, approved Creative Studio image in this business. The original must be a JPEG of up to 8 MB.';
 
     public function __construct(private readonly StudioWorkspace $studio, private readonly StudioFiles $files) {}
 
-    /** @return array{uuid:string, digest:string, width:int, height:int} */
-    public function snapshot(Customer $business, string $uuid): array
+    /** @return array{uuid:string, digest:string, width:int, height:int, variant?:string} */
+    public function snapshot(Customer $business, string $uuid, bool $instagram = false): array
     {
-        return $this->load($business, $uuid)[0];
+        return $this->load($business, $uuid, $instagram)[0];
     }
 
     /** Mint a bearer URL only at execution, never for a review, a report or MCP. */
@@ -52,7 +55,7 @@ class PostImages
         }
     }
 
-    /** Only the signed, encrypted claim can identify an original on the public delivery route. */
+    /** Only the signed, encrypted claim can identify an approved image on the delivery route. */
     public function forProvider(Request $request): string
     {
         $query = $request->query();
@@ -73,12 +76,16 @@ class PostImages
         return $this->verifiedBytes(Customer::findOrFail($claim['business']), $claim['image']);
     }
 
-    private function verifiedBytes(Customer $business, array $image): string
+    /** Used for both the private owner review and the signed provider download. */
+    public function verifiedBytes(Customer $business, array $image): string
     {
-        if (! is_string($image['uuid'] ?? null) || count($image) !== 4) {
+        if (! is_string($image['uuid'] ?? null)) {
             throw new ExecutionBlocked(self::UNAVAILABLE);
         }
-        [$current, $bytes] = $this->load($business, $image['uuid']);
+        [$current, $bytes] = $this->load($business, $image['uuid'], ($image['variant'] ?? null) === self::PORTRAIT);
+        if (count($image) !== count($current)) {
+            throw new ExecutionBlocked(self::UNAVAILABLE);
+        }
         foreach ($current as $key => $value) {
             if (($image[$key] ?? null) !== $value) {
                 throw new ExecutionBlocked('The approved image changed. Prepare a new preview.');
@@ -89,7 +96,7 @@ class PostImages
     }
 
     /** Load the exact original once. The bytes checked here are the bytes served. */
-    private function load(Customer $business, string $uuid): array
+    private function load(Customer $business, string $uuid, bool $instagram): array
     {
         if (! Str::isUuid($uuid)) {
             throw new ExecutionBlocked(self::UNAVAILABLE);
@@ -112,7 +119,21 @@ class PostImages
                 throw new ExecutionBlocked(self::UNAVAILABLE);
             }
 
-            // A private storage read can take time. Honour a withdrawal during the download.
+            $source = hash('sha256', $bytes);
+            $variant = [];
+            // A one-pixel rounding error at the 4:5 boundary can reject a Studio portrait.
+            // Do not recrop other sizes, including tiny images with a materially different aspect ratio.
+            $shortfall = 4 * $size[1] - 5 * $size[0];
+            if ($instagram && $size[0] + 1 >= 320 && $shortfall > 0 && $shortfall <= 5) {
+                $bytes = app(StudioImages::class)->export($bytes, 'portrait', []);
+                $size = strlen($bytes) <= 8 * 1024 * 1024 && str_ends_with($bytes, "\xff\xd9") ? @getimagesizefromstring($bytes) : false;
+                if (! $size || $size[2] !== IMAGETYPE_JPEG || $size[0] !== 1080 || $size[1] !== 1350) {
+                    throw new ExecutionBlocked(self::UNAVAILABLE);
+                }
+                $variant = ['variant' => self::PORTRAIT];
+            }
+
+            // Honour a withdrawal during either the private storage read or the local export.
             if (! $eligible->whereKey($asset->id)->where('approval_version', $asset->approval_version)
                 ->where('approved_at', $asset->getRawOriginal('approved_at'))->where('approved_by', $asset->approved_by)->exists()) {
                 throw new ExecutionBlocked(self::UNAVAILABLE);
@@ -120,10 +141,11 @@ class PostImages
             $digest = hash('sha256', json_encode([
                 $asset->customer_id, $asset->agent_hire_id, $asset->uuid, $asset->approved_by,
                 // An immediate withdrawal and reapproval can share the same timestamp.
-                $asset->getRawOriginal('approved_at'), $asset->approval_version, hash('sha256', $bytes),
+                $asset->getRawOriginal('approved_at'), $asset->approval_version, $source,
+                ...($variant ? [self::PORTRAIT, hash('sha256', $bytes)] : []),
             ], JSON_THROW_ON_ERROR));
 
-            return [['uuid' => $asset->uuid, 'digest' => $digest, 'width' => $size[0], 'height' => $size[1]], $bytes];
+            return [['uuid' => $asset->uuid, 'digest' => $digest, 'width' => $size[0], 'height' => $size[1]] + $variant, $bytes];
         } catch (Throwable) {
             throw new ExecutionBlocked(self::UNAVAILABLE);
         }

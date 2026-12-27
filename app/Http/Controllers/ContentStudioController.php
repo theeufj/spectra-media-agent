@@ -10,6 +10,7 @@ use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\MarketingActions;
+use App\Services\AgentWork\Execution\PostImages;
 use App\Services\AgentWork\Execution\PublishingAccess;
 use App\Services\Creative\StudioContext;
 use App\Services\Creative\StudioWorkspace;
@@ -100,7 +101,26 @@ final class ContentStudioController extends Controller
             'status' => $execution->status ?? 'draft', 'execution' => $execution?->only('uuid', 'preview', 'expires_at', 'receipt', 'finished_at'),
             'url' => route('agents.content.update', $args), 'previewUrl' => route('agents.content.preview', $args),
             'decideUrl' => route('agents.content.decide', $args),
+            'reviewImageUrl' => $post->channel === 'instagram' && $execution?->status === 'review'
+                ? route('agents.content.review-image', [$business, $post, $execution->uuid]) : null,
         ];
+    }
+
+    public function reviewImage(Request $request, Customer $customer, ContentPost $post, string $executionUuid, PostImages $images): \Illuminate\Http\Response
+    {
+        $this->owner($request, $customer, $post);
+        abort_unless($post->channel === 'instagram' && $this->studio->hire($customer), 404);
+        $execution = $post->execution()->where('customer_id', $customer->id)->where('requested_by', $request->user()->id)
+            ->where('uuid', $executionUuid)->where('channel', 'instagram')->where('status', 'review')->where('expires_at', '>', now())->firstOrFail();
+        $image = $execution->payload['image'] ?? null;
+        abort_unless(is_array($image) && isset($image['uuid']) && $image['uuid'] === ($post->content['asset_uuid'] ?? null), 404);
+        try {
+            $bytes = $images->verifiedBytes($customer, $image);
+        } catch (ExecutionBlocked) {
+            abort(404);
+        }
+
+        return response($bytes, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store']);
     }
 
     /** Interpret the business's wall time exactly, including gaps and duplicated times at DST boundaries. */
