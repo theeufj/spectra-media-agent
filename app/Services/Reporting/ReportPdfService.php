@@ -5,6 +5,8 @@ namespace App\Services\Reporting;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Services\StorageHelper;
+use Dompdf\Dompdf;
+use Dompdf\Options;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Browsershot\Browsershot;
@@ -41,7 +43,21 @@ class ReportPdfService
     /** Render the exact published evidence. Never read or overwrite campaign PDFs. */
     public function agentReport(Customer $customer, AgentWorkItem $item, array $report): string
     {
-        return $this->render(view('reports.agent-pdf', compact('customer', 'item', 'report'))->render());
+        // The agent template is self-contained. Keep report data local and avoid
+        // launching Chromium on hosts that cannot create its process sandbox.
+        $options = (new Options)
+            ->setAllowedProtocols([])
+            ->setIsRemoteEnabled(false)
+            ->setIsPhpEnabled(false)
+            ->setIsJavascriptEnabled(false)
+            ->setDefaultFont('DejaVu Sans');
+
+        $pdf = new Dompdf($options);
+        $pdf->setPaper('A4');
+        $pdf->loadHtml(view('reports.agent-pdf', compact('customer', 'item', 'report'))->render(), 'UTF-8');
+        $pdf->render();
+
+        return $pdf->output();
     }
 
     private function render(string $html): string
