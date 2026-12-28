@@ -16,6 +16,7 @@ use App\Services\AgentWork\Marketing\PerformanceFollowUp;
 use App\Services\AgentWork\Mcp\AgentReader;
 use App\Services\AgentWork\SharedToolRead;
 use App\Services\AgentWork\WorkspaceInvitations;
+use App\Services\Crawling\PublicWebsiteFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -116,6 +117,44 @@ final class AgentWebsiteCheckTest extends TestCase
         $this->assertCount(1, Http::recorded(fn (Request $r) => str_contains($r->url(), 'dataStreams')));
         Http::assertSent(fn (Request $r) => $r->method() === 'GET' && str_contains($r->url(), '/123/dataStreams?') && $r->hasHeader('Authorization', 'Bearer hidden-access'));
         Queue::assertNothingPushed();
+    }
+
+    public function test_repeat_seo_audit_only_resolves_page_issues_and_keeps_both_website_warnings_in_mcp(): void
+    {
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'seo_auditor');
+        $this->google(Http::response(['dataStreams' => [self::WRONG]]), [
+            $this->business->website => Http::sequence()
+                ->push('<html><body><p>Local repairs</p></body></html>')
+                ->push('<html><body><h1>Local repairs</h1></body></html>'),
+        ]);
+        $fetcher = $this->createMock(PublicWebsiteFetcher::class);
+        $fetcher->expects($this->exactly(2))->method('getForAgent')
+            ->with($this->business->website)->willReturnCallback(fn (string $url) => Http::get($url));
+        $this->instance(PublicWebsiteFetcher::class, $fetcher);
+        $this->grant();
+        $this->tools->grant($this->owner, $this->business, 'search_console', 'sc-domain:other.test', 'Search', [
+            'scope' => 'https://www.googleapis.com/auth/webmasters.readonly', 'refresh_token' => 'hidden-search',
+        ]);
+
+        $hire = $this->business->agentHires()->where('role', 'seo_auditor')->sole();
+        $reader = app(AgentReader::class);
+        $first = $this->runFor($hire);
+        $this->assertSame('completed', $first->status, json_encode($first->failure));
+        $initial = $reader->report($hire);
+        $this->assertContains('Main heading', array_column($initial['report']['findings'], 'title'));
+        $this->assertTrue(app(AgentWork::class)->refreshInvitation($hire, $this->owner));
+        $second = $this->runFor($hire);
+        $this->assertSame('completed', $second->status, json_encode($second->failure));
+        $latest = $reader->report($hire);
+        $this->assertSame($second->uuid, $latest['work']['work_uuid']);
+        foreach ([$initial, $latest] as $result) {
+            $this->assertSame('mismatch', $result['work']['website_warnings']['ga4']);
+            $this->assertSame('mismatch', $result['work']['website_warnings']['search_console']);
+            $this->assertStringContainsString('Website mismatch. Excluded', $result['report']['summary']);
+        }
+        $this->assertStringContainsString('no longer raise concerns about main heading.', $latest['report']['summary']);
+        $this->assertSame(1, substr_count(strtolower($latest['report']['summary']), 'website mismatch'));
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'analyticsdata.') || str_contains($r->url(), 'searchAnalytics'));
     }
 
     public function test_property_drift_excludes_cached_totals_funnel_and_follow_ups_and_an_outage_does_not_restore_them(): void
