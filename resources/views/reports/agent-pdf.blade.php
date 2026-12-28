@@ -5,18 +5,17 @@
     <title>{{ $report['title'] }} · {{ $customer->name }}</title>
     <style>
         @page { size: A4; margin: 16mm; }
-        body { font: 10.5pt/1.48 Arial, sans-serif; margin: 0; color: #243141; overflow-wrap: anywhere; }
+        body { font: 10pt/1.45 "DejaVu Sans", sans-serif; margin: 0; color: #243141; overflow-wrap: break-word; }
         header { border-top: 4px solid #e85923; padding-top: 14px; font-weight: bold; }
         small, header { color: #536071; }
         h1 { font-size: 22pt; margin: 20px 0 0; }
         h2 { font-size: 12pt; margin: 0; }
         p { margin: 5px 0; }
-        dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 22px 0; }
-        dl div { background: #f5f5f4; padding: 12px; }
-        dt { font-size: 9pt; }
-        dd { margin: 4px 0 0; font-weight: bold; font-size: 14pt; }
+        table { width: 100%; table-layout: fixed; border-spacing: 5px; margin: 16px 0; }
+        td { background: #f5f5f4; padding: 10px; vertical-align: top; font-size: 9pt; }
+        td b { display: block; margin-top: 4px; font-size: 13pt; }
         section { padding: 14px 0; border-top: 1px solid #d5dce6; }
-        section, dl { break-inside: avoid; }
+        section { page-break-inside: avoid; }
         strong { color: #9a3412; }
     </style>
 </head>
@@ -45,11 +44,17 @@
             @endforeach
         </section>
     @endif
-    <dl>
-        @foreach ($report['metrics'] as $metric)
-            <div><dt>{{ $metric['label'] }}</dt><dd>{{ $metric['value'] }}</dd></div>
-        @endforeach
-    </dl>
+    @if (! empty($report['metrics']))
+        <table>
+            @foreach (array_chunk($report['metrics'], 3) as $row)
+                <tr>
+                    @foreach ($row as $metric)
+                        <td>{{ $metric['label'] }}<b>{{ $metric['value'] }}</b></td>
+                    @endforeach
+                </tr>
+            @endforeach
+        </table>
+    @endif
     @foreach ($report['findings'] as $finding)
         <section>
             <h2>{{ $finding['title'] }}</h2>
