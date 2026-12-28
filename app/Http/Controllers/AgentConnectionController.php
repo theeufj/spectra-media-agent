@@ -29,7 +29,7 @@ final class AgentConnectionController extends Controller
             'endpoint' => route('mcp.agents'),
             'connections' => AgentConnection::forCustomer($customer)->active()
                 ->with('client:id,name')->latest('id')->get()->map(fn (AgentConnection $connection) => [
-                    ...$connection->only(['uuid', 'created_at', 'last_used_at', 'expires_at', 'can_investigate', 'can_create']),
+                    ...$connection->only(['uuid', 'created_at', 'last_used_at', 'last_listed_at', 'expires_at', 'can_investigate', 'can_create']),
                     'client' => $connection->token_name ?? $connection->client->name ?? 'MCP client',
                     'type' => $connection->client_id === null ? 'token' : 'oauth',
                     'testUrl' => $request->user()->id === $connection->user_id

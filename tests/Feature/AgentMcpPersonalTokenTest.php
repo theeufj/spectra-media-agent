@@ -135,12 +135,18 @@ final class AgentMcpPersonalTokenTest extends TestCase
         $this->assertGuest();
         $this->actingAs($this->owner)->getJson($first['testUrl'])->assertExactJson(['revision' => 0, 'agents' => ['SEO Auditor']]);
 
+        $this->assertDatabaseMissing('agent_connections', ['customer_id' => $this->business->id, 'list_revision' => 1]);
+        $this->assertFalse(\App\Models\AgentConnection::forCustomer($this->business)->whereNotNull('last_listed_at')->exists());
         foreach ([1, 2] as $revision) {
             $this->rpc($token)->assertOk()->assertJsonCount(1, 'result.structuredContent.agents')
                 ->assertJsonPath('result.structuredContent.agents.0.agent_uuid', $this->input['agents'][0]);
             $this->getJson($first['testUrl'])->assertJsonPath('revision', $revision);
         }
         $this->getJson($other['testUrl'])->assertJsonPath('revision', 0);
+        $listed = \App\Models\AgentConnection::forCustomer($this->business)->whereNotNull('last_listed_at')->sole();
+        $this->assertSame(2, $listed->list_revision);
+        $this->assertNotNull($listed->last_listed_at);
+        $this->assertTrue($listed->last_listed_at->isToday());
         $this->business->agentHires()->where('role', 'seo_auditor')->update(['status' => 'cancelled']);
         $this->rpc($token)->assertJsonCount(0, 'result.structuredContent.agents');
         $this->getJson($first['testUrl'])->assertExactJson(['revision' => 2, 'agents' => []]);

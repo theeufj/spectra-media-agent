@@ -132,6 +132,12 @@ final readonly class PerformanceWindow
         return new self($days, $prior, $end->subDays(6)->toDateString().' to '.$end->toDateString(), $source, $warnings);
     }
 
+    /** @return list<string> */
+    public static function dates(#[\SensitiveParameter] string $csv): array
+    {
+        return array_keys(self::parse($csv));
+    }
+
     /** @return array<string,Daily> */
     private static function parse(string $csv): array
     {

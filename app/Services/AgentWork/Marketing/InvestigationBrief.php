@@ -304,10 +304,19 @@ final class InvestigationBrief
         return ['title' => $title, 'detail' => $detail, 'roles' => array_values(array_unique($roles))];
     }
 
-    private function priorities(array $reports, bool $showReadings): array
+    /** Only the owner decision path needs internal step keys. Keep the shared brief allowlist unchanged. */
+    public function ownerPriority(array $reports): ?array
+    {
+        return collect($this->priorities($reports, false, true))->firstWhere('status', 'proposed');
+    }
+
+    private function priorities(array $reports, bool $showReadings, bool $withKey = false): array
     {
         $rows = [];
         $fields = $showReadings ? [...self::PRIORITY_FIELDS, 'metric', 'baseline', 'current'] : self::PRIORITY_FIELDS;
+        if ($withKey) {
+            $fields[] = 'key';
+        }
         foreach ($reports as $role => $report) {
             foreach ($report['actions'] ?? [] as $action) {
                 if (in_array($action['status'], ['proposed', 'approved', 'implemented'], true)) {

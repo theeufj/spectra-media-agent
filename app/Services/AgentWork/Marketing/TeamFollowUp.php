@@ -9,7 +9,6 @@ use App\Models\MarketingExecution;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\Connectors\HubSpotPipeline;
 use App\Services\AgentWork\Execution\Destinations;
-use App\Services\AgentWork\HubSpotAccess;
 use App\Services\AgentWork\Outcomes\Proposal;
 use App\Services\AgentWork\WorkUnavailable;
 use Carbon\CarbonImmutable;
@@ -52,7 +51,7 @@ final class TeamFollowUp
             if (! $business instanceof Customer || ! $tools->current($hire, $business) || ! ($grant = $tools->forHire($hire, $business)['hubspot'] ?? null)) {
                 throw new WorkUnavailable('access_changed', 'Check HubSpot sharing before repeating this review.');
             }
-            $counts = app(HubSpotPipeline::class)->read(app(HubSpotAccess::class)->token($grant), $hire->timezone);
+            $counts = app(HubSpotPipeline::class)->read($hire, $grant);
             $owners = $key === 'assign_owners';
             $name = $owners ? 'Unassigned open deals' : 'Deals without a next activity';
             $current = $counts[$owners ? 'unassigned' : 'missing'];

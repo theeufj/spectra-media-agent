@@ -92,6 +92,73 @@ class ClientOnboardingTest extends TestCase
         $this->assertNull($this->progress());
     }
 
+    public function test_only_a_named_owner_can_accept_the_exact_agreed_report_and_corrections_keep_the_original_decision(): void
+    {
+        $this->track();
+        $this->business->users()->attach($this->owner, ['role' => 'owner']);
+        $this->actingAs($this->owner)->post(route('agents.setup', $this->business), ['website' => '1.1.1.1/shop', 'timezone' => 'Australia/Sydney'])
+            ->assertSessionHasNoErrors();
+        $this->business->refresh();
+        $this->post(route('agents.tools.share', [$this->business, 'events']), [
+            'consent' => true, 'recipientIds' => app(AgentTools::class)->recipientIds($this->business, 'events'),
+            'events_csv' => "source,reference\nprovider,private1\nwebsite,private2",
+        ])->assertSessionHasNoErrors();
+        Mail::fake();
+        $this->assertSame('unbriefed', $this->progress()['baseline']);
+        $this->assertSame($this->owner->name, $this->progress()['sources'][0]['person']);
+        $operator = route('admin.agents.show', $this->business);
+        $record = route('admin.agents.brief', $this->business);
+        $accept = route('agents.baseline.accept', $this->business);
+        $workspace = route('agents.workspace', $this->business);
+        $page = $this->get($operator)->assertOk()->viewData('page')['props']['pilotBrief'];
+        $source = collect($page['choices'])->first(fn ($option) => str_contains($option['label'], 'Conversion Manager'));
+        $this->assertNotNull($source);
+        $today = now('Australia/Sydney');
+        $input = ['version' => 0, 'source' => $source['id'], 'outcome' => 'Reconcile bookings', 'reviewer' => $this->owner->email,
+            'start' => $today->toDateString(), 'end' => $today->toDateString(), 'due' => $today->copy()->addDay()->toDateString()];
+        $this->post($record, ['reviewer' => 'other@example.com'] + $input)->assertSessionHasErrors('source');
+        $this->post($record, $input)->assertSessionHasNoErrors()->assertRedirect($operator);
+        $this->post($record, $input)->assertSessionHasErrors('version');
+        $this->assertSame('waiting', $this->progress()['baseline']);
+        $this->actingAs($this->owner)->post($record, $input)->assertForbidden();
+        Http::fake([$this->business->website => Http::response('<html><head><title>Bike service</title></head><body><h1>Repairs</h1></body></html>')]);
+        $decision = ['version' => 1, 'confirm' => true, 'action' => 'Verify unrecorded bookings', 'assignee' => 'Pat', 'due' => $input['due']];
+        foreach (['seo_auditor', 'conversion_manager'] as $role) {
+            $hire = $this->business->agentHires()->where('role', $role)->sole();
+            $item = $hire->workItems()->where('status', 'queued')->sole();
+            (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+            $this->assertSame('completed', $item->refresh()->status);
+            if ($role === 'seo_auditor') {
+                $this->post($accept, ['work' => $item->uuid] + $decision)->assertSessionHasErrors('work');
+                $this->assertSame('waiting', $this->progress()['baseline']);
+                $this->actingAs($this->owner);
+            }
+        }
+        $decision['work'] = $item->uuid;
+        $this->assertSame('review', $this->progress()['baseline']);
+        $other = User::factory()->create();
+        $this->business->users()->attach($other, ['role' => 'owner']);
+        $this->actingAs($other)->post($accept, $decision)->assertNotFound();
+        $page = $this->actingAs($this->owner)->get($workspace)->assertOk()->viewData('page')['props']['pilotBrief'];
+        $this->assertTrue($page['canAccept']);
+        $this->assertSame($item->uuid, $page['report']['uuid']);
+        $this->assertArrayNotHasKey('reviewers', $page);
+        $this->post($accept, $decision)->assertSessionHasNoErrors()->assertRedirect($workspace);
+        $this->post($accept, ['assignee' => 'Changed'] + $decision)->assertSessionHasNoErrors();
+        $this->assertSame('accepted', $this->progress()['baseline']);
+        $item->forceFill(['needs_refresh' => true])->save();
+        $this->assertSame('recheck', $this->progress()['baseline']);
+        $this->post($record, ['version' => 1] + $input)->assertSessionHasNoErrors();
+        $this->assertSame('waiting', $this->progress()['baseline']);
+        $this->actingAs($this->owner)->post($accept, ['version' => 2] + $decision)->assertSessionHasErrors('work');
+        $page = $this->get($workspace)->assertOk()->viewData('page')['props']['pilotBrief'];
+        $this->assertCount(1, $page['history']);
+        $this->assertSame('Pat', $page['history'][0]['assignee']);
+        $this->assertSame(2, $page['version']);
+        $this->assertFalse($page['accepted']);
+        Mail::assertNothingOutgoing();
+    }
+
     public function test_ready_website_and_granted_roles_need_a_current_complete_report_and_valid_owner(): void
     {
         $this->track();

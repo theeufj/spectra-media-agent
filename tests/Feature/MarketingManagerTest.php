@@ -75,7 +75,7 @@ final class MarketingManagerTest extends TestCase
             'request_id' => (string) Str::uuid(), 'share_with_ai' => $share];
     }
 
-    private function finish(AgentHire $hire, array $findings = [], bool $failed = false): AgentWorkItem
+    private function finish(AgentHire $hire, array $findings = [], bool $failed = false, array $metrics = []): AgentWorkItem
     {
         $work = app(AgentWork::class);
         $item = $hire->workItems()->where('status', 'queued')->sole();
@@ -85,7 +85,7 @@ final class MarketingManagerTest extends TestCase
             $this->assertTrue($work->fail($claimed, new AgentIssue('run_failed', 'Private failure message')));
         } else {
             $this->assertTrue($work->complete($claimed, fn () => [
-                'title' => 'Check', 'summary' => 'Private report summary', 'metrics' => [], 'findings' => $findings,
+                'title' => 'Check', 'summary' => 'Private report summary', 'metrics' => $metrics, 'findings' => $findings,
             ]));
         }
 
@@ -120,6 +120,100 @@ final class MarketingManagerTest extends TestCase
         $this->actingAs($this->owner);
 
         return $response;
+    }
+
+    public function test_weekly_decision_records_the_action_and_uses_only_a_later_comparable_result(): void
+    {
+        $this->post($this->store, $this->input('visibility', true))->assertSessionHasNoErrors();
+        $item = $this->finish($this->seo, metrics: [['label' => 'Critical findings', 'value' => '2']]);
+        $run = AgentInvestigation::forCustomer($this->business)->sole();
+        $url = route('agents.investigations.decide', [$this->business, $run]);
+        $weekly = $this->manager()['investigations'][0]['weekly'];
+        $this->assertSame('critical_seo', $weekly['key']);
+        $this->assertSame($item->uuid, $weekly['work_uuid']);
+        $this->assertSame('2', $weekly['current']);
+        $this->assertSame('No previous decision for this goal.', $weekly['previous']['reason']);
+        $input = ['assignee' => 'Private assignee', 'due' => now()->addDays(3)->toDateString()];
+        $this->post($url, ['selection' => $weekly['selection'], 'choice' => 'defer'] + $input)->assertSessionHasNoErrors();
+        $this->assertSame(1, ActionPlans::snapshot($item)['revision']);
+        $this->post($url, ['selection' => $weekly['selection'], 'choice' => 'decline'])->assertSessionHasErrors('selection');
+        $weekly = $this->manager()['investigations'][0]['weekly'];
+        $this->assertSame('defer', $weekly['record']['choice']);
+        $this->post($url, ['selection' => $weekly['selection'], 'choice' => 'accept'] + $input)->assertSessionHasNoErrors();
+        $this->assertSame('approved', ActionPlans::snapshot($item)['actions'][0]['status']);
+        $this->assertCount(2, $run->refresh()->weekly_decisions);
+        $this->assertStringNotContainsString('Private assignee', $run->getRawOriginal('weekly_decisions'));
+        $this->assertArrayNotHasKey('weekly_decisions', $run->toArray());
+        $this->assertNull($this->manager()['investigations'][0]['weekly']['selection']);
+        $this->post($url, ['selection' => $weekly['selection'], 'choice' => 'decline'])->assertSessionHasErrors('selection');
+        $shared = $this->read($this->issue([$this->seo->uuid]));
+        $this->assertNotNull($shared);
+        $this->assertStringNotContainsString('"weekly"', json_encode($shared));
+        $this->assertStringNotContainsString('critical_seo', json_encode($shared));
+        Queue::assertNotPushed(ExecuteMarketingAction::class);
+        Queue::assertNotPushed(RunAgentFollowUp::class);
+
+        app(ActionPlans::class)->decide($this->owner, $this->business, $item, 2, 'critical_seo', 'implement');
+        $this->assertSame('awaiting_data', $this->manager()['investigations'][0]['weekly']['outcome']);
+        $this->travel(8)->days();
+        $this->post($this->store, $this->input('visibility'))->assertSessionHasNoErrors();
+        $this->finish($this->seo, metrics: [['label' => 'Critical findings', 'value' => '0']]);
+        $previous = $this->manager()['investigations'][0]['weekly']['previous'];
+        $this->assertSame('improved', $previous['outcome']);
+        $this->assertSame('2', $previous['baseline']);
+        $this->assertSame('0', $previous['current']);
+        $this->assertSame('-2', $previous['change']);
+        $this->assertSame($input['assignee'], $previous['assignee']);
+        $this->assertSame($input['due'], $previous['due']);
+    }
+
+    public function test_missing_evidence_must_be_repaired_before_acting_on_a_partial_brief(): void
+    {
+        $this->post($this->store, $this->input('overview'))->assertSessionHasNoErrors();
+        $item = $this->finish($this->seo, [['title' => 'Search description', 'severity' => 'warning']]);
+        $this->finish($this->tags, failed: true);
+        $brief = $this->manager()['investigations'][0];
+        $this->assertSame('repair', $brief['weekly']['kind']);
+        $this->assertSame('Restore missing evidence', $brief['weekly']['title']);
+        $url = route('agents.investigations.decide', [$this->business, $brief['uuid']]);
+        $this->post($url, ['selection' => $brief['weekly']['selection'], 'choice' => 'decline'])->assertSessionHasNoErrors();
+        $this->assertSame('decline', $this->manager()['investigations'][0]['weekly']['record']['choice']);
+        $this->assertSame(1, ActionPlans::snapshot($item)['revision']);
+    }
+
+    public function test_revoking_the_requesting_connection_cancels_a_pending_weekly_decision(): void
+    {
+        $token = $this->issue([$this->seo->uuid], true);
+        $this->mcp($token, 'ask_marketing_manager', ['question' => 'How can we improve SEO?'])
+            ->assertJsonPath('result.isError', false);
+        $item = $this->finish($this->seo, metrics: [['label' => 'Critical findings', 'value' => '2']]);
+        $brief = $this->manager()['investigations'][0];
+        $this->assertSame('plan', $brief['weekly']['kind']);
+        AgentConnection::forCustomer($this->business)->sole()->forceFill(['revoked_at' => now()])->save();
+        $this->post(route('agents.investigations.decide', [$this->business, $brief['uuid']]), [
+            'selection' => $brief['weekly']['selection'], 'choice' => 'decline',
+        ])->assertNotFound();
+        $this->assertArrayNotHasKey('weekly', $this->manager()['investigations'][0]);
+        $this->assertSame(1, ActionPlans::snapshot($item)['revision']);
+    }
+
+    public function test_weekly_decision_revalidates_the_owner_date_and_evidence(): void
+    {
+        $this->post($this->store, $this->input('visibility'))->assertSessionHasNoErrors();
+        $item = $this->finish($this->seo, [['title' => 'Search description', 'severity' => 'warning']]);
+        $brief = $this->manager()['investigations'][0];
+        $url = route('agents.investigations.decide', [$this->business, $brief['uuid']]);
+        $input = ['selection' => $brief['weekly']['selection'], 'choice' => 'accept', 'due' => now()->subDays(3)->toDateString()];
+        $this->post($url, $input)->assertSessionHasErrors(['assignee', 'due']);
+        $coworker = User::factory()->create();
+        $this->business->users()->attach($coworker, ['role' => 'owner']);
+        $input = ['selection' => $brief['weekly']['selection'], 'choice' => 'decline'];
+        $this->actingAs($coworker)->post($url, $input)->assertNotFound();
+        $this->assertArrayNotHasKey('weekly', $this->manager()['investigations'][0]);
+        $this->actingAs(User::factory()->create())->post($url, $input)->assertNotFound();
+        $item->forceFill(['needs_refresh' => true])->save();
+        $this->actingAs($this->owner)->post($url, $input)->assertSessionHasErrors('selection');
+        $this->assertSame(1, ActionPlans::snapshot($item)['revision']);
     }
 
     public function test_mcp_has_no_route_to_run_unapproved_teams_or_arbitrary_actions(): void

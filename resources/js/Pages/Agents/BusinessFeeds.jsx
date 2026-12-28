@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { router } from '@inertiajs/react';
+import { CompareFeeds, SampleDay } from './FeedChecks';
 
 const states = {
     ready: 'Read successfully', waiting: 'Waiting for first read', stale: 'Read overdue',
@@ -7,13 +8,32 @@ const states = {
 };
 const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function ReadHealth({ health }) {
+export function ReadHealth({ health, feeds = false, upload = false, active = true, person, operator = false }) {
     if (!health) return null;
-    const ok = ['ready', 'waiting'].includes(health.state);
-    return <p className={'mt-1 text-sm ' + (ok ? 'text-slate-600' : 'text-amber-800')}>
-        {states[health.state]}{health.checked && ' · ' + date(health.checked)}
-        {!ok && health.lastRead && ' · Last successful read ' + date(health.lastRead)}
-    </p>;
+    const { state, coverage, availability } = health;
+    const repair = {
+        waiting: 'Run the agent to check this source.',
+        stale: 'Refresh the source before using these figures.',
+        deferred: 'Retry the import after the earlier reads finish.',
+        error: 'Check the selected account and renew access if needed. Then refresh.',
+        partial: coverage?.missing?.length ? 'Check the missing dates at the source before refreshing.' : 'Check the report for missing data, then refresh.',
+    };
+    return <div className={'mt-1 space-y-1 text-sm ' + (['ready', 'waiting'].includes(state) ? 'text-slate-600' : 'text-amber-800')}>
+        <p>{states[state]}{health.checked && ' · ' + date(health.checked)}
+            {state !== 'ready' && health.lastRead && ' · Last successful read ' + date(health.lastRead)}</p>
+        {coverage && <p>Last data checked · {coverage.label}{coverage.start && ' · ' + coverage.start + ' to ' + coverage.end}</p>}
+        {coverage?.openDay && <p>The report includes a day that has not closed yet.</p>}
+        {coverage?.expectedEnd && coverage.end !== coverage.expectedEnd && <p>Expected through {coverage.expectedEnd}</p>}
+        {!!coverage?.missing?.length && <p>Missing dates · {coverage.missing.join(', ')}</p>}
+        {availability && (!coverage || coverage.end !== availability.end || coverage.missing?.join() !== availability.missing?.join()) && <p>
+            Current feed window · {availability.start} to {availability.end} · {availability.missing.length
+                ? 'Missing ' + availability.missing.join(', ') : 'All days present. Rerun to update the report.'}
+        </p>}
+        {active && repair[state] && <p>{person || 'Business owner'} · {feeds && state !== 'deferred'
+            ? 'Check the selected feeds and supply missing days before rerunning the report.'
+            : upload ? 'Replace the export with seven closed dates and rerun the report.' : repair[state]}</p>}
+        {operator && active && repair[state] && <p>Ask the owner to review Connect your data in their workspace.</p>}
+    </div>;
 }
 
 const toggle = (list, id) => list.includes(id) ? list.filter(value => value !== id) : [...list, id];
@@ -47,7 +67,7 @@ export default function BusinessFeeds({ business, access }) {
     return <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4">
         <h3 className="text-lg font-semibold">Business feeds</h3>
         <p className="mt-1 text-sm text-slate-600">Match daily ad costs with enquiries, bookings, sales and refunds. Choose one currency and up to one sales feed and one website feed.</p>
-        <ReadHealth health={health} />
+        <ReadHealth health={health} feeds active={agents.some(agent => agent.shared && !agent.paused)} />
         <fieldset disabled={busy} className="mt-5 grid gap-2">
             <legend className="mb-2 text-sm font-semibold">Choose feeds</legend>
             {sources.map(source => <label key={source.uuid} className={option}>
@@ -92,5 +112,10 @@ export default function BusinessFeeds({ business, access }) {
                 </button>}
             {!!selection.length && <button disabled={busy} className={secondary} onClick={() => save([], [])}>Clear selection and access</button>}
         </div>
+        {access.lastClosedDay && <>
+            {!changed && !removed && !!selection.length &&
+                <CompareFeeds business={business} access={access} kinds={kinds} key={version + access.lastClosedDay} />}
+            <SampleDay business={business} day={access.lastClosedDay} kinds={kinds} />
+        </>}
     </section>;
 }

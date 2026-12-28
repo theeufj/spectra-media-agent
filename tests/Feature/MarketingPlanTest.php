@@ -155,6 +155,8 @@ final class MarketingPlanTest extends TestCase
         $this->get($result['runs'][0]['review_url'])->assertOk();
         $workspace = $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page')['props'];
         $this->assertSame($result['runs'][0]['review_url'], $workspace['manager']['investigations'][0]['owner_review_url']);
+        // All seven jobs finished, but the one-day export cannot support a weekly decision.
+        $this->assertSame('repair', $workspace['manager']['investigations'][0]['weekly']['kind']);
         $this->assertSame('2027-01-10T22:00:00Z', $result['next_at']);
         $this->assertFalse($result['can_run']);
         Queue::fake();
@@ -593,6 +595,33 @@ final class MarketingPlanTest extends TestCase
         $this->assertTrue($hire->refresh()->next_run_at->isFuture());
         $this->travelTo($hire->next_run_at);
         $this->assertNotNull($work->due($hire));
+    }
+
+    public function test_recurring_decision_follows_the_plan_across_rotating_goals_and_never_treats_acceptance_as_a_result(): void
+    {
+        $plan = $this->activate(['team' => [$this->refs['seo_auditor']], 'promotions' => []]);
+        $this->travelTo($plan->next_at);
+        $this->tick($plan);
+        $this->completeReport('seo_auditor', ['Critical findings' => '2']);
+        $latest = fn () => $this->get(route('agents.workspace', $this->business))->assertOk()->viewData('page')['props']['manager']['investigations'][0];
+        $first = $latest();
+        $this->assertSame('overview', $first['goal']);
+        $this->post(route('agents.investigations.decide', [$this->business, $first['uuid']]), [
+            'selection' => $first['weekly']['selection'], 'choice' => 'accept', 'assignee' => 'Alex', 'due' => '2027-01-09',
+        ])->assertSessionHasNoErrors();
+        $this->travelTo($plan->refresh()->next_at);
+        $this->tick($plan);
+        $this->completeReport('seo_auditor', ['Critical findings' => '1', 'Images missing alt' => '3']);
+        $second = $latest();
+        $this->assertSame('visibility', $second['goal']);
+        $this->assertSame('Accepted. Completion has not been recorded.', $second['weekly']['previous']['reason']);
+        $this->assertNull($second['weekly']['previous']['outcome']);
+        $this->assertSame('image_descriptions', $second['weekly']['key']);
+        $this->post(route('agents.investigations.decide', [$this->business, $second['uuid']]), [
+            'selection' => $second['weekly']['selection'], 'choice' => 'decline',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('dismissed', $latest()['weekly']['status']);
+        Queue::assertNotPushed(RunAgentFollowUp::class);
     }
 
     public function test_one_specialist_rotates_only_through_work_they_can_do(): void

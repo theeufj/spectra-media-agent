@@ -11,6 +11,7 @@ use App\Models\Customer;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AgentWork\AgentHires;
+use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
 use App\Services\AgentWork\Pages\ManagedTags;
 use App\Services\AgentWork\Pages\MonitorSettings;
@@ -93,7 +94,9 @@ class AgentSiteMonitorTest extends TestCase
         $second = $this->runToEnd($this->request($hire, 'recheck'));
         $this->assertSame([self::URL.'/c'], array_keys($issue->refresh()->affected));
         $this->assertSame('partially_fixed', collect($this->report($second)['tickets'])->firstWhere('id', $issue->uuid)['status']);
-        $this->runToEnd($this->request($hire, 'recheck'));
+        $this->assertEqualsCanonicalizing([self::URL.'/a', self::URL.'/b'], collect($this->report($second)['tickets'])->firstWhere('id', $issue->uuid)['verified']);
+        $outage = $this->runToEnd($this->request($hire, 'recheck'));
+        $this->assertSame([self::URL.'/c'], collect($this->report($outage)['tickets'])->firstWhere('id', $issue->uuid)['unverified']);
         $this->assertNull($issue->refresh()->resolved_at);
         $this->assertCount(1, $issue->affected);
         $this->runToEnd($this->request($hire, 'recheck'));
@@ -258,6 +261,167 @@ class AgentSiteMonitorTest extends TestCase
         $this->assertSame('resolved', collect($this->report($fixed)['tickets'])->firstWhere('id', $ticket->uuid)['status']);
         $this->assertStringContainsString('Destination receipt remains unverified', $this->report($fixed)['summary']);
         Http::assertSentCount(6);
+    }
+
+    public function test_a_provider_receipt_only_closes_matching_event_issues_after_a_clean_retest_and_is_never_reused(): void
+    {
+        $this->journeys(['missing', 'passed', 'passed', 'duplicate', 'duplicate', 'passed']);
+        $hire = $this->assign(['event_name' => 'generate_lead', 'destination' => 'G-1234'], 'tag_manager');
+        $run = fn () => $this->actingAs($this->operator)->runToEnd($this->request($hire, 'inspect'));
+        $initial = $run();
+        $ticket = AgentSiteIssue::forCustomer($this->business)->where('code', 'tag_send_count')->sole();
+        $intercepted = $run();
+        $delivery = $this->report($intercepted)['delivery'];
+        $this->assertSame('passed', $delivery['browser']);
+        $this->assertFalse($delivery['verified']);
+        $this->assertContains($ticket->uuid, $delivery['issues']);
+        $this->assertNull($ticket->refresh()->resolved_at);
+
+        $receipt = route('agents.receipt', [$this->business, $intercepted]);
+        $proof = ['receipt_suffix' => 'a12Z', 'confirmed' => true, 'destination' => 'G-OTHER', 'tester' => 'someone@example.org'];
+        $this->post($receipt, $proof)->assertNotFound();
+        $member = User::factory()->create();
+        $this->business->users()->attach($member, ['role' => 'member']);
+        $this->actingAs($member)->post($receipt, $proof)->assertNotFound();
+        $other = Customer::factory()->createQuietly(['advertising_enabled' => false]);
+        $this->owner->customers()->attach($other, ['role' => 'owner']);
+        $this->actingAs($this->owner)->post(route('agents.receipt', [$other, $intercepted]), $proof)->assertNotFound();
+        $this->post(route('agents.receipt', [$this->business, $initial]), $proof)->assertSessionHasErrors('receipt_suffix');
+        $this->post($receipt, ['receipt_suffix' => 'someone@example.org'])->assertSessionHasErrors(['confirmed', 'receipt_suffix']);
+        $this->assertFalse($intercepted->events()->where('event', 'destination_receipt')->exists());
+        $this->post($receipt, $proof)->assertSessionHasNoErrors();
+        $this->post($receipt, ['receipt_suffix' => 'ZZZZ'] + $proof)->assertSessionHasNoErrors();
+        $event = $intercepted->events()->where('event', 'destination_receipt')->sole();
+        $this->assertSame($this->owner->id, $event->actor_user_id);
+        $this->assertSame('••••A12Z', $event->evidence['reference']);
+        $this->assertSame('G-1234', $event->evidence['destination']);
+        $this->assertStringNotContainsString('@', json_encode($event->evidence));
+        $this->assertNull($ticket->refresh()->resolved_at);
+        $this->assertSame($delivery, $this->report($intercepted)['delivery']);
+        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $page) => $page
+            ->where('hires.0.items.0.recordedReceipt.reference', '••••A12Z')->where('hires.0.items.0.report.delivery.verified', false));
+
+        $fixed = $run();
+        $verified = $this->report($fixed)['delivery'];
+        $this->assertTrue($verified['verified']);
+        $this->assertSame($fixed->uuid, $verified['retest']);
+        $this->assertSame($intercepted->uuid, $verified['receipt']['inspection']);
+        $this->assertContains($ticket->uuid, $verified['receipt']['issues']);
+        $this->assertNotNull($ticket->refresh()->resolved_at);
+        $html = view('reports.agent-pdf', ['customer' => $this->business, 'item' => $fixed, 'report' => $this->report($fixed)])->render();
+        $this->assertStringContainsString('Browser check passed', $html);
+        $this->assertStringContainsString('••••A12Z', $html);
+        $this->assertStringContainsString('the retest passed', $html);
+        $this->assertStringNotContainsString($this->owner->email, $html);
+        $regression = $run();
+        $this->assertSame(1, $ticket->refresh()->reopened);
+        $this->assertNull($ticket->resolved_at);
+        $this->actingAs($this->owner)->post(route('agents.receipt', [$this->business, $regression]), $proof)->assertSessionHasNoErrors();
+        $failed = $this->report($run())['delivery'];
+        $this->assertSame('failed', $failed['browser']);
+        $this->assertFalse($failed['verified']);
+        $this->assertNull($ticket->refresh()->resolved_at);
+        $again = $this->report($run())['delivery'];
+        $this->assertNull($again['receipt']);
+        $this->assertFalse($again['verified']);
+        $this->assertNull($ticket->refresh()->resolved_at);
+    }
+
+    public function test_invited_owner_can_opt_in_to_monitored_checks_and_retest_without_broadening_tool_access(): void
+    {
+        $this->journeys(['missing', 'passed']);
+        $this->business->forceFill(['agent_invite_only' => true, 'website' => self::URL])->saveQuietly();
+        $this->post(route('admin.agents.assign', $this->business), ['role' => 'tag_manager'])->assertSessionHasNoErrors();
+        $hire = $this->business->agentHires()->sole();
+        $url = route('agents.monitor', [$this->business, $hire]);
+        $this->actingAs($this->owner)->post(route('agents.website', [$this->business, $hire]), [
+            'consent' => true, 'website' => self::URL,
+        ])->assertSessionHasNoErrors();
+        $initial = $hire->refresh()->settings;
+        $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $page) => $page
+            ->where('hires.0.monitorVersion', $hire->scope_version));
+        $data = ['monitor' => true, 'version' => $hire->scope_version, 'page_limit' => 1, 'event_name' => 'generate_lead',
+            'destination' => 'G-1234', 'url' => 'https://other.example.org', 'managed_gtm' => true, 'tool_ids' => ['ga4' => 55]];
+        $this->actingAs($this->operator)->post($url, $data)->assertNotFound();
+        $this->actingAs($this->owner)->post($url, ['page_limit' => 21] + $data)->assertSessionHasErrors('page_limit');
+        $this->post($url, $data)->assertSessionHasNoErrors();
+        $this->post($url, $data)->assertSessionHasErrors('version');
+        $this->assertTrue($hire->refresh()->monitored());
+        $this->assertFalse($hire->settings['managed_gtm']);
+        $this->assertSame(self::URL, $hire->settings['url']);
+        $this->assertSame([], $hire->settings['tool_ids']);
+        $inspection = $this->runToEnd($hire->workItems()->where('status', 'queued')->sole());
+        app(AgentTools::class)->refresh($this->owner, $this->business);
+        $this->assertTrue($hire->refresh()->monitored());
+        $this->post(route('agents.receipt', [$this->business, $inspection]), [
+            'receipt_suffix' => 'B321', 'confirmed' => true, 'retest' => true,
+        ])->assertSessionHasNoErrors();
+        $retest = $this->runToEnd($hire->workItems()->where('status', 'queued')->sole());
+        $this->assertTrue($this->report($retest)['delivery']['verified']);
+        $this->post($url, ['version' => $hire->scope_version, 'monitor' => false])->assertSessionHasNoErrors();
+        $this->assertEquals($initial, $hire->refresh()->settings);
+        Http::assertSentCount(4);
+    }
+
+    public function test_a_receipt_cannot_close_an_issue_after_the_tester_loses_owner_access(): void
+    {
+        $this->journeys(['duplicate', 'passed']);
+        $hire = $this->assign(['event_name' => 'generate_lead', 'destination' => 'G-1234'], 'tag_manager');
+        $first = $this->runToEnd($this->request($hire, 'inspect'));
+        $receipt = route('agents.receipt', [$this->business, $first]);
+        $proof = ['receipt_suffix' => 'B123', 'confirmed' => true];
+        $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $this->operator->id])
+            ->post($receipt, $proof)->assertForbidden();
+        $this->flushSession();
+        $this->actingAs($this->owner)->post($receipt, $proof)->assertSessionHasNoErrors();
+        $this->business->users()->updateExistingPivot($this->owner->id, ['role' => 'member']);
+        $this->actingAs($this->operator);
+        $result = $this->report($this->runToEnd($this->request($hire, 'inspect')))['delivery'];
+        $this->assertSame('passed', $result['browser']);
+        $this->assertNull($result['receipt']);
+        $this->assertFalse($result['verified']);
+        $this->assertNotEmpty($result['issues']);
+    }
+
+    public function test_invited_seo_monitor_only_checks_approved_paths_and_does_not_enable_new_connections(): void
+    {
+        Http::fake([self::ROOT => Http::response(self::TITLE.self::BODY), self::URL => Http::response(self::BODY)]);
+        $this->business->forceFill(['agent_invite_only' => true])->saveQuietly();
+        $this->post(route('admin.agents.assign', $this->business), ['role' => 'seo_auditor'])->assertSessionHasNoErrors();
+        $hire = $this->business->agentHires()->sole();
+        $this->actingAs($this->owner)->post(route('agents.website', [$this->business, $hire]), [
+            'consent' => true, 'website' => self::ROOT,
+        ])->assertSessionHasNoErrors();
+        $scope = route('agents.monitor', [$this->business, $hire]);
+        $data = ['monitor' => true, 'version' => $hire->refresh()->scope_version, 'page_limit' => 2, 'paths' => '/services',
+            'search_console' => true, 'rendered' => true];
+        $this->post($scope, ['paths' => '/admin'] + $data)->assertSessionHasErrors('paths');
+        $this->post($scope, $data)->assertSessionHasNoErrors();
+        $this->assertFalse($hire->refresh()->settings['search_console']);
+        $this->assertFalse($hire->settings['rendered']);
+        $result = $this->report($this->runToEnd($hire->workItems()->where('status', 'queued')->sole()));
+        $this->assertSame([self::ROOT, self::URL], array_column($result['pages'], 'url'));
+        $this->assertArrayNotHasKey('delivery', $result);
+        $this->post($scope, ['version' => $hire->scope_version] + $data)->assertSessionHasNoErrors();
+        $this->post($scope, ['version' => $hire->scope_version] + $data)->assertSessionHasErrors('monitor');
+        $this->assertSame(1, $hire->workItems()->where('status', 'queued')->count());
+        Http::assertSentCount(2);
+    }
+
+    private function journeys(array $states): void
+    {
+        config(['browsershot.renderer_url' => 'https://renderer.test', 'browsershot.renderer_token' => 'fake']);
+        $silent = ['events' => 0, 'sends' => 0, 'unexpected' => 0, 'missing' => false, 'wrong_value' => false];
+        $sequence = Http::sequence();
+        foreach ($states as $state) {
+            $count = match ($state) {
+                'passed' => 1, 'missing' => 0, 'duplicate' => 2,
+                default => throw new \InvalidArgumentException('Unknown test journey'),
+            };
+            $sent = ['events' => $count, 'sends' => $count] + $silent;
+            $sequence->push(['result' => ['complete' => $sent, 'repeat' => $sent, 'abandon' => $silent, 'denied' => $silent]]);
+        }
+        Http::fake([self::URL => Http::response(self::TAG.self::BODY), 'https://renderer.test/render' => $sequence]);
     }
 
     public function test_owner_approves_the_exact_managed_change_with_retest_and_separate_restore_approval(): void

@@ -30,6 +30,8 @@ final class MarketingConnectorsTest extends TestCase
 
     private User $owner;
 
+    private bool $reporting = false;
+
     private Customer $business;
 
     protected function setUp(): void
@@ -113,6 +115,29 @@ final class MarketingConnectorsTest extends TestCase
         $this->assertSame('stale', ConnectorRegistry::status($grant)['state']);
     }
 
+    public static function disconnectPoints(): array
+    {
+        return ['between pipeline queries' => [1], 'before won deals' => [4]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('disconnectPoints')]
+    public function test_disconnect_during_a_hubspot_report_stops_the_next_read(int $disconnectAfter): void
+    {
+        $reads = 0;
+        Http::fake([self::SEARCH => function () use (&$reads, $disconnectAfter) {
+            if ($this->reporting && ++$reads === $disconnectAfter) {
+                app(AgentTools::class)->disconnect($this->owner, $this->business, 'hubspot');
+            }
+
+            return Http::response(['total' => 1]);
+        }]);
+        $this->shareHubspot();
+        $this->reporting = true;
+        $item = $this->work('crm_lifecycle_manager', 'cancelled');
+        $this->assertSame($disconnectAfter, $reads);
+        $this->assertFalse($item->events()->where('event', 'completed')->exists());
+    }
+
     public function test_provider_failure_records_a_safe_error_and_late_reads_cannot_overwrite_it(): void
     {
         Http::fake([self::SEARCH => Http::sequence()->push(['total' => 1])->push(['message' => 'secret-error'], 403)]);
@@ -181,6 +206,30 @@ final class MarketingConnectorsTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_a_day_still_in_progress_cannot_stand_in_for_a_closed_reporting_week(): void
+    {
+        $today = \Carbon\CarbonImmutable::today($this->business->timezone);
+        $csv = "date,spend,clicks,conversions\n";
+        foreach (range(7, 1) as $ago) {
+            $csv .= $today->subDays($ago)->toDateString().",10,1,0\n";
+        }
+        $closed = \App\Services\AgentWork\Connectors\SourceCoverage::advertising('performance', $today, trim($csv));
+        $this->assertSame([], $closed['missing']);
+        $this->assertFalse($closed['openDay']);
+        $this->assertSame($today->subDay()->toDateString(), $closed['end']);
+        $csv .= $today->toDateString().',900,1,0';
+        $this->post(route('agents.tools.share', [$this->business, 'performance']), [
+            'consent' => true, 'recipientIds' => app(AgentTools::class)->recipientIds($this->business, 'performance'),
+            'performance_csv' => $csv,
+        ])->assertSessionHasNoErrors();
+        $item = $this->work('reporting_analyst');
+        $this->assertTrue($item->hasIncompleteInputs());
+        $this->assertTrue($item->input_coverage['performance']['openDay']);
+        $this->assertSame($today->toDateString(), $item->input_coverage['performance']['end']);
+        $grant = AgentToolGrant::forCustomer($this->business)->where('tool', 'performance')->sole();
+        $this->assertSame('partial', ConnectorRegistry::status($grant)['state']);
+    }
+
     public function test_one_day_cannot_pass_for_a_full_week_even_with_multiple_revisions(): void
     {
         $source = $this->source('provider');
@@ -202,7 +251,18 @@ final class MarketingConnectorsTest extends TestCase
         $result = app(AgentReader::class)->report($hire->refresh());
         $this->assertSame('Unknown', array_column($result['report']['metrics'], 'value', 'label')['Net sales']);
         $this->assertContains('Restore missing evidence', array_column($result['report']['next_steps'], 'title'));
-        $this->assertSame('partial', app(BusinessFeeds::class)->options($this->business)['health']['state']);
+        $grant = AgentToolGrant::forCustomer($this->business)->where('tool', ConnectorRegistry::FEEDS)->sole();
+        $health = app(BusinessFeeds::class)->options($this->business)['health'];
+        $this->assertSame('partial', $health['state']);
+        $this->assertSame($yesterday, $health['coverage']['end']);
+        $this->assertCount(6, $health['coverage']['missing']);
+        $this->assertFalse($hire->workItems()->sole()->input_coverage[ConnectorRegistry::FEEDS]['complete']);
+        // An otherwise successful read from a recent cache entry cannot fill any missing dates.
+        ConnectorRegistry::record($grant, now()->addSecond()->toImmutable());
+        $health = app(BusinessFeeds::class)->options($this->business)['health'];
+        $this->assertNotNull($health['lastRead']);
+        $this->assertSame('partial', $health['state']);
+        $this->assertCount(6, $health['availability']['missing']);
         $member = User::factory()->create();
         $this->business->users()->attach($member, ['role' => 'member']);
         $this->assertArrayNotHasKey('businessFeeds', $this->actingAs($member)->get($url)->assertOk()->viewData('page')['props']);

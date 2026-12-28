@@ -44,7 +44,7 @@ final readonly class MarketingManager
             }
         }
 
-        $briefs = $this->reports->present($business, $recent, $roster);
+        $briefs = $this->reports->present($business, $recent, $roster, reviewer: $owner->id);
         $active = AgentConnection::forCustomer($business)->active()->where('user_id', $owner->id)
             ->where('can_investigate', true)->whereIn('id', $recent->pluck('agent_connection_id')->filter())->pluck('id');
         $canReview = $plan && $plan->status === 'active' && $plan->user_id === $owner->id
@@ -52,6 +52,10 @@ final readonly class MarketingManager
         foreach ($briefs as $i => $brief) {
             $run = $recent[$i];
             $briefs[$i]['via_plan'] = $run->marketing_plan_id !== null;
+            if (($run->marketing_plan_id && (! $canReview || $run->marketing_plan_id !== $plan->id || $plan->revision !== $run->plan_revision))
+                || ($run->agent_connection_id && ! $active->contains($run->agent_connection_id))) {
+                unset($briefs[$i]['weekly']);
+            }
             if ($canReview && $run->marketing_plan_id === $plan->id && $plan->revision === $run->plan_revision) {
                 $briefs[$i]['owner_review_url'] = route('agents.follow-ups.show', [$business, $run]);
             }

@@ -2,7 +2,9 @@
 
 namespace App\Services\AgentWork;
 
+use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
+use App\Models\Customer;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -50,6 +52,22 @@ final class HubSpotAccess
     public function connect(#[\SensitiveParameter] string $code): array
     {
         return $this->exchange(['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => route('agents.hubspot.callback')]);
+    }
+
+    /** Check the original assignment and grant at each outbound read, including after waiting on the shared cache. */
+    public function agentToken(AgentHire $hire, AgentToolGrant $grant): string
+    {
+        $active = AgentHire::forCustomer($grant->customer_id)->where('status', 'active')
+            ->where('scope_version', $hire->scope_version)->with('customer')->find($hire->id);
+        if (! $active || ! $active->customer instanceof Customer || ($active->settings['tool_ids']['hubspot'] ?? null) !== $grant->id) {
+            throw $this->unavailable();
+        }
+        $current = app(AgentTools::class)->forHire($active, $active->customer, 'hubspot')['hubspot'] ?? null;
+        if (! $current || ! $current->is($grant)) {
+            throw $this->unavailable();
+        }
+
+        return $this->token($current);
     }
 
     public function token(AgentToolGrant $grant): string

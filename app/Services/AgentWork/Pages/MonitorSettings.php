@@ -58,6 +58,16 @@ final class MonitorSettings
         return $settings + ['managed_gtm' => $managed] + $tag;
     }
 
+    /** These optional checks belong to the approved website, never to an imported grant. */
+    public static function ownerOptions(AgentHire $hire): array
+    {
+        return $hire->monitored() && $hire->usesOwnerSetup()
+            ? array_intersect_key($hire->settings, array_flip([
+                'monitor', 'paths', 'page_limit', 'monitor_frequency', 'event_name', 'destination', 'required_fields',
+                'value_cents', 'container_id', 'managed_gtm', 'search_console', 'rendered',
+            ])) : [];
+    }
+
     public static function matches(Customer $business, string $url): bool
     {
         $host = parse_url($business->website ?? '', PHP_URL_HOST);
@@ -68,7 +78,7 @@ final class MonitorSettings
     public static function scope(AgentHire $hire): string
     {
         $settings = $hire->settings;
-        unset($settings['monitor_frequency'], $settings['page_limit']);
+        unset($settings['monitor_frequency'], $settings['page_limit'], $settings['tool_ids'], $settings['source_ids']);
         ksort($settings);
 
         return hash('sha256', json_encode($settings, JSON_THROW_ON_ERROR));

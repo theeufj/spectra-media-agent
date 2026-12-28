@@ -44,20 +44,29 @@ final class CreativeStudioMcpTest extends TestCase
         Storage::fake('local');
         Mail::fake();
         $this->owner = User::factory()->create();
-        $this->business = app(WorkspaceInvitations::class)->create($this->owner->email, ['ad_creative_producer']);
-        $this->business->users()->attach($this->owner, ['role' => 'owner']);
-        $this->actingAs($this->owner)->post(route('agents.setup', $this->business), [
-            'website' => '1.1.1.1/shop', 'timezone' => 'UTC',
-        ])->assertSessionHasNoErrors()->assertRedirect();
+        $this->business = $this->studioBusiness($this->owner, '1.1.1.1/shop');
         $this->token = $this->issue(true);
         $this->brief = ['request_id' => (string) Str::uuid(), 'prompt' => 'Confidential brief showing the blue bike',
             'format' => 'square', 'count' => 1, 'caption' => 'Ride this weekend'];
     }
 
+    private function studioBusiness(User $owner, string $website): Customer
+    {
+        auth()->forgetGuards();
+        $business = app(WorkspaceInvitations::class)->create($owner->email, ['ad_creative_producer']);
+        $business->users()->attach($owner, ['role' => 'owner']);
+        $this->actingAs($owner)->post(route('agents.setup', $business), [
+            'website' => $website, 'timezone' => 'UTC',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        return $business->refresh();
+    }
+
     private function issue(bool $create): string
     {
         return $this->actingAs($this->owner)->postJson(route('agents.connections.tokens.store', $this->business), [
-            'name' => 'Studio client', 'days' => 7, 'can_create' => $create, 'agents' => [$this->business->agentHires()->sole()->uuid],
+            'name' => 'Studio client', 'days' => 7, 'can_create' => $create,
+            'agents' => [$this->business->agentHires()->sole()->uuid],
         ])->assertCreated()->json('token');
     }
 
@@ -78,6 +87,110 @@ final class CreativeStudioMcpTest extends TestCase
     private function create(array $changes = []): TestResponse
     {
         return $this->tool($changes + $this->brief, 'create_creative_drafts');
+    }
+
+    /** Local release check. Two separate owners, two expiring tokens, one fake image and no publication. */
+    public function test_first_five_mcp_isolates_businesses_and_requires_the_owner_to_share_a_private_draft(): void
+    {
+        $ownerToken = $this->token;
+        $grant = AgentConnection::forCustomer($this->business)->sole();
+        $read = $this->readReportBeforeAndAfterFailure();
+
+        // Adding a specialist after connection must not expand an existing grant.
+        app(WorkspaceInvitations::class)->addAgent($this->business, 'social_media_manager');
+        $later = $this->business->agentHires()->where('role', 'social_media_manager')->sole();
+        $this->tool([], 'list_agents')->assertJsonCount(1, 'result.structuredContent.agents')->assertDontSee($later->uuid);
+        $this->tool(['agent_uuid' => $later->uuid], 'get_agent_capabilities')->assertJsonPath('result.isError', true);
+
+        [$asset, $preview] = $this->sharePrivatePreview();
+        $otherOwner = User::factory()->create();
+        $other = $this->studioBusiness($otherOwner, '1.1.1.1/other');
+        $otherHire = $other->agentHires()->sole();
+        $this->get($preview)->assertNotFound();
+        $this->token = $this->postJson(route('agents.connections.tokens.store', $other), [
+            'name' => 'Other assistant', 'days' => 7, 'can_create' => true, 'can_investigate' => true, 'agents' => [$otherHire->uuid],
+        ])->assertCreated()->json('token');
+        $this->tool([], 'list_agents')->assertJsonPath('result.structuredContent.agents.0.agent_uuid', $otherHire->uuid);
+        $unknown = $this->tool(['agent_uuid' => $otherHire->uuid, 'work_uuid' => (string) Str::uuid()], 'get_report')
+            ->assertJsonPath('result.isError', true)->json();
+        $this->tool($read, 'get_report')->assertExactJson($unknown);
+        $this->tool(['agent_uuid' => $otherHire->uuid, 'work_uuid' => $read['work_uuid']], 'get_report')->assertExactJson($unknown);
+        $this->tool(['asset_uuids' => [$asset->uuid]])->assertJsonPath('result.isError', true)->assertDontSee('Ride this weekend');
+
+        $this->assertApprovalAndPublicationUnavailable();
+        $this->assertDatabaseCount('agent_follow_ups', 0);
+        $this->assertDatabaseCount('marketing_executions', 0);
+        $this->assertDatabaseCount('content_posts', 0);
+        $this->assertDatabaseCount('creative_reviews', 1);
+        Http::assertSentCount(1);
+
+        $otherToken = $this->token;
+        $this->actingAs($this->owner)->delete(route('agents.connections.destroy', [$this->business, $grant]))->assertRedirect();
+        $this->token = $ownerToken;
+        $this->rpc('tools/call', ['name' => 'get_report', 'arguments' => $read])->assertUnauthorized();
+        $this->token = $otherToken;
+        $this->tool([], 'list_agents')->assertJsonCount(1, 'result.structuredContent.agents');
+        $this->travel(7)->days();
+        $this->rpc('tools/list')->assertUnauthorized();
+    }
+
+    private function readReportBeforeAndAfterFailure(): array
+    {
+        $producer = $this->business->agentHires()->sole();
+        $run = fn (string $status) => $producer->workItems()->create([
+            'customer_id' => $this->business->id, 'action' => 'draft', 'status' => $status,
+            'trigger' => 'manual', 'request_key' => (string) Str::uuid(), 'scope_version' => $producer->scope_version,
+            'target' => $this->business->website, 'deadline_at' => now()->addDay(),
+        ]);
+        $report = $run('completed');
+        $report->record('completed', null, ['title' => 'Bike launch copy']);
+        $read = ['agent_uuid' => $producer->uuid, 'work_uuid' => $report->uuid];
+        $this->tool($read, 'get_report')->assertJsonPath('result.structuredContent.report.title', 'Bike launch copy')
+            ->assertJsonPath('result.structuredContent.work.outdated', false);
+        $report->forceFill(['needs_refresh' => true])->save();
+        $this->tool($read, 'get_report')->assertJsonPath('result.structuredContent.work.outdated', true);
+        $failed = $run('failed');
+        $failed->forceFill(['finished_at' => now()])->save();
+        $this->tool(['agent_uuid' => $producer->uuid], 'get_latest_report')
+            ->assertJsonPath('result.structuredContent.work.work_uuid', $report->uuid)
+            ->assertJsonPath('result.structuredContent.work.outdated_reason', 'newer_run_failed')
+            ->assertJsonPath('result.structuredContent.work.failed_work_uuid', $failed->uuid);
+
+        return $read;
+    }
+
+    private function sharePrivatePreview(): array
+    {
+        $this->fakeProvider();
+        $this->create()->assertJsonPath('result.structuredContent.assets.0.status', 'queued');
+        $asset = StudioAsset::forCustomer($this->business)->sole();
+        app()->call([new GenerateStudioImage($this->business->id, $asset->id), 'handle']);
+        $this->tool()->assertJsonPath('result.structuredContent.assets.0.status', 'ready');
+        $this->assertDatabaseCount('creative_reviews', 0);
+        $reviewer = User::factory()->create();
+        $this->business->users()->attach($reviewer, ['role' => 'member']);
+        $this->actingAs($this->owner)->post(route('agents.creative-reviews.store', $this->business), [
+            'asset' => $asset->uuid, 'caption' => 'Owner-approved preview', 'reviewers' => [$reviewer->uuid],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $review = CreativeReview::forCustomer($this->business)->sole();
+        $preview = route('agents.creative-reviews.preview', [$this->business, $review]);
+        $this->actingAs($reviewer)->get($preview)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+
+        return [$asset, $preview];
+    }
+
+    private function assertApprovalAndPublicationUnavailable(): void
+    {
+        // Even a client with both optional scopes may only investigate and create private drafts.
+        $tools = $this->rpc('tools/list')->assertOk()->json('result.tools');
+        $this->assertEqualsCanonicalizing(['ask_marketing_manager', 'create_creative_drafts'],
+            collect($tools)->reject(fn ($tool) => $tool['annotations']['readOnlyHint'])->pluck('name')->all());
+        foreach (['approve_standing_permissions', 'publish_post', 'share_creative_draft'] as $name) {
+            $this->rpc('tools/call', ['name' => $name])->assertJsonPath('error.code', -32602);
+        }
+        $this->tool(['question' => 'Review this week', 'standing_approval' => true], 'ask_marketing_manager')
+            ->assertJsonPath('result.isError', true);
+        $this->create(['publish' => true])->assertJsonPath('result.isError', true);
     }
 
     public function test_ui_is_discoverable_and_has_no_embedded_credentials_or_data_and_is_not_available_to_report_readers(): void

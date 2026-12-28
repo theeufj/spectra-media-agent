@@ -1,3 +1,4 @@
+import { ReadHealth } from './BusinessFeeds';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowRightIcon, UserPlusIcon } from '@heroicons/react/24/outline';
 import { useState } from 'react';
@@ -113,6 +114,8 @@ function ClientOnboarding({ businesses, pilot }) {
         return { business, agents, ready, reported, onboarded, step, hire, owner };
     }).sort((a, b) => Number(a.onboarded) - Number(b.onboarded));
     const total = clients.filter(client => client.onboarded).length;
+    const signed = clients.filter(client => pilot[client.business.uuid].baseline === 'accepted').length;
+    const stages = { unbriefed: 'Create pilot brief', waiting: 'Check baseline evidence', review: 'Awaiting owner sign-off', accepted: 'Baseline accepted', recheck: 'New sign-off required' };
 
     return <section className="mt-8 overflow-hidden rounded-2xl border border-stone-200 bg-white">
         <div className="p-5 sm:p-6">
@@ -125,7 +128,8 @@ function ClientOnboarding({ businesses, pilot }) {
                 <div className="h-full rounded-full bg-emerald-600" style={{ width: Math.min(100, total * 100 / target) + '%' }} />
             </div>
             <p className="text-sm leading-6 text-slate-600">
-                Choose <strong>Track client</strong> below for each new business. A client counts when a verified owner has set up the website and at least one active agent has a usable report from its current sources. Tracking never changes access or sends email.
+                <strong className="mb-1 block text-slate-950">{signed} of {target} baselines accepted</strong>
+                Choose <strong>Track client</strong> below for each new business. Onboarding tracks technical setup and a usable report. Only the named owner can accept the agreed outcome and next action. Tracking never changes access or sends email.
             </p>
         </div>
         {clients.map(({ business, agents, ready, reported, onboarded, step, hire, owner }) => (
@@ -145,6 +149,21 @@ function ClientOnboarding({ businesses, pilot }) {
                     className="rounded-lg border border-stone-300 px-3 py-2 font-medium hover:bg-stone-50">
                     Weekly review <span className="sr-only">for {business.name}</span>
                 </Link>
+                {pilot[business.uuid].baseline && <div className="flex w-full flex-wrap items-start justify-between gap-3">
+                    <Link href={route('admin.agents.show', business.uuid) + '#pilot-brief'} className="font-semibold text-brand-darker hover:underline">
+                        {stages[pilot[business.uuid].baseline]}<span className="sr-only"> for {business.name}</span>
+                    </Link>
+                    {pilot[business.uuid].sources?.length ? <details className="min-w-0 grow basis-80">
+                        <summary className="cursor-pointer font-semibold">Shared sources · {pilot[business.uuid].sources.length}</summary>
+                        {pilot[business.uuid].sources.map(source => <div key={source.name} className="mt-3 break-words rounded-xl bg-stone-50 p-4">
+                            <p className="font-semibold">{source.name} · {source.resource}</p>
+                            <p>Owner · {source.person}</p>
+                            <div className="flex flex-wrap gap-x-3">{source.recipients.map(agent =>
+                                <Link className="font-medium text-brand-dark underline" key={agent.uuid} href={route('admin.agents.show', business.uuid) + '#hire-' + agent.uuid}>{agent.name}</Link>)}</div>
+                            <ReadHealth health={source.health} feeds={source.feeds} upload={source.upload} active={source.active} person={source.person} operator />
+                        </div>)}
+                    </details> : <p className="text-slate-600">No tools shared with agents</p>}
+                </div>}
             </div>
         ))}
     </section>;

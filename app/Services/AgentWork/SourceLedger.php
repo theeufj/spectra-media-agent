@@ -31,6 +31,15 @@ final class SourceLedger
         return $this->write($source, $day, $rows, null, $binding);
     }
 
+    public static function validateDay(Customer $customer, string $day, ?int $revision): void
+    {
+        $today = now($customer->timezone ?: 'UTC')->toDateString();
+        Validator::make(compact('day', 'revision'), [
+            'day' => ['required', 'date_format:Y-m-d', 'after_or_equal:1970-01-01', 'before:'.$today],
+            'revision' => ['nullable', 'integer', 'between:1,2147483647'],
+        ])->validate();
+    }
+
     private function write(AgentSource $source, string $day, array $rows, ?int $revision, ?string $binding): AgentSourceDay
     {
         $rows = SourceRows::validate($source->kind, $rows);
@@ -48,11 +57,7 @@ final class SourceLedger
             }
             $this->catalogue->requireEnabled($current->customer_id);
             $customer = Customer::where('is_sandbox', false)->findOrFail($current->customer_id);
-            $today = now($customer->timezone ?: 'UTC')->toDateString();
-            Validator::make(compact('day', 'revision'), [
-                'day' => ['required', 'date_format:Y-m-d', 'after_or_equal:1970-01-01', 'before:'.$today],
-                'revision' => ['nullable', 'integer', 'between:1,2147483647'],
-            ])->validate();
+            self::validateDay($customer, $day, $revision);
 
             $last = $current->days()->where('day', $day)->latest('revision')->first();
             if ($last && ($revision === null || $revision <= $last->revision)) {

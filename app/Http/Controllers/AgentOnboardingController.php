@@ -109,6 +109,8 @@ final class AgentOnboardingController extends Controller
                     'account' => $customer->facebook_ads_account_id,
                 ],
             ] : []),
+            'pilotBrief' => fn () => $enabled && ($operator || $owner) && ! $request->session()->has('impersonate_user_id') && ! $user->banned_at
+                ? app(\App\Services\AgentWork\PilotBaselines::class)->page($customer, $user, $operator) : null,
             'weeklyReviewUrl' => $enabled && $customer->website && $customer->agent_invite_only && ! $customer->hasAdvertising()
                 && ($operator || $owner) && ! $request->session()->has('impersonate_user_id') && ! $user->banned_at
                 ? route($operator ? 'admin.agents.weekly-review' : 'agents.weekly-review.show', $customer) : null,
@@ -165,6 +167,9 @@ final class AgentOnboardingController extends Controller
             abort_unless($user->can('view', $customer) && $user->customers()->whereKey($customer->id)->exists(), 404);
         }
         $report = $item->events()->where('event', 'completed')->firstOrFail()->evidence;
+        if (isset($report['delivery'])) {
+            $report['delivery']['recorded'] = $item->events()->where('event', 'destination_receipt')->first()?->evidence;
+        }
         try {
             $bytes = $pdf->agentReport($customer, $item, ReportKnowledge::publicReport($report));
         } catch (\Throwable $e) {
@@ -200,12 +205,12 @@ final class AgentOnboardingController extends Controller
         $items = $hire->workItems()
             ->where(fn ($query) => $query->whereIn('id', $ids->push($last)->filter())->orWhereIn('status', AgentWorkItem::OPEN_STATUSES))
             ->when($operator, fn ($query) => $query->withSum('events', 'staff_minutes'))->latest('id')
-            ->with(['events' => fn ($query) => $query->where('event', 'completed')])->get();
+            ->with(['events' => fn ($query) => $query->whereIn('event', ['completed', 'destination_receipt'])])->get();
 
         // Re-authorise once per hire, including for historical reports. Only
         // verified owners see advice derived from currently shared versions.
-        $titles = $knowledge && $items->contains(fn ($item) => isset($item->events->first()?->evidence['knowledge_guidance'])
-            || isset($item->events->first()?->evidence['knowledge_warning']))
+        $titles = $knowledge && $items->contains(fn ($item) => isset($item->events->firstWhere('event', 'completed')?->evidence['knowledge_guidance'])
+            || isset($item->events->firstWhere('event', 'completed')?->evidence['knowledge_warning']))
             ? $knowledge->titles($hire) : null;
 
         $requestedChanges = $managedTags ? $hire->workItems()->where('action', 'publish_tag')
@@ -214,8 +219,11 @@ final class AgentOnboardingController extends Controller
         return [
             'plan' => $this->plans->current($hire),
             'monitored' => $hire->monitored(),
+            'monitorVersion' => $knowledge && $hire->usesOwnerSetup() && in_array($hire->role, ['seo_auditor', 'tag_manager'], true)
+                ? $hire->scope_version : null,
             'monitorScope' => $hire->monitored() ? array_intersect_key($hire->settings, array_flip([
                 'page_limit', 'paths', 'event_name', 'destination', 'search_console', 'rendered', 'managed_gtm', 'container_id',
+                ...($knowledge && $hire->usesOwnerSetup() ? ['required_fields', 'value_cents'] : []),
             ])) : null,
             'uuid' => $hire->uuid, 'role' => $hire->role, 'name' => $this->catalogue->name($hire->role),
             'ownerSetup' => $hire->usesOwnerSetup(),
@@ -238,8 +246,12 @@ final class AgentOnboardingController extends Controller
                     && ! in_array('gtm:'.$item->uuid, $requestedChanges, true)))
                     ? array_intersect_key($item->change_plan, array_flip(['title', 'before', 'after', 'version', 'container_id', 'risk', 'recovery', 'detail', 'kind'])) : null,
                 'pdf_url' => $item->revision || ($item->scan_state['complete'] ?? false) ? route($operator ? 'admin.agents.pdf' : 'agents.pdf', [$hire->customer, $item]) : null,
+                ...($hire->role === 'tag_manager' ? [
+                    'recordedReceipt' => $item->events->firstWhere('event', 'destination_receipt')?->evidence,
+                    'receiptEligible' => $hire->monitored() && $item->scope_version === $hire->scope_version && $item->is($items->first()),
+                ] : []),
                 ...($operator ? ['staff_minutes' => (int) $item->getAttribute('events_sum_staff_minutes')] : []),
-                'report' => ($report = $item->events->first()?->evidence) === null ? null
+                'report' => ($report = $item->events->firstWhere('event', 'completed')?->evidence) === null ? null
                     : ReportKnowledge::present($report, $titles),
             ]),
             ...($operator ? [

@@ -97,7 +97,7 @@ final class AgentTool extends ConnectorTool
             ] + $reader->agents($hires));
             // Discovery, failures and empty results never satisfy a connection test.
             if ($hires->isNotEmpty() && $grant->exists) {
-                $grant->increment('list_revision');
+                $grant->increment('list_revision', 1, ['last_listed_at' => now()]);
             }
 
             return $result;
