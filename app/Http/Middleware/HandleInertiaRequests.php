@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Rules\CloudflareTurnstile;
+use App\Services\PortalAnalytics;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -27,6 +28,7 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'inviteOnly' => true,
+            'portalMilestone' => fn () => PortalAnalytics::pending($request),
             'auth' => [
                 'user' => $user ? [
                     ...$user->only(['id', 'name', 'email']),

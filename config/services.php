@@ -14,6 +14,10 @@ return [
     |
     */
 
+    'portal_analytics' => [
+        'measurement_id' => env('PORTAL_GA4_MEASUREMENT_ID'),
+    ],
+
     'postmark' => [
         'token' => env('POSTMARK_TOKEN'),
     ],

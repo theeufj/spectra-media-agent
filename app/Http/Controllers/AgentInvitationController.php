@@ -13,6 +13,7 @@ use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentGoogleClient;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\AgentWork\WorkUnavailable;
+use App\Services\PortalAnalytics;
 use App\Support\AgentSignIn;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -231,6 +232,7 @@ final class AgentInvitationController extends Controller
         CustomerScope::flush();
         $request->session()->forget(['agent_hire_intent', 'url.intended']);
         $request->session()->put('active_customer_id', $business->id);
+        PortalAnalytics::milestone('invitation_accepted');
 
         return redirect()->route('agents.workspace', $business);
     }

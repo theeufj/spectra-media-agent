@@ -19,6 +19,8 @@ $app = Application::configure(basePath: dirname(__DIR__))
         if (app()->bound('config') && config('agent_work.legacy')) {
             (require __DIR__.'/../tests/Fixtures/Legacy/middleware.php')($middleware);
         } else {
+            // A preference read by the browser, never an authorisation credential.
+            $middleware->encryptCookies(except: ['sts_analytics']);
             $middleware->web(prepend: [
                 \App\Http\Middleware\DetectTenant::class,
                 \App\Http\Middleware\SecurityHeaders::class,

@@ -11,6 +11,7 @@ use App\Services\AgentWork\Connectors\BusinessFeeds;
 use App\Services\AgentWork\Connectors\ConnectorRegistry;
 use App\Services\AgentWork\Connectors\SourceCoverage;
 use App\Services\AgentWork\Connectors\WebsiteCheck;
+use App\Services\PortalAnalytics;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -390,6 +391,10 @@ final class AgentTools
         }
         $grant->save();
         $this->forgetUnusedAuthorization($previous);
+        // A later selection in the same Google review can still roll back the entire group.
+        if (! $previous && in_array($tool, ConnectorRegistry::LIVE, true)) {
+            DB::afterCommit(static fn () => PortalAnalytics::milestone('source_connected'));
+        }
 
         return [$grant, (bool) ($ids || $previous?->hire_ids)];
     }
