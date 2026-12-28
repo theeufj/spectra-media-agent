@@ -128,7 +128,7 @@ final class GoogleCampaignExecutionTest extends TestCase
         $plan = $this->channel->prepare($this->business, self::BINDING, self::ENABLE);
         self::assertContains('AUD 50.00', $plan['preview']);
         self::assertStringContainsString('individual day', $plan['preview']['Spend risk']);
-        $result = $this->channel->execute($this->business, self::BINDING, json_decode(json_encode($plan['payload']), true));
+        $result = $this->channel->execute($this->business, self::BINDING, json_decode(json_encode($plan['payload']), true), static fn () => null);
         self::assertSame(self::RESOURCE, $result['reference']);
         self::assertSame([], $this->rows);
         self::assertCount(1, $this->writes);
@@ -147,9 +147,9 @@ final class GoogleCampaignExecutionTest extends TestCase
         $enabled = $this->row(CampaignStatus::ENABLED);
         $this->rows = [$enabled, $enabled, $this->row(), $this->row()];
         $payload = $this->channel->prepare($this->business, self::BINDING, ['status' => 'PAUSED'])['payload'];
-        $this->channel->execute($this->business, self::BINDING, $payload);
+        $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null);
         self::assertSame(CampaignStatus::PAUSED, $this->writes[0]->getOperations()[0]->getUpdate()->getStatus());
-        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload));
+        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null));
         self::assertCount(1, $this->writes);
     }
 
@@ -207,9 +207,9 @@ final class GoogleCampaignExecutionTest extends TestCase
             $row = $this->row();
             $change($row);
             $this->rows = [$row];
-            $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload));
+            $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null));
         }
-        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload));
+        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null));
         self::assertSame([], $this->writes);
     }
 
@@ -218,7 +218,7 @@ final class GoogleCampaignExecutionTest extends TestCase
         $this->rows = [$this->row(), $this->row()];
         $payload = $this->channel->prepare($this->business, self::BINDING, self::ENABLE)['payload'];
         Customer::whereKey($this->business->id)->update(['google_ads_link_status' => null]);
-        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload));
+        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null));
         self::assertSame([], $this->writes);
     }
 
@@ -239,7 +239,7 @@ final class GoogleCampaignExecutionTest extends TestCase
             $this->rows = [$this->row(), $this->row(), $this->row()];
             $payload = $this->channel->prepare($this->business, self::BINDING, self::ENABLE)['payload'];
             try {
-                $this->channel->execute($this->business, self::BINDING, $payload);
+                $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null);
                 self::fail('An unconfirmed write was marked successful.');
             } catch (RuntimeException $e) {
                 self::assertNotInstanceOf(ExecutionBlocked::class, $e);

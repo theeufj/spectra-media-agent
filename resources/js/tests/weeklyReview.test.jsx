@@ -56,4 +56,36 @@ describe('Weekly review', () => {
         expect(screen.queryByRole('spinbutton')).toBeNull();
         expect(screen.queryByText('Save weekly review')).toBeNull();
     });
+    it('allocates the work log once across multiple roles and shows the 60% warning only in the admin view', () => {
+        const costs = {
+            version: 'v1', currency: 'AUD', url: '/weekly/costs',
+            summary: {
+                roles: [{ recurring: 2500, setup: 5000, development: 1500 }],
+                recurring: { minutes: 21, labour: 2500, cost: 3600, profit: 2400, marginBps: 4000, belowFloor: true },
+                setup: { minutes: 30, labour: 5000, cost: null, profit: null, marginBps: null, belowFloor: null },
+                development: { minutes: 10, labour: 1500 },
+            },
+        };
+        const { rerender } = render(<WeeklyReview {...props} operator deliveryCosts={costs} />);
+        expect(screen.getByText('40.00% margin · Below 60% floor')).toBeTruthy();
+        expect(screen.getByText('Margin unavailable')).toBeTruthy();
+        expect(screen.getByText(/Product development took 10 min and cost AUD 15.00/)).toBeTruthy();
+        expect(screen.getByText('Logged · 21 of 21 min')).toBeTruthy();
+        fireEvent.change(screen.getByLabelText('Role name'), { target: { value: 'Analyst' } });
+        fireEvent.change(screen.getByLabelText('Hourly cost'), { target: { value: '90.01' } });
+        fireEvent.click(screen.getByText('Add role'));
+        fireEvent.change(screen.getAllByLabelText('Role name')[1], { target: { value: 'Support' } });
+        fireEvent.change(screen.getAllByLabelText('Other recurring')[1], { target: { value: '10' } });
+        fireEvent.click(screen.getByText('Save delivery costs'));
+        expect(post).toHaveBeenCalledWith('/weekly/costs', expect.objectContaining({
+            week: week.week, version: 'v1',
+            delivery_costs: expect.objectContaining({ roles: [
+                expect.objectContaining({ name: 'Analyst', rate: '90.01', logged: 21 }),
+                expect.objectContaining({ name: 'Support', logged: 0, extra: '10' }),
+            ] }),
+        }));
+        rerender(<WeeklyReview {...props} deliveryCosts={costs} />);
+        expect(screen.queryByText('Delivery costs')).toBeNull();
+        expect(screen.queryByText(/Below 60% floor/)).toBeNull();
+    });
 });

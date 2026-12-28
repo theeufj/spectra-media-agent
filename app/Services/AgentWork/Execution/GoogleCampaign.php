@@ -52,7 +52,7 @@ final class GoogleCampaign implements ExecutionChannel
         return compact('preview', 'payload');
     }
 
-    public function execute(Customer $business, array $binding, array $payload, ?\Closure $beforeWrite = null): array
+    public function execute(Customer $business, array $binding, array $payload, \Closure $beforeWrite): array
     {
         [$client, $current] = $this->preflight($business, $binding, is_array($payload['input'] ?? null) ? $payload['input'] : []);
         if ($payload !== $current) {
@@ -75,10 +75,7 @@ final class GoogleCampaign implements ExecutionChannel
             throw new ExecutionBlocked('The Google Ads status update could not be prepared.');
         }
 
-        // A standing instruction may be withdrawn during the remote preflight.
-        if ($beforeWrite) {
-            $beforeWrite();
-        }
+        $beforeWrite();
 
         // From this point a timeout or mismatch is an unknown outcome, never a safe retry.
         try {

@@ -33,7 +33,37 @@ final class SourceRows
             throw ValidationException::withMessages(['snapshot' => 'Send a business day, integer revision and complete list of rows.']);
         }
 
-        $rows = array_map(static function ($row) {
+        return [$body->day, $body->revision, self::rows($body->rows)];
+    }
+
+    /** @return array{string, int, string, array, array} */
+    public static function decodeBookingDay(#[\SensitiveParameter] string $json): array
+    {
+        $body = json_decode($json, false, 8);
+        if (! is_object($body) || array_diff(array_keys((array) $body), ['day', 'revision', 'currency', 'provider', 'website'])
+            || ! is_string($body->day ?? null) || ! is_int($body->revision ?? null)
+            || ! in_array($body->currency ?? null, \App\Models\AgentSource::CURRENCIES, true)
+            || ! is_array($body->provider ?? null) || ! is_array($body->website ?? null)) {
+            throw ValidationException::withMessages(['snapshot' => 'Send a business day, integer revision, currency and separate provider and website lists.']);
+        }
+
+        foreach ($body->provider as $row) {
+            if (($row->refunded_cents ?? 0) !== 0 && ($row->status ?? null) !== 'confirmed') {
+                throw ValidationException::withMessages(['provider' => 'Apply a refund to the original confirmed sale.']);
+            }
+        }
+        foreach ($body->website as $row) {
+            if (! isset($row->kind)) {
+                throw ValidationException::withMessages(['website' => 'Specify the kind of each recorded website event.']);
+            }
+        }
+
+        return [$body->day, $body->revision, $body->currency, self::rows($body->provider), self::rows($body->website)];
+    }
+
+    private static function rows(array $rows): array
+    {
+        return array_map(static function ($row) {
             if (! is_object($row)) {
                 return null;
             }
@@ -42,9 +72,7 @@ final class SourceRows
             }
 
             return (array) $row;
-        }, $body->rows);
-
-        return [$body->day, $body->revision, $rows];
+        }, $rows);
     }
 
     public static function validate(string $kind, array $rows): array

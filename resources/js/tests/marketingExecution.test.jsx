@@ -243,6 +243,18 @@ describe('Owner live actions', () => {
         expect(button('Cancel')).toBeDisabled();
     });
 
+    it('shows the original receipt alongside verified recovery without offering replay', () => {
+        render(page({ channels: {}, history: [{
+            ...review, status: 'succeeded', receipt: { summary: 'Title updated', reference: 'Page 17' },
+            recovery: { title: 'Rollback verified', detail: 'Previous values restored.', at: '2026-12-27T02:00:00Z' },
+        }] }));
+        expect(screen.getByText('Page 17')).toBeVisible();
+        expect(screen.getByText('Rollback verified')).toBeVisible();
+        expect(screen.getByText('Support reference · one')).toBeVisible();
+        expect(screen.queryByRole('button')).toBeNull();
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
     it('allows cancellation while queued and never offers a retry when the outcome is unknown', () => {
         const { rerender } = render(page({ history: [{ ...review, status: 'queued' }] }));
         expect(usePoll).toHaveBeenCalledWith(5000, { only: ['history', 'channels'] });

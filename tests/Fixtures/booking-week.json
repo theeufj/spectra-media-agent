@@ -1,0 +1,29 @@
+[
+    {
+        "day": "2026-02-24", "revision": 1, "currency": "AUD",
+        "provider": [{"reference":"B01","status":"confirmed","amount_cents":10000}],
+        "website": [{"reference":"B01","event_id":"W1","kind":"booking"},{"reference":"B02","event_id":"W2","kind":"enquiry"}]
+    },
+    {
+        "day": "2026-02-25", "revision": 1, "currency": "AUD",
+        "provider": [{"reference":"B02","status":"pending","amount_cents":8000}],
+        "website": [{"reference":"B02","event_id":"W3","kind":"booking"}]
+    },
+    {
+        "day": "2026-02-26", "revision": 1, "currency": "AUD",
+        "provider": [{"reference":"B03","status":"confirmed","amount_cents":12500}],
+        "website": []
+    },
+    {
+        "day": "2026-02-27", "revision": 1, "currency": "AUD",
+        "provider": [{"reference":"B04","status":"confirmed","amount_cents":8250}],
+        "website": [{"reference":"B04","event_id":"W4","kind":"booking"}]
+    },
+    {
+        "day": "2026-02-28", "revision": 1, "currency": "AUD",
+        "provider": [{"reference":"B05","status":"cancelled","amount_cents":5000}],
+        "website": []
+    },
+    {"day":"2026-03-01","revision":1,"currency":"AUD","provider":[],"website":[]},
+    {"day":"2026-03-02","revision":1,"currency":"AUD","provider":[],"website":[{"reference":"B06","event_id":"W5","kind":"enquiry"}]}
+]

@@ -46,7 +46,7 @@ final class WordPressPage implements ExecutionChannel
         ]];
     }
 
-    public function execute(Customer $business, #[\SensitiveParameter] array $binding, array $payload): array
+    public function execute(Customer $business, #[\SensitiveParameter] array $binding, array $payload, \Closure $beforeWrite): array
     {
         $target = $this->target($business, $binding);
         if (($payload['host'] ?? null) !== $target['host'] || ($payload['page_id'] ?? null) !== $target['page_id']
@@ -64,6 +64,7 @@ final class WordPressPage implements ExecutionChannel
         $request = $this->client($target, $binding)->withHeaders([
             'If-Unmodified-Since' => (new DateTimeImmutable($page['modified_gmt'], new DateTimeZone('UTC')))->format(DATE_RFC7231),
         ]);
+        $beforeWrite();
         try {
             $response = $request->post($this->endpoint($target).'?_fields=id', $changes);
             if (! $response->ok() || $response->json('id') !== $target['page_id']) {

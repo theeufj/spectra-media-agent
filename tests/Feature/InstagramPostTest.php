@@ -89,7 +89,11 @@ final class InstagramPostTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
 
         $this->images->expects($this->once())->method('url')->with($this->business, self::IMAGE)->willReturn(self::LINK);
-        $receipt = $this->channel->execute($this->business, self::BINDING, $plan['payload']);
+        $checkedAfterReads = [];
+        $receipt = $this->channel->execute($this->business, self::BINDING, $plan['payload'], static function () use (&$checkedAfterReads) {
+            $checkedAfterReads[] = Http::recorded()->count();
+        });
+        self::assertSame([4, 6], $checkedAfterReads);
         $this->assertSame('345', $receipt['reference']);
         $this->assertStringNotContainsString('secret', json_encode($receipt));
         $requests = Http::recorded()->pluck(0);
@@ -179,7 +183,7 @@ final class InstagramPostTest extends TestCase
         };
         $this->expectException(ExecutionBlocked::class);
         try {
-            $this->channel->execute($this->business, self::BINDING, $payload);
+            $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null);
         } finally {
             Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
         }
@@ -236,6 +240,6 @@ final class InstagramPostTest extends TestCase
         $this->images->method('snapshot')->willReturn(self::IMAGE);
         $this->images->method('url')->willReturn(self::LINK);
         $plan = $this->channel->prepare($this->business, self::BINDING, self::INPUT);
-        $this->channel->execute($this->business, self::BINDING, $plan['payload']);
+        $this->channel->execute($this->business, self::BINDING, $plan['payload'], static fn () => null);
     }
 }

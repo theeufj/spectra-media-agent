@@ -6,6 +6,7 @@ use App\Jobs\ExecuteMarketingAction;
 use App\Models\Customer;
 use App\Models\MarketingDestination;
 use App\Models\MarketingExecution;
+use App\Models\MarketingPlan;
 use App\Models\Scopes\CustomerScope;
 use App\Models\User;
 use App\Services\AgentWork\Execution\Destinations;
@@ -49,7 +50,7 @@ final class MarketingLifecycleTest extends TestCase
         $this->adapter = $this->createMock(ExecutionChannel::class);
         $this->adapter->method('prepare')->willReturn([
             'preview' => ['New title' => 'Private page preview'],
-            'payload' => ['title' => 'Private page preview', 'snapshot' => 'private-snapshot'],
+            'payload' => ['changes' => ['title' => 'Private page preview'], 'snapshot' => 'private-snapshot'],
         ]);
         $this->app->instance(WordPressPage::class, $this->adapter);
         app(Destinations::class)->bind($this->business, 'wordpress', self::BINDING);
@@ -278,5 +279,119 @@ final class MarketingLifecycleTest extends TestCase
         self::assertNull($destination->refresh()->target);
         $destinations->bind($other, 'wordpress', self::BINDING);
         self::assertSame($target, MarketingDestination::forCustomer($other)->sole()->target);
+    }
+
+    public function test_changed_preview_and_unsealed_legacy_review_cannot_be_approved(): void
+    {
+        $action = $this->prepare();
+        $url = route('agents.execution.decide', [$this->business, $action]);
+        $original = $action->preview;
+        $action->update(['preview' => ['New title' => 'Unreviewed']]);
+        $this->post($url, self::APPROVE)->assertSessionHasErrors('decision');
+        $action->update(['preview' => $original, 'approval_digest' => null]);
+        $this->post($url, self::APPROVE)->assertSessionHasErrors('decision');
+        Queue::assertNotPushed(ExecuteMarketingAction::class);
+        self::assertNull($action->refresh()->approved_at);
+        $this->decide($action, ['decision' => 'cancel']);
+        $this->closed($action, 'cancelled');
+    }
+
+    private function activeRules(): MarketingPlan
+    {
+        return MarketingPlan::create([
+            'customer_id' => $this->business->id, 'user_id' => $this->owner->id, 'revision' => 1,
+            'status' => 'active', 'timezone' => 'Australia/Sydney', 'team' => [],
+            'settings' => ['automation' => ['blocked_terms' => ['Never allowed'], 'required_terms' => ['page']]],
+        ]);
+    }
+
+    public static function changesDuringProviderRead(): array
+    {
+        return [['expiry'], ['owner'], ['assignment'], ['binding'], ['destination'], ['payload'], ['rules'], ['preview'], ['revoked']];
+    }
+
+    #[DataProvider('changesDuringProviderRead')]
+    public function test_the_final_check_rejects_changes_during_the_provider_read(string $change): void
+    {
+        $plan = $this->activeRules();
+        $action = $this->queued();
+        $destination = MarketingDestination::forCustomer($this->business)->sole();
+        $writes = 0;
+        $this->adapter->expects(self::once())->method('execute')->willReturnCallback(
+            function ($business, $binding, $payload, $beforeWrite) use ($change, $plan, $action, $destination, &$writes) {
+                match ($change) {
+                    'expiry' => $this->travel(16)->minutes(),
+                    'owner' => $business->users()->detach($this->owner),
+                    'assignment' => $business->agentHires()->update(['status' => 'paused']),
+                    'binding' => $destination->update(['binding' => ['page_id' => 19] + $binding]),
+                    'destination' => $destination->update(['target' => str_repeat('b', 64)]),
+                    'payload' => $action->update(['payload' => ['changes' => ['title' => 'New page']]]),
+                    'rules' => $plan->update(['settings' => ['automation' => ['required_terms' => ['private']]]]),
+                    'preview' => $action->update(['preview' => ['New title' => 'Unreviewed']]),
+                    'revoked' => app(Destinations::class)->bind($business, 'wordpress', null),
+                    default => self::fail('Unexpected change.'),
+                };
+                $beforeWrite();
+                $writes++;
+
+                return ['reference' => 'page 17', 'summary' => 'Verified title.'];
+            }
+        );
+        $this->executeJob($action);
+        $this->executeJob($action);
+        self::assertSame(0, $writes);
+        $this->closed($action, 'blocked');
+    }
+
+    public function test_a_verified_rollback_preserves_the_receipt_and_never_replays_the_write(): void
+    {
+        $action = $this->queued();
+        $this->adapter->expects(self::once())->method('execute')->willReturnCallback(
+            function ($business, $binding, $payload, $beforeWrite) {
+                $beforeWrite();
+
+                return ['reference' => 'page 17', 'summary' => 'Verified title.', 'internal' => 'sensitive provider data'];
+            }
+        );
+        $this->executeJob($action);
+        $this->closed($action, 'succeeded');
+        $args = ['business' => $this->business->uuid, 'action' => $action->uuid,
+            'outcome' => 'rolled-back', '--confirm-checked' => true];
+        $this->artisan('agents:execution-reconcile', $args)->assertFailed();
+        $args['--case'] = 'STS-123';
+        $this->artisan('agents:execution-reconcile', ['business' => Customer::factory()->create()->uuid] + $args)->assertFailed();
+        $this->artisan('agents:execution-reconcile', $args)->assertSuccessful();
+        $this->artisan('agents:execution-reconcile', $args)->assertFailed();
+        $this->executeJob($action);
+        self::assertSame(['reference' => 'page 17', 'summary' => 'Verified title.'], $action->refresh()->receipt);
+        self::assertSame('STS-123', $action->recovery['rolled-back']['reference']);
+        self::assertStringNotContainsString('STS-123', $action->getRawOriginal('recovery'));
+        $this->get(route('agents.execution.index', $this->business))->assertOk()->assertSee('Rollback verified')
+            ->assertDontSee('STS-123')->assertDontSee('approval_digest')->assertDontSee('sensitive provider data');
+    }
+
+    public function test_missing_provider_reference_holds_target_even_after_escalation(): void
+    {
+        $this->adapter->expects(self::once())->method('execute')->willReturn(['reference' => ' ', 'summary' => 'Unknown']);
+        $action = $this->queued();
+        $this->assertThrows(fn () => $this->executeJob($action), RuntimeException::class);
+        $args = ['business' => $this->business->uuid, 'action' => $action->uuid, '--case' => 'OPS-5', '--confirm-checked' => true];
+        $this->artisan('agents:execution-reconcile', ['outcome' => 'escalated'] + $args)->assertSuccessful();
+        $this->artisan('agents:execution-reconcile', ['outcome' => 'rolled-back'] + $args)->assertFailed();
+        $this->executeJob($action);
+        $this->closed($action, 'unconfirmed');
+        $this->assertThrows(fn () => app(Destinations::class)->bind($this->business, 'wordpress', self::BINDING), ExecutionBlocked::class);
+        $queue = app(\App\Services\AgentWork\DeliveryQueue::class);
+        $issues = $queue->current($this->business);
+        self::assertCount(1, $issues);
+        $issue = array_values($issues)[0];
+        self::assertSame('unconfirmed', $issue['status']);
+        self::assertNull($issue['retry']);
+        self::assertStringContainsString($action->uuid, $issue['issue']);
+        self::assertStringNotContainsString('OPS-5', json_encode($issues, JSON_THROW_ON_ERROR));
+        self::assertStringNotContainsString('Private page preview', json_encode($issues, JSON_THROW_ON_ERROR));
+        $this->artisan('agents:execution-reconcile', ['outcome' => 'applied'] + $args)->assertSuccessful();
+        self::assertSame('OPS-5', $action->refresh()->recovery['escalated']['reference']);
+        self::assertSame([], $queue->current($this->business));
     }
 }

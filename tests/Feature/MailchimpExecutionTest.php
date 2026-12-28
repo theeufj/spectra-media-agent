@@ -89,7 +89,11 @@ final class MailchimpExecutionTest extends TestCase
 
         $this->after = ['status' => $status, 'emails_sent' => $sent];
         $this->subscribers['members'] = array_reverse($this->subscribers['members']);
-        $result = $this->channel->execute($this->business, self::BINDING, $plan['payload']);
+        $checkedAfterReads = [];
+        $result = $this->channel->execute($this->business, self::BINDING, $plan['payload'], static function () use (&$checkedAfterReads) {
+            $checkedAfterReads[] = Http::recorded()->count();
+        });
+        self::assertSame([8], $checkedAfterReads);
         $this->assertSame('c123', $result['reference']);
         $this->assertStringContainsString($status, $result['summary']);
         $this->assertStringNotContainsString('privatekey', json_encode($result));
@@ -199,7 +203,7 @@ final class MailchimpExecutionTest extends TestCase
         };
         $this->expectException(ExecutionBlocked::class);
         try {
-            $this->channel->execute($this->business, $binding, $payload);
+            $this->channel->execute($this->business, $binding, $payload, static fn () => null);
         } finally {
             Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
         }
@@ -217,7 +221,7 @@ final class MailchimpExecutionTest extends TestCase
         $this->after = $after;
         $payload = $this->plan()['payload'];
         try {
-            $this->channel->execute($this->business, self::BINDING, $payload);
+            $this->channel->execute($this->business, self::BINDING, $payload, static fn () => null);
             $this->fail('Expected an unconfirmed send.');
         } catch (RuntimeException $e) {
             $this->assertNotInstanceOf(ExecutionBlocked::class, $e);

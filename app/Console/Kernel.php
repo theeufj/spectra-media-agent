@@ -6,6 +6,7 @@ use App\Console\Commands\ArchiveActivityLogsCommand;
 use App\Console\Commands\BindAgentGtm;
 use App\Console\Commands\BindAgentSearchConsole;
 use App\Console\Commands\BindMarketingDestination;
+use App\Console\Commands\CheckAgentDelivery;
 use App\Console\Commands\ReconcileMarketingAction;
 use App\Console\Commands\SyncAgentHubSpot;
 use App\Console\Commands\SyncAgentPerformance;
@@ -24,6 +25,7 @@ final class Kernel extends ConsoleKernel
                 BindAgentGtm::class,
                 BindAgentSearchConsole::class,
                 BindMarketingDestination::class,
+                CheckAgentDelivery::class,
                 ReconcileMarketingAction::class,
                 SyncAgentHubSpot::class,
                 SyncAgentPerformance::class,

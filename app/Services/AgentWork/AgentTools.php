@@ -9,6 +9,8 @@ use App\Models\Customer;
 use App\Models\User;
 use App\Services\AgentWork\Connectors\BusinessFeeds;
 use App\Services\AgentWork\Connectors\ConnectorRegistry;
+use App\Services\AgentWork\Connectors\SourceCoverage;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -170,7 +172,12 @@ final class AgentTools
                 'agents' => $matching->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role))->values(),
                 'resource' => $grant?->resource_name,
                 'current' => $connected && ($live || $approved->isNotEmpty()) && ! array_diff($approved->modelKeys(), $grant->hire_ids),
-                ...($key === 'hubspot' ? ['oauth' => HubSpotAccess::configured()] : []),
+                ...($key === 'hubspot' ? [
+                    'oauth' => HubSpotAccess::configured(),
+                    'comparison' => $connected && $viewer?->id === $grant->user_id
+                        ? SourceCoverage::snapshot('hubspot', CarbonImmutable::today($customer->timezone))
+                        : null,
+                ] : []),
                 ...(in_array($key, ['google_ads', 'microsoft_ads'], true) ? [
                     'directAvailable' => DirectAdAccess::availableTo($key, $viewer?->id),
                     'direct' => ($grant?->credentials['direct'] ?? false) === true,
@@ -239,6 +246,19 @@ final class AgentTools
         return hash('sha256', $grant->customer_id.'|'.$grant->tool.'|'.$grant->id);
     }
 
+    /** A replacement account must invalidate an open comparison, even for a private app token. */
+    public function ownerConnection(User $user, Customer $business, string $tool, string $connection, bool $lock = false): AgentToolGrant
+    {
+        $this->requireOwner($user, $business);
+        $saved = AgentToolGrant::forCustomer($business)->where('tool', $tool)->where('user_id', $user->id)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first();
+        if (! $saved || $connection !== $this->connectionKey($saved) || ! $this->usable($saved, $business)) {
+            throw ValidationException::withMessages(['connection' => 'This connection changed. Review the source and try again.']);
+        }
+
+        return $saved;
+    }
+
     /** Reuse the original owner's connection only for the recipients they just confirmed. */
     public function authorizeConnection(Request $request, Customer $customer, string $tool): void
     {
@@ -254,11 +274,7 @@ final class AgentTools
             $sharing = $this->sharing($request, $business, $tool) ?: $this->confirmRecipients($request, $business, $tool);
             abort_unless($business->website && ($sharing['recipientIds'] ?? null) !== [], 404);
             // Providers can rotate refresh tokens. Copy only the locked, current credentials.
-            $saved = AgentToolGrant::forCustomer($business)->where('tool', $tool)->where('user_id', $user->id)
-                ->lockForUpdate()->first();
-            if (! $saved || $input['connection'] !== $this->connectionKey($saved) || ! $this->usable($saved, $business)) {
-                throw ValidationException::withMessages(['connection' => 'This connection changed. Review the source and try again.']);
-            }
+            $saved = $this->ownerConnection($user, $business, $tool, $input['connection'], lock: true);
             $credentials = $saved->credentials;
             unset($credentials['insights'], $credentials['funnel'], $credentials['campaign_review_for']);
             if (isset($input['campaignReviewFor'])) {

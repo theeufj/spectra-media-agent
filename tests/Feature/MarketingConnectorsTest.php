@@ -71,6 +71,7 @@ final class MarketingConnectorsTest extends TestCase
 
     public function test_crm_uses_read_only_aggregates_and_never_returns_provider_records(): void
     {
+        Mail::fake();
         $filters = [];
         Http::fake([self::SEARCH => function ($request) use (&$filters) {
             $this->assertSame('POST', $request->method());
@@ -99,6 +100,11 @@ final class MarketingConnectorsTest extends TestCase
         $this->assertSame('2', $metrics['Open over seven days without a next activity']);
         $this->assertSame('4', $metrics['Deals without a next activity']);
         $this->assertSame('3', $metrics['HubSpot won deals']);
+        $tool = collect(app(AgentTools::class)->checklist($this->business, $this->owner))->sole('key', 'hubspot');
+        $this->postJson(route('agents.hubspot.compare', $this->business), [
+            'expected' => $metrics['HubSpot won deals'], 'connection' => $tool['connection'],
+            'end' => $tool['comparison']['end'], 'timezone' => $this->business->timezone,
+        ])->assertOk()->assertExactJson(['actual' => 3, 'difference' => 0]);
         $this->assertContains(['hs_is_closed' => 'EQ', 'notes_next_activity_date' => 'NOT_HAS_PROPERTY', 'createdate' => 'LT'], $filters);
         $this->assertStringContainsString('Private follow-up draft', json_encode($result));
         $this->assertStringNotContainsString('private-identifier', json_encode([$result, $item->events, $hire->settings]));
@@ -111,6 +117,7 @@ final class MarketingConnectorsTest extends TestCase
         [$status, $check] = app(FollowUpTasks::class)->perform($hire, $item, 'plan_follow_up', $item->events()->where('event', 'completed')->sole()->evidence);
         $this->assertSame('completed', $status);
         $this->assertStringContainsString('4 at review, 4 now', $check['evidence'][0]);
+        Mail::assertNothingOutgoing();
         $this->travel(9)->days();
         $this->assertSame('stale', ConnectorRegistry::status($grant)['state']);
     }

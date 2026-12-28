@@ -66,7 +66,11 @@ final class FacebookPageExecutionTest extends TestCase
         $this->assertStringNotContainsString('secret', json_encode($plan));
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
 
-        $result = $this->channel->execute($this->business, self::PAGE, $plan['payload']);
+        $checkedAfterReads = [];
+        $result = $this->channel->execute($this->business, self::PAGE, $plan['payload'], static function () use (&$checkedAfterReads) {
+            $checkedAfterReads[] = Http::recorded()->count();
+        });
+        self::assertSame([4], $checkedAfterReads);
         $this->assertSame('12345_998', $result['reference']);
         Http::assertSentCount(6);
         foreach (Http::recorded() as [$request]) {
@@ -90,7 +94,7 @@ final class FacebookPageExecutionTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
 
         $images->expects($this->once())->method('url')->with($this->business, self::IMAGE)->willReturn(self::LINK);
-        $result = $this->channel->execute($this->business, self::PAGE, $plan['payload']);
+        $result = $this->channel->execute($this->business, self::PAGE, $plan['payload'], static fn () => null);
         $this->assertSame('12345_998', $result['reference']);
         $this->assertStringNotContainsString('secret', json_encode($result));
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
@@ -119,7 +123,7 @@ final class FacebookPageExecutionTest extends TestCase
         }
         $this->expectException(ExecutionBlocked::class);
         try {
-            $this->channel->execute($this->business, self::PAGE, $payload);
+            $this->channel->execute($this->business, self::PAGE, $payload, static fn () => null);
         } finally {
             Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
         }
@@ -137,7 +141,7 @@ final class FacebookPageExecutionTest extends TestCase
         $this->photo[$key] = $value;
         $plan = $this->channel->prepare($this->business, self::PAGE, self::INPUT + ['asset_uuid' => self::IMAGE['uuid']]);
         try {
-            $this->channel->execute($this->business, self::PAGE, $plan['payload']);
+            $this->channel->execute($this->business, self::PAGE, $plan['payload'], static fn () => null);
             $this->fail('Expected an unconfirmed publication.');
         } catch (RuntimeException $e) {
             $this->assertNotInstanceOf(ExecutionBlocked::class, $e);
@@ -187,7 +191,7 @@ final class FacebookPageExecutionTest extends TestCase
         };
         $this->expectException(ExecutionBlocked::class);
         try {
-            $this->channel->execute($this->business, self::PAGE, $payload);
+            $this->channel->execute($this->business, self::PAGE, $payload, static fn () => null);
         } finally {
             Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
         }
@@ -208,7 +212,7 @@ final class FacebookPageExecutionTest extends TestCase
             default => throw new \LogicException('Unknown test case.'),
         };
         try {
-            $this->channel->execute($this->business, self::PAGE, $payload);
+            $this->channel->execute($this->business, self::PAGE, $payload, static fn () => null);
             $this->fail('Expected unconfirmed publication.');
         } catch (RuntimeException $e) {
             $this->assertNotInstanceOf(ExecutionBlocked::class, $e);

@@ -16,6 +16,8 @@ final class RevenueJourney
         'performance' => ['spend_cents', 'untagged_spend_cents', 'clicks', 'impressions', 'conversions'],
     ];
 
+    private array $openAndCancelled = ['pending' => 0, 'cancelled' => 0];
+
     private array $touches = [];
 
     private array $stages = [];
@@ -60,6 +62,8 @@ final class RevenueJourney
     private function sale(array $row): void
     {
         if ($row['status'] !== 'confirmed') {
+            $this->openAndCancelled[$row['status']]++;
+
             return;
         }
         // One provider per report. SourceLedger pins each transaction to one day.
@@ -147,6 +151,10 @@ final class RevenueJourney
             $campaigns[] = $this->visible($group, $unmatched);
         }
         usort($campaigns, static fn ($a, $b) => $b['spend_cents'] <=> $a['spend_cents'] ?: $b['net_cents'] <=> $a['net_cents']);
+
+        foreach ($this->openAndCancelled as $status => $count) {
+            $totals[$status] = $this->available['provider'] ? $count : null;
+        }
 
         return ['totals' => $this->visible($totals, $unmatched), 'campaigns' => $campaigns];
     }

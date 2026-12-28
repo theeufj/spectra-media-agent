@@ -7,6 +7,7 @@ use App\Models\AgentSource;
 use App\Models\AgentSourceDay;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentWork;
@@ -16,6 +17,7 @@ use App\Services\AgentWork\SourceLedger;
 use App\Services\AgentWork\WorkspaceInvitations;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -240,5 +242,128 @@ final class AgentFeedCheckTest extends TestCase
         $this->compare($version)->assertOk()->assertJsonPath('comparison.observed', 'AUD 70.00');
         $this->assertTrue($mcp());
         $this->assertTrue($portal());
+    }
+
+    private function pair(): array
+    {
+        $owner = auth()->user();
+        $admin = User::factory()->create();
+        $admin->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+        $this->actingAs($admin);
+        foreach (['provider', 'website'] as $kind) {
+            $this->post(route('admin.agents.sources.store', $this->business), [
+                'name' => 'Anonymous '.$kind, 'kind' => $kind, 'currency' => 'AUD',
+            ])->assertSessionHasNoErrors()->assertRedirect();
+            $tokens[] = session('agent_source_token.token');
+            $feeds[] = AgentSource::forCustomer($this->business)->where('uuid', session('agent_source_token.uuid'))->sole();
+        }
+        $url = route('agent-sources.booking-days.store', [$feeds[0]->uuid, $feeds[1]->uuid]);
+        $week = json_decode(file_get_contents(base_path('tests/Fixtures/booking-week.json')), true, flags: JSON_THROW_ON_ERROR);
+        Auth::logout();
+
+        return [$url, implode('.', $tokens), $week, $feeds, $owner, $admin];
+    }
+
+    public function test_booking_week_reconciles_replays_amendments_cancellations_refunds_and_revocation_without_inventing_visits(): void
+    {
+        [$url, $token, $week, $feeds, $owner, $admin] = $this->pair();
+        foreach (array_slice($week, 1) as $day) {
+            $this->withToken($token)->postJson($url, $day)->assertCreated()->assertExactJson(['day' => $day['day'], 'revision' => 1]);
+        }
+        $this->actingAs($owner);
+        $version = $this->save($feeds);
+        $this->compare($version)->assertJsonPath('comparison.status', 'unknown')->assertJsonPath('missing.provider', 1);
+        $this->postJson(route('agents.feeds.sample', $this->business), ['kind' => 'booking_day', 'sample' => json_encode($week[0])])
+            ->assertOk()->assertExactJson(['day' => $week[0]['day'], 'revision' => 1, 'currency' => 'AUD', 'provider' => 1, 'website' => 2]);
+        $this->assertSame(12, AgentSourceDay::forCustomer($this->business)->count());
+        $this->withToken($token)->postJson($url, $week[0])->assertCreated();
+        foreach ($week as $day) {
+            $this->withToken($token)->postJson($url, $day)->assertOk();
+        }
+        $this->assertSame(14, AgentSourceDay::forCustomer($this->business)->count());
+        foreach (['gross_cents' => '307.50', 'net_cents' => '307.50', 'orders' => '3', 'bookings' => '3',
+            'pending' => '1', 'cancelled' => '1', 'enquiries' => '2', 'refunded_cents' => '0'] as $measure => $control) {
+            $this->compare($version, compact('measure', 'control'))->assertOk()
+                ->assertDontSee('B03')->assertJsonPath('comparison.status', 'match');
+        }
+
+        $week[1]['revision']++;
+        $week[1]['provider'][0]['amount_cents'] = 7500;
+        $week[1]['provider'][0]['status'] = 'confirmed';
+        $this->withToken($token)->postJson($url, $week[1])->assertCreated();
+        $this->compare($version, ['control' => '382.50'])->assertJsonPath('comparison.status', 'match');
+        $week[2]['revision']++;
+        $week[2]['provider'][0]['refunded_cents'] = 2500;
+        $this->withToken($token)->postJson($url, $week[2])->assertCreated();
+        $this->compare($version, ['control' => '357.50'])->assertJsonPath('comparison.status', 'match');
+        $week[3]['revision']++;
+        $week[3]['provider'][0]['status'] = 'cancelled';
+        $this->withToken($token)->postJson($url, $week[3])->assertCreated();
+        $response = $this->compare($version, ['control' => '275'])->assertJsonPath('comparison.status', 'match');
+        $metrics = array_column($response->json('metrics'), 'value', 'label');
+        $this->assertSame('2', $metrics['Cancelled records']);
+        $this->assertSame('1', $metrics['Orders without linked bookings']);
+        $this->assertSame('1', $metrics['Bookings without an order']);
+        $week[2]['revision']++;
+        $week[2]['provider'][0]['refunded_cents'] = 12500;
+        $this->withToken($token)->postJson($url, $week[2])->assertCreated();
+        $this->compare($version, ['control' => '175'])->assertJsonPath('comparison.status', 'match');
+
+        $this->actingAs($admin)->delete(route('admin.agents.sources.revoke', [$this->business, $feeds[1]]))->assertRedirect();
+        $this->withToken($token)->postJson($url, $week[2])->assertNotFound();
+        $this->actingAs($owner);
+        $this->compare($version)->assertJsonValidationErrors('feeds');
+        $this->assertSame(22, AgentSourceDay::forCustomer($this->business)->count());
+        $this->assertSame(0, AgentWorkItem::forCustomer($this->business)->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_booking_pair_rejects_mixed_tenants_currency_private_data_and_rolls_back_both_sides_on_a_conflict(): void
+    {
+        [$url, $token, $week, $feeds, , $admin] = $this->pair();
+        [$salesToken, $websiteToken] = explode('.', $token);
+        $foreign = AgentSource::forceCreate([
+            'customer_id' => Customer::factory()->createQuietly()->id, 'name' => 'Other', 'kind' => 'website',
+            'currency' => 'AUD', 'token_hash' => hash('sha256', $websiteToken),
+        ]);
+        $this->withToken($token)->postJson(route('agent-sources.booking-days.store', [$feeds[0]->uuid, $foreign->uuid]), $week[0])->assertNotFound();
+        $this->withToken($salesToken)->postJson($url, $week[0])->assertNotFound();
+        $this->withToken($websiteToken.'.'.$salesToken)->postJson($url, $week[0])->assertNotFound();
+        foreach (['currency' => 'USD', 'website' => (object) [], 'provider' => null, 'day' => '2026-03-03', 'revision' => 0] as $field => $value) {
+            $this->withToken($token)->postJson($url, [$field => $value] + $week[0])->assertUnprocessable();
+        }
+        $invalid = $week[1];
+        $invalid['provider'][0]['refunded_cents'] = 100;
+        $this->withToken($token)->postJson($url, $invalid)->assertJsonValidationErrors('provider');
+        $invalid = $week[1];
+        unset($invalid['website'][0]['kind']);
+        $this->withToken($token)->postJson($url, $invalid)->assertJsonValidationErrors('website');
+        $private = $week[0];
+        $private['website'][0]['email'] = 'never@example.test';
+        $this->withToken($token)->postJson($url, $private)->assertJsonValidationErrors('rows')->assertDontSee('never@example.test');
+        $this->assertSame(0, AgentSourceDay::forCustomer($this->business)->count());
+        $this->withToken($token)->postJson($url, $week[0])->assertCreated();
+        $conflict = $week[1];
+        $conflict['website'][0]['event_id'] = 'W1';
+        $this->withToken($token)->postJson($url, $conflict)->assertJsonValidationErrors('rows');
+        $this->assertSame(1, $feeds[0]->days()->count());
+        $this->assertSame(1, $feeds[1]->days()->count());
+        $this->withToken($token)->postJson($url, $week[1])->assertCreated();
+        $this->withToken($token)->postJson($url, ['provider' => []] + $week[1])->assertConflict();
+        $this->actingAs($admin)->delete(route('admin.agents.sources.revoke', [$this->business, $feeds[0]]))->assertRedirect();
+        $this->withToken($token)->postJson($url, $week[2])->assertNotFound();
+        $this->assertSame(4, AgentSourceDay::forCustomer($this->business)->count());
+        $this->assertFalse($foreign->days()->exists());
+    }
+
+    public function test_booking_and_standard_uploads_share_the_daily_feed_rate_limit(): void
+    {
+        [$url, $token, $week, $feeds] = $this->pair();
+        foreach (range(1, 120) as $request) {
+            $this->postJson($url)->assertNotFound();
+        }
+        $this->withToken($token)->postJson($url, $week[0])->assertTooManyRequests()->assertHeader('Retry-After');
+        $this->postJson(route('agent-sources.days.store', $feeds[0]))->assertTooManyRequests();
+        $this->assertSame(0, AgentSourceDay::forCustomer($this->business)->count());
     }
 }

@@ -22,7 +22,7 @@ class AgentSource extends Model
 
     protected $fillable = ['name', 'kind', 'currency'];
 
-    protected $hidden = ['token_hash', 'native_binding', 'import_settings'];
+    protected $hidden = ['token_hash', 'native_binding', 'import_settings', 'import_failed_since'];
 
     protected function casts(): array
     {

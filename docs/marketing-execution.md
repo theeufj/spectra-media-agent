@@ -18,7 +18,7 @@ For social posts, use the [Content Studio and publishing calendar](content-studi
 
 ## Standing permissions
 
-Automatic follow-ups and campaign pauses are disabled by default. A verified owner selects tasks, sets the number of automatic follow-ups per investigation and reviews brand rules for private copy. The owner confirms each enabled permission group separately when activating or resuming the plan. Saving edits stops the current schedule. The new draft needs fresh approval.
+Automatic follow-ups and campaign pauses are disabled by default. A verified owner selects tasks, sets the number of automatic follow-ups per investigation and reviews brand rules for drafts and publishing. The active rules also apply to WordPress edits, social posts and Mailchimp sends. The owner confirms each enabled permission group separately when activating or resuming the plan. Saving edits stops the current schedule. The new draft needs fresh approval.
 
 The optional [weekly pause](execution-google.md#optional-weekly-pause) requires an automatic Paid Media Manager and one campaign bound through SiteToSpend’s Google Ads manager account. The check reads the configured average daily budget at each investigation, including a check brought forward by the owner. Only an enabled campaign above the agreed threshold can be paused. A planning budget, reported spend, missing activity or a read-only connection cannot trigger a change. The check cannot enable ads or edit budgets. **Actual charges can exceed the threshold between checks.**
 
@@ -46,6 +46,8 @@ php artisan agents:execution-bind "$BUSINESS_UUID" "$CHANNEL" --revoke
 Use the first command to bind and the second only to revoke. Channels are `google_ads`, `mailchimp`, `facebook`, `instagram`, `google_business_profile` and `wordpress`. Binding credentials and action content are encrypted in the database. Replacing a binding cancels outstanding previews, scheduled posts and queued requests. Revoking clears credentials immediately. A worker already in flight may finish. Check the provider before moving a reserved target to another workspace.
 
 ## Verification and recovery
+
+See the [approved change runbook](approved-changes.md) for rollout, verification, escalation and rollback records.
 
 The worker checks ownership, the current assignment, the reviewed destination and relevant provider state again. It makes one write attempt. A provider can still change between the last check and the write. Keep the destination, campaign, budget, email draft and audience stable during review and execution.
 

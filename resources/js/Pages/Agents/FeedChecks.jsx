@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
+import { bookingDayExample } from '@/utils/bookingDay';
 import { fetchJson } from '@/utils/http';
 
 const input = 'mt-1 block w-full rounded-md border-stone-300 text-sm font-normal';
 const button = 'rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-stone-50 disabled:opacity-50';
 const card = 'mt-3 rounded-lg border border-stone-200 bg-white p-4 text-sm';
 const measures = {
-    provider: { net_cents: 'Net sales', gross_cents: 'Gross sales', refunded_cents: 'Refunds', orders: 'Confirmed orders' },
+    provider: { net_cents: 'Net sales', gross_cents: 'Gross sales', refunded_cents: 'Refunds', orders: 'Confirmed orders', pending: 'Pending records', cancelled: 'Cancelled records' },
     website: { enquiries: 'Enquiries', bookings: 'Bookings' },
     performance: { spend_cents: 'Ad spend' },
 };
@@ -14,7 +15,7 @@ const samples = {
     website: { event_id: 'Event01', reference: 'Order01', kind: 'enquiry', source: 'search' },
     performance: { source: 'search', clicks: 10, conversions: 1, spend_cents: 2500 },
 };
-const example = (kind, day) => JSON.stringify({ day, revision: 1, rows: [samples[kind]] }, null, 2);
+const example = (kind, day) => JSON.stringify(kind === 'booking_day' ? bookingDayExample(day, 'AUD') : { day, revision: 1, rows: [samples[kind]] }, null, 2);
 const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 function useCheck(business, name) {
@@ -107,9 +108,11 @@ export function SampleDay({ business, day, kinds }) {
                         if (sample === example(kind, day)) setSample(example(e.target.value, day));
                         setKind(e.target.value);
                     }}>
+                        <option value="booking_day">CRM or bookings with website events</option>
                         {Object.entries(kinds).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
                     </select>
                 </label>
+                {kind === 'booking_day' && <p className="text-slate-600">Match both feed currencies. Send actual website events separately from the provider’s records. A blank list confirms zero activity. The sample checks the format only.</p>}
                 <label className="block font-medium">Daily JSON
                     <textarea className={input + ' font-mono'} required spellCheck={false} autoComplete="off" rows={8}
                         value={sample} onChange={e => setSample(e.target.value)} />
@@ -120,6 +123,8 @@ export function SampleDay({ business, day, kinds }) {
                 onClick={() => { clear(); setSample(example(kind, day)); }}>Load example</button>
         </form>
         {error && <p role="alert" className="mt-3 text-red-800">{error}</p>}
-        {result && <p role="status" className="mt-3 text-emerald-800">Valid format for {result.day} · Revision {result.revision} · {result.count} {result.count === 1 ? 'row' : 'rows'}. Nothing was imported.</p>}
+        {result && <p role="status" className="mt-3 text-emerald-800">Valid format for {result.day} · Revision {result.revision} · {result.provider != null
+            ? result.currency + ' · ' + result.provider + (result.provider === 1 ? ' provider row · ' : ' provider rows · ') + result.website + (result.website === 1 ? ' website event' : ' website events')
+            : result.count + (result.count === 1 ? ' row' : ' rows')}. Nothing was imported.</p>}
     </details>;
 }

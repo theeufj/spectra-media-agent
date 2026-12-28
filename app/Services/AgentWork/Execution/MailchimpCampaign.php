@@ -108,7 +108,7 @@ final class MailchimpCampaign implements ExecutionChannel
         return $plan;
     }
 
-    public function execute(Customer $business, #[\SensitiveParameter] array $binding, array $payload): array
+    public function execute(Customer $business, #[\SensitiveParameter] array $binding, array $payload, \Closure $beforeWrite): array
     {
         [$plan, $api] = $this->preflight($business, $binding, $payload['campaign_id'] ?? null);
         $current = $plan['payload'];
@@ -120,6 +120,7 @@ final class MailchimpCampaign implements ExecutionChannel
 
         $id = $current['campaign_id'];
         $count = $current['count'];
+        $beforeWrite();
         try {
             // This action has no conditional revision or idempotency parameter. Make exactly one attempt.
             $response = $api->send('POST', "campaigns/{$id}/actions/send");
@@ -222,6 +223,7 @@ final class MailchimpCampaign implements ExecutionChannel
 
         // HTML is untrusted source text in the preview. Never render it or fetch its remote assets.
         $preview = [
+            'Status change' => 'Unsent draft → send to the approved recipients',
             'Mailchimp campaign' => '#'.$id,
             'Audience' => $campaign['recipients']['list_name'].' (#'.$list.')',
             'Recipients' => $this->recipientSummary($count, $limit),

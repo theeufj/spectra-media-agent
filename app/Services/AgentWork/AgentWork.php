@@ -25,11 +25,11 @@ final class AgentWork
         private readonly ActionPlans $plans,
     ) {}
 
-    public function request(User $owner, Customer $business, AgentHire $snapshot, string $action, string $key, ?string $periodEnd = null): AgentWorkItem
+    public function request(User $owner, Customer $business, AgentHire $snapshot, string $action, string $key, ?string $periodEnd = null, bool $retryReport = false): AgentWorkItem
     {
         $this->catalogue->requireEnabled($business->id);
 
-        return DB::transaction(function () use ($owner, $business, $snapshot, $action, $key, $periodEnd) {
+        return DB::transaction(function () use ($owner, $business, $snapshot, $action, $key, $periodEnd, $retryReport) {
             $hire = $this->hires->lockForOwner($owner, $business, $snapshot->id);
             abort_if($hire->operator_managed && ! $owner->isFullAdmin(), 403);
             Validator::make(['key' => $key, 'period_end' => $periodEnd], [
@@ -56,7 +56,7 @@ final class AgentWork
             }
 
             if ($hire->connected()) {
-                return $this->periods->request($hire, WorkPeriod::closed($hire, $periodEnd), $action, $target, $mode, $key, $owner)
+                return $this->periods->request($hire, WorkPeriod::closed($hire, $periodEnd), $action, $target, $mode, $key, $owner, $retryReport && $owner->isFullAdmin())
                     ?? throw new \LogicException('Manual work must have a request.');
             }
             if ($hire->operator_managed && $this->busy($hire)) {

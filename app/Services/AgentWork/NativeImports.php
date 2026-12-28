@@ -32,7 +32,7 @@ final readonly class NativeImports
                 throw ValidationException::withMessages(['source' => 'Complete a native import for this source before scheduling it.']);
             }
             $current->import_settings = $settings;
-            $current->import_issue = null;
+            $current->import_issue = $current->import_failed_since = null;
             $current->next_import_at = $this->nextImport($customer);
             $current->save();
         });
@@ -120,6 +120,7 @@ final readonly class NativeImports
     {
         AgentSource::forCustomer($source->customer_id)->whereKey($source->id)->whereNull('revoked_at')
             ->where('next_import_at', $source->next_import_at)->whereNotNull('import_settings')
-            ->update(['next_import_at' => $next, 'import_issue' => $issue]);
+            ->update(['next_import_at' => $next, 'import_issue' => $issue,
+                'import_failed_since' => $issue ? DB::raw('COALESCE(import_failed_since, CURRENT_TIMESTAMP)') : null]);
     }
 }

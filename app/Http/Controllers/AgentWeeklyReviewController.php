@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\DeliveryCosts;
 use App\Services\AgentWork\WeeklyReview;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,9 +20,7 @@ final class AgentWeeklyReviewController extends Controller
     {
         $operator = $request->routeIs('admin.agents.weekly-review');
         if ($operator) {
-            abort_unless($request->user()->isFullAdmin() && ! $request->user()->banned_at && ! $request->session()->has('impersonate_user_id'), 403);
-            abort_unless($customer->agent_invite_only && ! $customer->hasAdvertising() && ! $customer->is_sandbox, 404);
-            $catalogue->requireEnabled($customer->id);
+            $this->requireOperator($request, $customer, $catalogue);
         } else {
             $this->tools->requireOwner($request->user(), $customer);
         }
@@ -36,6 +35,22 @@ final class AgentWeeklyReviewController extends Controller
         $response->headers->set('Cache-Control', 'no-store, private');
 
         return $response;
+    }
+
+    private function requireOperator(Request $request, Customer $customer, AgentCatalogue $catalogue): void
+    {
+        abort_unless($request->user()->isFullAdmin() && ! $request->user()->banned_at && ! $request->session()->has('impersonate_user_id'), 403);
+        abort_unless($customer->agent_invite_only && ! $customer->hasAdvertising() && ! $customer->is_sandbox, 404);
+        $catalogue->requireEnabled($customer->id);
+    }
+
+    public function costs(Request $request, Customer $customer, AgentCatalogue $catalogue): RedirectResponse
+    {
+        $this->requireOperator($request, $customer, $catalogue);
+        $data = $request->validate(DeliveryCosts::rules());
+        $this->reviews->saveCosts($request->user(), $customer, $data);
+
+        return redirect()->route('admin.agents.weekly-review', [$customer, 'week' => $data['week']])->with('success', 'Internal delivery costs saved.');
     }
 
     public function store(Request $request, Customer $customer): RedirectResponse

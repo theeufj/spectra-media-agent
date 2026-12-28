@@ -107,7 +107,11 @@ final class BusinessProfilePostTest extends TestCase
         self::assertStringContainsString('Location #222', $plan['preview']['Google Business Profile']);
         self::assertStringNotContainsString('private-', json_encode($plan));
         self::assertSame([], $this->publications());
-        $result = $this->channel->execute($this->business, self::BINDING, $plan['payload']);
+        $checkedAfterReads = [];
+        $result = $this->channel->execute($this->business, self::BINDING, $plan['payload'], static function () use (&$checkedAfterReads) {
+            $checkedAfterReads[] = Http::recorded()->count();
+        });
+        self::assertSame([8], $checkedAfterReads);
         self::assertStringContainsString('is live', $result['summary']);
         self::assertStringNotContainsString('private-', json_encode($result));
         self::assertSame([['languageCode' => 'en', 'summary' => self::MESSAGE, 'topicType' => 'STANDARD']], $this->publications());
@@ -137,7 +141,7 @@ final class BusinessProfilePostTest extends TestCase
         $this->saved['state'] = 'PROCESSING';
         $this->saved['media'] = $this->created['media'] = [['mediaFormat' => 'PHOTO', 'name' => 'private-media']];
         $this->saved['callToAction'] = ['actionType' => 'LEARN_MORE', 'url' => self::CTA];
-        $result = $this->channel->execute($this->business, self::BINDING, $plan['payload']);
+        $result = $this->channel->execute($this->business, self::BINDING, $plan['payload'], static fn () => null);
         self::assertStringContainsString('not live', $result['summary']);
         self::assertStringNotContainsString('private-', json_encode($result));
         self::assertSame([[
@@ -154,7 +158,7 @@ final class BusinessProfilePostTest extends TestCase
         $images->expects(self::never())->method('url');
         $this->app->instance(PostImages::class, $images);
         $plan = $this->channel->prepare($this->business, self::BINDING, self::TEXT + ['asset_uuid' => self::IMAGE['uuid']]);
-        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $plan['payload']));
+        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $plan['payload'], static fn () => null));
     }
 
     public function test_direct_links_cross_site_buttons_and_owner_supplied_routing_are_blocked_locally(): void
@@ -206,7 +210,7 @@ final class BusinessProfilePostTest extends TestCase
             'content' => $plan['payload']['message'] = 'Another update',
             default => throw new \LogicException('Unknown preflight test.'),
         };
-        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $plan['payload']));
+        $this->blocked(fn () => $this->channel->execute($this->business, self::BINDING, $plan['payload'], static fn () => null));
     }
 
     #[TestWith(['server'])]
@@ -228,7 +232,7 @@ final class BusinessProfilePostTest extends TestCase
             default => throw new \LogicException('Unknown readback test.'),
         };
         try {
-            $this->channel->execute($this->business, self::BINDING, $plan['payload']);
+            $this->channel->execute($this->business, self::BINDING, $plan['payload'], static fn () => null);
             self::fail('Expected the operator to check the remote outcome.');
         } catch (RuntimeException $e) {
             self::assertNotInstanceOf(ExecutionBlocked::class, $e);

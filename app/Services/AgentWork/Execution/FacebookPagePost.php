@@ -13,6 +13,7 @@ final class FacebookPagePost implements ExecutionChannel
     {
         $payload = MetaPage::preview($business, $binding, $input, instagram: false);
         $preview = [
+            'Status change' => 'Private draft → public Facebook post',
             'Facebook Page' => $payload['name'].' (#'.$payload['page_id'].')',
             'Post text' => $payload['message'],
         ];
@@ -25,12 +26,13 @@ final class FacebookPagePost implements ExecutionChannel
         return compact('preview', 'payload');
     }
 
-    public function execute(Customer $business, array $binding, array $payload): array
+    public function execute(Customer $business, array $binding, array $payload, \Closure $beforeWrite): array
     {
         [$page, $url] = MetaPage::approved($business, $binding, $payload, instagram: false);
         $id = $payload['page_id'];
         $message = $payload['message'];
 
+        $beforeWrite();
         try {
             if ($url === null) {
                 $result = $page->asForm()->post("{$id}/feed", ['message' => $message, 'published' => 'true']);

@@ -12,7 +12,7 @@ final readonly class PeriodWork
 {
     public function __construct(private ConnectedInputs $inputs) {}
 
-    public function request(AgentHire $hire, WorkPeriod $period, string $action, string $target, string $mode, string $key, ?User $actor): ?AgentWorkItem
+    public function request(AgentHire $hire, WorkPeriod $period, string $action, string $target, string $mode, string $key, ?User $actor, bool $retryReport = false): ?AgentWorkItem
     {
         $existing = $hire->workItems()->where('period_end', $period->end)->where('period_start', $period->start);
         $open = (clone $existing)->whereIn('status', AgentWorkItem::OPEN_STATUSES)->where('deadline_at', '>', now())->first();
@@ -21,7 +21,9 @@ final readonly class PeriodWork
         }
         $manifest = $this->inputs->versions($hire, $period);
         $published = $existing->where('is_current', true)->first();
-        if ($published && $published->scope_version === $hire->scope_version && is_array($manifest) && $published->source_versions == $manifest) {
+        // Support may explicitly replace a report that closed with missing evidence.
+        // Open work, source locks and approval checks still apply to that replacement.
+        if (! $retryReport && $published && $published->scope_version === $hire->scope_version && is_array($manifest) && $published->source_versions == $manifest) {
             if ($published->needs_refresh) {
                 $published->needs_refresh = false;
                 $published->save();

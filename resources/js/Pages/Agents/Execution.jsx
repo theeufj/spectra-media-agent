@@ -1,3 +1,4 @@
+import ActionRecovery from '@/Components/Agents/ActionRecovery';
 import { useEffect, useState } from 'react';
 import { Head, Link, useForm, usePoll } from '@inertiajs/react';
 import { ArrowLeftIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
@@ -232,6 +233,7 @@ function Operation({ item }) {
             {item.resultsUrl && <h4 className="font-semibold">At send time</h4>}
             <p>{item.receipt.summary}</p><p className="text-sm text-slate-600">{item.receipt.reference}</p>
         </div>}
+        <ActionRecovery execution={item} status={item.status} />
         {item.resultsUrl && <MailchimpResults url={item.resultsUrl} />}
         {review && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="mb-3 text-sm">Approval expires {date(item.expires_at)}. Confirm the exact destination, content, permissions and impact above.</p>

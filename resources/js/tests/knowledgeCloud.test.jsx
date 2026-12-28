@@ -153,6 +153,17 @@ describe('Cloud documents', () => {
         expect(router.delete).toHaveBeenCalledExactlyOnceWith('/link/disconnect', expect.anything());
     });
 
+    it('distinguishes syncing a cloud document from citing its new version in a report', () => {
+        const shared = { ...source, enabled: true, roles: ['ad_creative_producer'] };
+        const { rerender } = render(<BusinessKnowledge {...knowledge} sources={[shared]} />);
+        expect(screen.getByText(/No citation for v2/)).toHaveTextContent('Run the agent again');
+        const cited = { ...shared, cloud: { ...shared.cloud, citedRoles: ['ad_creative_producer'] } };
+        rerender(<BusinessKnowledge {...knowledge} sources={[cited]} />);
+        expect(screen.getByText(/Cited in the latest completed report · v2/)).toHaveTextContent('Ad Creative Producer');
+        rerender(<BusinessKnowledge {...knowledge} sources={[{ ...cited, status: 'failed' }]} />);
+        expect(screen.queryByText(/completed report · v2/)).toBeNull();
+    });
+
     it('checks private imports in progress and uses the current source version when refreshing', () => {
         const { rerender } = render(<BusinessKnowledge {...knowledge} sources={[{ ...source, status: 'processing' }]} />);
         expect(usePoll).toHaveBeenCalledWith(4000, { only: ['sources'] });

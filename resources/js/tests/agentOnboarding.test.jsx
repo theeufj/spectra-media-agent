@@ -336,6 +336,27 @@ describe('operator-managed agent workspaces', () => {
         expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,approval', { approve: true }, expect.any(Object));
     });
 
+    it('routes delivery issues by business and offers retries only for eligible work', () => {
+        const issues = [
+            { key: 'case-a', version: 2, work: 'report-id', role: 'Reporting Analyst', issue: 'Missing figures', retry: 'report', status: 'failed',
+                retries: [{ by: 12, at: '2026-11-11T13:00:00Z', status: 'failed' }] },
+            { key: 'case-b', version: 0, role: 'Facebook', issue: 'Check with provider', status: 'unconfirmed' },
+        ].map(item => ({ ...item, business: business.uuid, name: business.name }));
+        render(<Operations businesses={[business]} exceptions={issues} operators={[{ id: 12, name: 'Support lead' }]}
+            worker={{ healthy: false, stalled: 1, last: null }} />);
+        expect(screen.getByRole('alert')).toHaveTextContent('Check the agent worker');
+        expect(screen.getByRole('heading', { name: 'City Cycles · 2' })).toBeInTheDocument();
+        expect(screen.getByText('Retry history (1)')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Retry report' }));
+        expect(post).toHaveBeenCalledWith('/admin.agents.delivery.update/one,case-a',
+            { version: 2, operation: 'retry', work: 'report-id' }, expect.any(Object));
+        fireEvent.click(screen.getAllByText('Assign or set due date')[1]);
+        fireEvent.change(screen.getAllByLabelText('Responsible person')[1], { target: { value: '12' } });
+        fireEvent.click(screen.getAllByText('Save assignment')[1]);
+        expect(post).toHaveBeenCalledWith('/admin.agents.delivery.update/one,case-b',
+            { version: 0, operation: 'assign', work: null, assignee: '12', due: null }, expect.any(Object));
+    });
+
     it('links unresolved work to the correct business and assignment', () => {
         render(<Operations businesses={[{ ...business, users_count: 1, active_count: 2 }]} exceptions={[{
             business: business.uuid, name: business.name, role: connected.name, hire: connected.uuid,
@@ -890,9 +911,10 @@ describe('owner imports', () => {
     });
 
     it('binds a Clarity import to the listed agents and requires a new approval if they change', () => {
-        const tool = source('clarity', 'Clarity', expanded);
+        const tool = source('clarity', 'Clarity', { ...expanded, reason: 'Read aggregate session counts from the past 72 hours.' });
         const { rerender } = render(<Workspace {...props} tools={[tool]} />);
-        expect(screen.getByText(/Recordings and heatmaps stay in Clarity/)).toBeInTheDocument();
+        expect(screen.getByText(/aggregate session counts from the past 72 hours/)).toBeVisible();
+        expect(screen.getByText(/Recordings and heatmaps stay in Clarity/)).toHaveTextContent(/covers the entire project/);
         fireEvent.click(scope('Clarity'));
         click('Connect Clarity');
         expect(scope('Clarity')).toBeDisabled();
@@ -933,6 +955,35 @@ describe('owner imports', () => {
         expect(screen.queryByRole('button', { name: 'Set target Daily target' })).toBeNull();
         expect(screen.getByText(/Budget pacing requires one connected ad account/)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Remove Google Ads' })).toBeEnabled();
+    });
+
+    it('privately compares the selected HubSpot account for the displayed dates and clears results on change', async () => {
+        const tool = source('hubspot', 'HubSpot', {
+            connected: true, current: true, resource: 'HubSpot deals', connection: 'saved', comparison: { start: '2026-12-01', end: '2026-12-07' },
+        });
+        const { rerender } = render(<Workspace {...props} tools={[tool]} />);
+        click('Manage tool access');
+        fireEvent.click(screen.getByText('Check HubSpot deal count'));
+        expect(screen.getByText(/In this HubSpot account/)).toHaveTextContent('2026-12-01 to 2026-12-07 (Australia/Sydney)');
+        const expected = screen.getByLabelText('Won deals in HubSpot');
+        expect(screen.getByRole('button', { name: 'Compare count' })).toBeDisabled();
+        fireEvent.change(expected, { target: { value: '0' } });
+        fetchJson.mockResolvedValueOnce({ actual: 0, difference: 0 });
+        click('Compare count');
+        expect(await screen.findByText(/Both show 0 won deals/)).toBeVisible();
+        expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/agents.hubspot.compare/one', {
+            method: 'POST', json: { expected: '0', connection: 'saved', end: '2026-12-07', timezone: 'Australia/Sydney' },
+        });
+        fireEvent.change(expected, { target: { value: '8' } });
+        expect(screen.queryByText(/Both show/)).toBeNull();
+        fetchJson.mockResolvedValueOnce({ actual: 6, difference: -2 });
+        click('Compare count');
+        expect(await screen.findByText(/6 deals .*2 fewer/)).toBeVisible();
+        rerender(<Workspace {...props} tools={[{ ...tool, connection: 'other' }]} />);
+        expect(screen.queryByText(/2 fewer/)).toBeNull();
+        rerender(<Workspace {...props} tools={[{ ...tool, connection: null }]} />);
+        expect(screen.queryByText('Check HubSpot deal count')).toBeNull();
+        expect(post).not.toHaveBeenCalled();
     });
 
     it('imports through HubSpot OAuth when enabled and leaves CSV entry collapsed', () => {

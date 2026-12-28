@@ -22,7 +22,7 @@ final class AgentFeedCheckController extends Controller
 {
     private const MEASURES = [
         'website' => ['enquiries', 'bookings'],
-        'provider' => ['orders', 'gross_cents', 'refunded_cents', 'net_cents'],
+        'provider' => ['pending', 'cancelled', 'orders', 'gross_cents', 'refunded_cents', 'net_cents'],
         'performance' => ['spend_cents'],
     ];
 
@@ -32,10 +32,19 @@ final class AgentFeedCheckController extends Controller
     {
         $this->requireOwner($request, $customer);
         $data = $request->validate([
-            'kind' => ['required', 'string', Rule::in(array_keys(self::MEASURES))],
+            'kind' => ['required', 'string', Rule::in([...array_keys(self::MEASURES), 'booking_day'])],
             'sample' => 'required|string',
         ]);
         abort_if(strlen($data['sample']) > SourceRows::MAX_BYTES, 413);
+        if ($data['kind'] === 'booking_day') {
+            [$day, $revision, $currency, $sales, $events] = SourceRows::decodeBookingDay($data['sample']);
+            SourceLedger::validateDay($customer, $day, $revision);
+            $provider = count(SourceRows::validate('provider', $sales));
+            $website = count(SourceRows::validate('website', $events));
+
+            return response()->json(compact('day', 'revision', 'currency', 'provider', 'website'))->header('Cache-Control', 'private, no-store');
+        }
+
         [$day, $revision, $rows] = SourceRows::decodeDay($data['sample']);
         SourceLedger::validateDay($customer, $day, $revision);
         $count = count(SourceRows::validate($data['kind'], $rows));
@@ -76,6 +85,11 @@ final class AgentFeedCheckController extends Controller
         }
         $totals = $report['totals'];
         $metrics = $report['metrics'];
+        if (isset($report['selected']['provider'])) {
+            foreach (['pending' => 'Pending records', 'cancelled' => 'Cancelled records'] as $key => $label) {
+                $metrics[] = ['label' => $label, 'value' => isset($totals[$key]) ? number_format($totals[$key]) : 'Unknown'];
+            }
+        }
         if (isset($report['selected']['website'], $report['selected']['provider'])) {
             foreach (['enquiries' => 'Enquiries', 'bookings' => 'Bookings'] as $key => $name) {
                 $linked = $totals['linked_'.$key];

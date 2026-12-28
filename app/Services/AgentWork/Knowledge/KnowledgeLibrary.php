@@ -7,6 +7,7 @@ use App\Jobs\SyncAgentDocument;
 use App\Models\AgentHire;
 use App\Models\AgentKnowledgeConnection;
 use App\Models\AgentKnowledgeSource;
+use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
@@ -42,6 +43,40 @@ final readonly class KnowledgeLibrary
     public function hires(Customer $business): Collection
     {
         return $this->tools->invitedHires($business)->whereIn('role', array_keys(config('agent_work.roles')))->get();
+    }
+
+    /**
+     * Only inspect the latest completed report for each current assignment. Never
+     * expose report bodies, excerpts or citations from an earlier version here.
+     *
+     * @param  Collection<int, AgentHire>  $hires
+     * @return array<string, list<int>>
+     */
+    public function latestCitations(Customer $business, Collection $hires): array
+    {
+        $active = $hires->where('status', 'active')->keyBy('id');
+        if ($active->isEmpty()) {
+            return [];
+        }
+
+        $latest = AgentWorkItem::forCustomer($business)->whereIn('agent_hire_id', $active->keys())
+            ->where('status', 'completed')->groupBy('agent_hire_id')->selectRaw('max(id)');
+        $items = AgentWorkItem::forCustomer($business)->whereIn('id', $latest)
+            ->with(['events' => fn ($query) => $query->forCustomer($business)->where('event', 'completed')
+                ->select('agent_work_item_id', 'evidence->knowledge_sources as sources')->withCasts(['sources' => 'array'])])
+            ->get(['id', 'agent_hire_id', 'scope_version', 'needs_refresh', 'revision', 'is_current']);
+        $citations = [];
+        foreach ($items as $item) {
+            $hire = $active->get($item->agent_hire_id);
+            if (! $hire || $hire->scope_version !== $item->scope_version || $item->needs_refresh || ($item->revision && ! $item->is_current)) {
+                continue;
+            }
+            foreach ($item->events->first()?->getAttribute('sources') ?? [] as $source) {
+                $citations[$source['uuid'].'.'.$source['version']][] = $hire->id;
+            }
+        }
+
+        return $citations;
     }
 
     public function save(User $owner, Customer $business, array $data, ?AgentKnowledgeSource $existing, ?AgentKnowledgeConnection $connection = null, ?string $remoteId = null): void

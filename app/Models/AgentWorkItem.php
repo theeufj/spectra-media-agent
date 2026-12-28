@@ -52,6 +52,15 @@ class AgentWorkItem extends Model
         ];
     }
 
+    /** A live change or delegated investigation must keep its original approval path. */
+    public function canRetryReport(): bool
+    {
+        return $this->action !== 'publish_tag'
+            && ! str_starts_with($this->request_key, 'plan:')
+            && ! str_starts_with($this->request_key, 'manager:')
+            && in_array($this->status, ['failed', 'waiting_for_data', 'partial', 'completed'], true);
+    }
+
     public function hasIncompleteInputs(): bool
     {
         return array_any($this->input_coverage ?? [], static fn ($source) => empty($source['complete']));

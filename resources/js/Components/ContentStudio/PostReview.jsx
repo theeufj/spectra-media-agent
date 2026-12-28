@@ -1,3 +1,4 @@
+import ActionRecovery from '@/Components/Agents/ActionRecovery';
 import { useState } from 'react';
 import { useForm } from '@inertiajs/react';
 import { BUTTON, CHECKBOX, Errors, LINK, StudioDialog } from '@/Components/CreativeStudio/StudioControls';
@@ -48,6 +49,7 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
         {execution?.receipt && <div className="rounded-xl bg-stone-50 p-4 text-sm leading-6">
             <p>{execution.receipt.summary}</p><p className="text-slate-600">{execution.receipt.reference}</p>
         </div>}
+        <ActionRecovery execution={execution} status={status} />
         <Errors errors={form.errors} />
         <fieldset className="space-y-4" disabled={form.processing}>
             {status === 'draft' && <>
@@ -71,7 +73,7 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
                     checked={confirm} onChange={e=>setConfirm(e.target.checked)} />I approve this exact post, destination and publication time.</label>
             </div>}
             {['blocked','expired'].includes(status) && <p className="text-sm text-amber-900">This post did not publish. Check the destination, approved image and time before creating another draft.</p>}
-            {status === 'unconfirmed' && <p className="text-sm text-amber-900">This may already be live. Check the provider with SiteToSpend before posting again.</p>}
+            {status === 'unconfirmed' && !execution?.recovery && <p className="text-sm text-amber-900">This may already be live. Check the provider with SiteToSpend before posting again.</p>}
             {status === 'scheduled' && <p className="text-sm text-slate-600">Publication starts at the approved time. Cancel before the worker starts to prevent it.</p>}
             <div className="flex flex-wrap gap-3">
                 {status === 'review' && <button className={PRIMARY} disabled={!target.connected || unavailable || awaitingPhoto || !confirm}

@@ -6,6 +6,10 @@ Staff handle invoicing separately. Assigning an agent stores operator-managed ac
 
 Owners can [connect an MCP client](agent-mcp.md) to read selected reports and history. Investigations and private image drafts each require separate permission.
 
+## Pilot delivery
+
+Use the [delivery desk](agent-delivery-operations.md) for assignments, retries, weekly deadlines and the independent worker check. The [source setup guide](source-setup.md) and [CRM or booking feed](agent-sources.md#connect-a-crm-or-booking-system) cover evidence checks. Keep [delivery costs](delivery-costs.md) private. Follow the [approval and recovery guide](approved-changes.md) before updating workers or handling an uncertain provider result.
+
 ## Marketing Manager
 
 For recurring work, open **Create a marketing plan**. The owner selects the team and reviews a monthly or quarterly calendar before activating weekly investigations. To let the manager act on recommendations, select **Run selected follow-ups automatically**, choose tasks for each agent and set a limit per investigation. Owners can also specify required and blocked phrases for drafts.

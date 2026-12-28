@@ -23,6 +23,27 @@ final class SourceLedger
         return $this->write($source, $day, $rows, $revision, null);
     }
 
+    /** Two independent full snapshots. A conflict on either side rolls back both and any report invalidations. */
+    public function ingestBookingDay(AgentSource $sales, AgentSource $events, string $day, int $revision, string $currency, array $providerRows, array $websiteRows): bool
+    {
+        return DB::transaction(function () use ($sales, $events, $day, $revision, $currency, $providerRows, $websiteRows) {
+            abort_unless($sales->kind === 'provider' && $events->kind === 'website'
+                && $sales->customer_id === $events->customer_id && $sales->token_hash && $events->token_hash, 404);
+            // Lock in the same order as RevenueAttribution. Each write rechecks its original token and kind.
+            $sources = AgentSource::forCustomer($sales->customer_id)->whereNull('revoked_at')
+                ->whereIn('id', [$sales->id, $events->id])->orderBy('id')->lockForUpdate()->get();
+            abort_unless($sources->count() === 2, 404);
+            if (! $sources->every(fn (AgentSource $source) => $source->currency === $currency)) {
+                throw ValidationException::withMessages(['currency' => 'Match the currency of both feeds.']);
+            }
+
+            $orders = $this->ingest($sales, $day, $revision, $providerRows);
+            $visits = $this->ingest($events, $day, $revision, $websiteRows);
+
+            return $orders->wasRecentlyCreated || $visits->wasRecentlyCreated;
+        });
+    }
+
     /** Internal readers own their source and derive revisions under its lock. */
     public function sync(AgentSource $source, string $day, array $rows, string $binding): AgentSourceDay
     {

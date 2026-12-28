@@ -125,9 +125,9 @@ export function PermissionEditor({ members, target, value, onChange }) {
             Reporting access alone leaves ads unchanged.
         </p>}
         <details className="rounded-xl border border-stone-200 p-4" open={initialRules}>
-            <summary className="cursor-pointer font-semibold">Brand rules for private copy <span className="font-normal text-slate-600">· Optional</span></summary>
+            <summary className="cursor-pointer font-semibold">Brand rules for private copy and publishing <span className="font-normal text-slate-600">· Optional</span></summary>
             <p className="mt-3 leading-6 text-slate-600">Enter one phrase per line, up to 20 per list and 100 characters each. Case doesn’t matter.
-                The manager checks draft copy, each test headline, search snippets and social captions. It flags exceptions for review.</p>
+                The manager checks draft copy, each test headline, search snippets and social captions. While the plan is active, these rules also block non-compliant WordPress edits, Mailchimp sends and social posts.</p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block font-medium">Must include
                     <textarea rows={3} className={TEXTAREA} placeholder="Conditions apply" value={value.required_terms}
@@ -171,14 +171,14 @@ export function PermissionReview({ settings, members, reviewing, approvals, setA
         </section> : <p className="text-slate-700">Follow-ups need your approval.</p>}
         {(!!automation?.required_terms?.length || !!automation?.blocked_terms?.length) &&
             <section className="space-y-1 rounded-xl bg-stone-50 p-4">
-                <h3 className="font-semibold">Brand rules for private copy</h3>
+                <h3 className="font-semibold">Brand rules for private copy and publishing</h3>
                 {!!automation.required_terms?.length && <p>Must include · {automation.required_terms.join(' · ')}</p>}
                 {!!automation.blocked_terms?.length && <p>Must avoid · {automation.blocked_terms.join(' · ')}</p>}
             </section>}
         {guard && <section className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-4 leading-6 text-amber-950">
             <h3 className="font-semibold">Pause campaign above {guard.currency} {guard.pause_above}</h3>
             <Campaign target={guard} />
-            <p>Each weekly check can pause this live campaign if its average daily budget setting exceeds your limit.
+            <p>Each weekly check can pause this live campaign if its average daily budget setting exceeds your limit. You cannot enable it above that limit while this plan is active.
                 Actual charges can be higher. The manager can’t restart it or edit the budget.</p>
             {confirm('approve_pause', 'Allow Paid Media Manager to pause this campaign automatically.')}
         </section>}

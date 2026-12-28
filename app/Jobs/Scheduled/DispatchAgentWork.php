@@ -102,6 +102,7 @@ final class DispatchAgentWork implements ShouldQueue
             });
 
         RunMarketingPlan::dispatchDue();
+        \App\Services\AgentWork\DeliveryHealth::heartbeat();
     }
 
     private function expire(AgentWorkItem $snapshot): void

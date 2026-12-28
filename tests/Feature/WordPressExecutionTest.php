@@ -61,7 +61,11 @@ final class WordPressExecutionTest extends TestCase
         $this->assertStringContainsString('https://1.1.1.1/services/', $review['preview']['Published WordPress page']);
         $this->assertArrayHasKey('Undo', $review['preview']);
         $payload = json_decode(json_encode($review['payload'], JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
-        $result = $this->wordpress->execute($this->business, self::BINDING, $payload);
+        $checkedAfterReads = [];
+        $result = $this->wordpress->execute($this->business, self::BINDING, $payload, static function () use (&$checkedAfterReads) {
+            $checkedAfterReads[] = Http::recorded()->count();
+        });
+        self::assertSame([2], $checkedAfterReads);
         $this->assertStringContainsString('#42', $result['reference']);
         $this->assertStringContainsString('12:36:00', $result['reference']);
         foreach (['limited-editor', 'fake-application-secret', 'do-not-store'] as $private) {
@@ -95,7 +99,7 @@ final class WordPressExecutionTest extends TestCase
             ->push(['id' => 42])->push(['title' => ['raw' => 'Bike repairs']] + $page)->push($page)]);
         $review = $this->prepare();
         $this->assertArrayNotHasKey('Current excerpt', $review['preview']);
-        $this->wordpress->execute($this->business, self::BINDING, $review['payload']);
+        $this->wordpress->execute($this->business, self::BINDING, $review['payload'], static fn () => null);
         Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request->data() === ['title' => 'Bike repairs']);
         $this->assertThrows(fn () => $this->prepare(['excerpt' => 'Book now']), ExecutionBlocked::class);
     }
@@ -108,7 +112,7 @@ final class WordPressExecutionTest extends TestCase
         $review = $this->prepare(['excerpt' => 'Browse our services.']);
         $this->assertSame('(empty)', $review['preview']['Current excerpt']);
         $this->assertArrayNotHasKey('Current title', $review['preview']);
-        $this->wordpress->execute($this->business, self::BINDING, $review['payload']);
+        $this->wordpress->execute($this->business, self::BINDING, $review['payload'], static fn () => null);
         Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request->data() === ['excerpt' => 'Browse our services.']);
         Http::assertSentCount(4);
     }
@@ -173,7 +177,7 @@ final class WordPressExecutionTest extends TestCase
     {
         Http::fake([self::ENDPOINT.'*' => Http::sequence()->push(self::PAGE)->push($changed + self::PAGE)]);
         $review = $this->prepare();
-        $this->assertThrows(fn () => $this->wordpress->execute($this->business, self::BINDING, $review['payload']), ExecutionBlocked::class);
+        $this->assertThrows(fn () => $this->wordpress->execute($this->business, self::BINDING, $review['payload'], static fn () => null), ExecutionBlocked::class);
         Http::assertSentCount(2);
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
     }
@@ -182,10 +186,10 @@ final class WordPressExecutionTest extends TestCase
     {
         Http::fake([self::ENDPOINT.'*' => Http::response(self::PAGE)]);
         $payload = $this->prepare()['payload'];
-        $this->assertThrows(fn () => $this->wordpress->execute($this->business, ['page_id' => 43] + self::BINDING, $payload), ExecutionBlocked::class);
+        $this->assertThrows(fn () => $this->wordpress->execute($this->business, ['page_id' => 43] + self::BINDING, $payload, static fn () => null), ExecutionBlocked::class);
         Http::assertSentCount(1);
         $payload['changes']['title'] = 'Another title';
-        $this->assertThrows(fn () => $this->wordpress->execute($this->business, self::BINDING, $payload), ExecutionBlocked::class);
+        $this->assertThrows(fn () => $this->wordpress->execute($this->business, self::BINDING, $payload, static fn () => null), ExecutionBlocked::class);
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
     }
 
@@ -204,7 +208,7 @@ final class WordPressExecutionTest extends TestCase
         Http::fake([self::ENDPOINT.'*' => $sequence]);
         $review = $this->prepare();
         try {
-            $this->wordpress->execute($this->business, self::BINDING, $review['payload']);
+            $this->wordpress->execute($this->business, self::BINDING, $review['payload'], static fn () => null);
             $this->fail('Expected an ambiguous update.');
         } catch (RuntimeException $exception) {
             $this->assertNotInstanceOf(ExecutionBlocked::class, $exception);
