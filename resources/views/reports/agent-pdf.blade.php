@@ -28,6 +28,23 @@
         <p><strong>Earlier figures. Check the workspace for corrections before using this copy.</strong></p>
     @endif
     <p>{{ $report['summary'] }}</p>
+    @if ($delivery = $report['delivery'] ?? null)
+        <section>
+            <h2>Event delivery · {{ $delivery['event'] }} → {{ $delivery['destination'] }}</h2>
+            <p>{{ $delivery['url'] }}</p>
+            <p>Browser check {{ $delivery['browser'] }}. Synthetic requests are blocked.</p>
+            <p>{{ $delivery['verified'] ? 'The owner verified a separate GA4 receipt and the retest passed.' : 'Delivery unverified at inspection.' }}</p>
+            @if ($delivery['receipt'])
+                <p>Retest {{ substr($delivery['retest'], -12) }} · {{ $delivery['verified'] ? 'Verified fix' : 'Still open' }}</p>
+            @endif
+            @foreach (['receipt' => 'Receipt used for this retest', 'recorded' => 'Receipt recorded later for the next retest'] as $key => $label)
+                @if ($proof = $delivery[$key] ?? null)
+                    <p>{{ $label }} · {{ $proof['reference'] }} · {{ $proof['tester'] }} · {{ $proof['recorded_at'] }}</p>
+                    <small>Inspection {{ substr($proof['inspection'], -12) }} · Issues {{ implode(', ', array_map(fn ($id) => substr($id, -12), $proof['issues'])) }}</small>
+                @endif
+            @endforeach
+        </section>
+    @endif
     <dl>
         @foreach ($report['metrics'] as $metric)
             <div><dt>{{ $metric['label'] }}</dt><dd>{{ $metric['value'] }}</dd></div>

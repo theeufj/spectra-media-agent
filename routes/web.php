@@ -9,6 +9,7 @@ use App\Http\Controllers\AgentInvestigationController;
 use App\Http\Controllers\AgentInvitationController;
 use App\Http\Controllers\AgentKnowledgeController;
 use App\Http\Controllers\AgentMcpOAuthController;
+use App\Http\Controllers\AgentMonitoringController;
 use App\Http\Controllers\AgentOnboardingController;
 use App\Http\Controllers\AgentPortalController;
 use App\Http\Controllers\AgentSuggestionsController;
@@ -115,10 +116,13 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
             Route::post('/{asset}/review', 'review')->middleware('throttle:60,1,studio-review')->name('review');
         });
     Route::prefix('/businesses/{customer}/agents')->middleware('throttle:25,1')->name('agents.')->group(function () {
+        Route::post('/baseline', [\App\Http\Controllers\AgentPilotController::class, 'accept'])->name('baseline.accept');
         Route::post('/import/competitors', [AgentSuggestionsController::class, 'competitors'])->middleware('throttle:4,1,agent-search')->name('import.competitors');
         Route::post('/import/brief', [AgentSuggestionsController::class, 'brief'])->middleware('throttle:6,1,agent-brief')->name('import.brief');
         Route::post('/hubspot/start', [AgentHubSpotController::class, 'start'])->name('hubspot.start');
         Route::post('/business-feeds', [AgentToolsController::class, 'feeds'])->name('feeds.save');
+        Route::post('/business-feeds/sample', [\App\Http\Controllers\AgentFeedCheckController::class, 'sample'])->name('feeds.sample');
+        Route::post('/business-feeds/compare', [\App\Http\Controllers\AgentFeedCheckController::class, 'compare'])->name('feeds.compare');
         Route::post('/tools/{tool}/refresh', [AgentToolsController::class, 'refresh'])->middleware('throttle:6,1,agent-refresh')->name('tools.refresh');
         Route::post('/tools/{tool}/authorize', [AgentToolsController::class, 'authorizeConnection'])->name('tools.authorize');
         Route::post('/google/group/start', [AgentToolAccessController::class, 'startGroup'])->name('google.group.start');
@@ -173,18 +177,25 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
     });
     Route::post('/businesses/{customer}/agents/investigations', [AgentInvestigationController::class, 'store'])
         ->middleware('throttle:8,1,agent-investigations')->name('agents.investigations.store');
+    Route::post('/businesses/{customer}/agents/investigations/{investigation}/weekly-decision', [AgentInvestigationController::class, 'decide'])
+        ->whereUuid('investigation')->middleware('throttle:20,1,weekly-decision')->name('agents.investigations.decide');
     Route::delete('/businesses/{customer}/agents/investigations/{investigation}/sharing', [AgentInvestigationController::class, 'destroySharing'])
         ->whereUuid('investigation')->name('agents.investigations.sharing.destroy');
     Route::post('/businesses/{customer}/agents/reports/{item}/plan', [AgentOnboardingController::class, 'reviewPlan'])
         ->middleware('throttle:30,1,agent-plan')->name('agents.plan.decide');
     Route::get('/businesses/{customer}/agents', [AgentOnboardingController::class, 'workspace'])->name('agents.workspace');
     Route::get('/businesses/{customer}/agents/reports/{item}/pdf', [AgentOnboardingController::class, 'pdf'])->middleware('throttle:10,1')->name('agents.pdf');
+    Route::post('/businesses/{customer}/agents/{hire}/monitor', [AgentMonitoringController::class, 'scope'])
+        ->middleware('throttle:10,1,site-monitor')->name('agents.monitor');
+    Route::post('/businesses/{customer}/agents/reports/{item}/receipt', [AgentMonitoringController::class, 'receipt'])
+        ->middleware('throttle:20,1,tag-receipt')->name('agents.receipt');
     Route::post('/businesses/{customer}/agents/requests/{item}', [AgentOnboardingController::class, 'decide'])->name('agents.decide');
 });
 Route::middleware(['auth', 'verified', 'admin', \App\Http\Middleware\EnsureAgentBusiness::class])->prefix('admin/agents')->name('admin.agents.')->group(function () {
     Route::get('/', [AgentOperationsController::class, 'index'])->name('index');
     Route::post('/', [AgentOperationsController::class, 'store'])->name('store');
     Route::post('/invitations', [AgentOperationsController::class, 'invite'])->middleware('throttle:10,1')->name('invitations.store');
+    Route::post('/{customer}/brief', [\App\Http\Controllers\AgentPilotController::class, 'record'])->middleware('throttle:30,1')->name('brief');
     Route::post('/{customer}/pilot', [AgentOperationsController::class, 'pilot'])->middleware('throttle:30,1')->name('pilot');
     Route::get('/{customer}/weekly-review', [\App\Http\Controllers\AgentWeeklyReviewController::class, 'show'])->name('weekly-review');
     Route::get('/{customer}', [AgentOnboardingController::class, 'workspace'])->name('show');

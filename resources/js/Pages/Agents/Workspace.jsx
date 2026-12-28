@@ -1,4 +1,4 @@
-import { ChangeReview, PagesChecked } from './SiteMonitoring';
+import { ChangeReview, DeliveryEvidence, OwnerMonitor, PagesChecked } from './SiteMonitoring';
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
@@ -7,6 +7,7 @@ import {
     CircleStackIcon, ClipboardDocumentListIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, LinkIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
     ScaleIcon, TagIcon, UserPlusIcon,
 } from '@heroicons/react/24/outline';
+import PilotBrief from './PilotBrief';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
 import { Citation } from '@/Components/Agents/KnowledgeSources';
@@ -344,6 +345,8 @@ function AgentDetails({ business, hire, contentUrl, studioUrl, wordpressUrl, ope
                     Edit this assignment to replace the revoked source before the next run.
                 </p>}
                 {hire.nextRun && <p className="mt-3 flex items-center gap-2 text-sm text-slate-600"><ClockIcon className="h-4 w-4 shrink-0" /> Next {hire.recurrence || 'weekly'} check · {timestamp(hire.nextRun, hire.timezone)} ({hire.timezone})</p>}
+                {!operator && enabled && canApprove && hire.status === 'active' && hire.monitorVersion != null &&
+                    <OwnerMonitor key={hire.uuid + hire.monitorVersion} hire={hire} business={business} />}
                 {operator && canRun && hire.connected && !!actions.length && <div className="mt-4 rounded-lg bg-stone-50 p-3">
                     <Field id="period-end" label="Period end (optional)" type="date" className="max-w-[15rem]" disabled={busy}
                         value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)}
@@ -387,6 +390,8 @@ function AgentDetails({ business, hire, contentUrl, studioUrl, wordpressUrl, ope
             </ChangeReview>}
             {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove}
                 reportRef={reportRef} onBack={() => reveal(activityRef.current)}>
+                {report.report.delivery && <DeliveryEvidence key={report.uuid} item={report} business={business} retest={hire.ownerSetup}
+                    canRecord={!operator && enabled && canApprove && hire.status === 'active' && report === current && !report.outdated && report.receiptEligible} />}
                 {!operator && enabled && canApprove && hire.status === 'active' && report === current && !report.outdated && <>
                     {hire.role === 'social_media_manager' && contentUrl && <Link className={BUTTON + ' mt-4'} href={contentUrl} data={{ draft: report.uuid }}>
                         <CalendarDaysIcon className="h-4 w-4" />Review captions in Content Studio
@@ -430,7 +435,7 @@ function AgentDetails({ business, hire, contentUrl, studioUrl, wordpressUrl, ope
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], teamMembers, sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, creativeReviewsUrl, pendingCreativeReviews = 0, knowledgeUrl, contentUrl, executionUrl, wordpressAvailable, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
+export default function Workspace({ business, pilotBrief, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], teamMembers, sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, creativeReviewsUrl, pendingCreativeReviews = 0, knowledgeUrl, contentUrl, executionUrl, wordpressAvailable, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
     const { flash = {}, errors = {}, businessFeeds } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
@@ -542,6 +547,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
             </header>
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
+            {pilotBrief && enabled && !choices && <PilotBrief key={business.uuid + ':' + pilotBrief.version} business={business} pilot={pilotBrief} operator={operator} />}
             {ownerReviews && !operator && enabled && canApprove && business.website && !choices && <OwnerReviews
                 counts={ownerReviews} hires={active} investigations={investigations} contentUrl={contentUrl} executionUrl={executionUrl}
                 onRequest={(hire, work) => {

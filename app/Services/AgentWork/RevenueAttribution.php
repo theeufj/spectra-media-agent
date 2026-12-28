@@ -101,6 +101,7 @@ final readonly class RevenueAttribution
 
         return $result + compact('start', 'end', 'currency') + [
             'complete' => ! $missing,
+            'selected' => $selected, 'missing' => $missing,
             'title' => 'Revenue attribution',
             'summary' => implode(' ', $summary),
             'metrics' => $this->metrics($result['totals'], $currency, $selected),

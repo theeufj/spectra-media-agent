@@ -14,6 +14,7 @@ use Laravel\Passport\Client;
  * @property bool $can_investigate
  * @property bool $can_create
  * @property-read Customer|null $customer
+ * @property \Carbon\CarbonImmutable|null $last_listed_at
  * @property \Carbon\CarbonImmutable|null $last_used_at
  * @property \Carbon\CarbonImmutable|null $revoked_at
  * @property \Carbon\CarbonImmutable $expires_at
@@ -31,6 +32,7 @@ final class AgentConnection extends Model
             'can_investigate' => 'boolean',
             'can_create' => 'boolean',
             'list_revision' => 'integer',
+            'last_listed_at' => 'immutable_datetime',
             'expires_at' => 'immutable_datetime',
             'last_used_at' => 'immutable_datetime',
             'revoked_at' => 'immutable_datetime',

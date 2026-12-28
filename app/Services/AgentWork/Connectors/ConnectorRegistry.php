@@ -38,9 +38,9 @@ final class ConnectorRegistry
     }
 
     /** A read can be served from the short-lived shared cache. It is not an observation date. */
-    public static function record(AgentToolGrant $grant, CarbonImmutable $started, ?string $issue = null): void
+    public static function record(AgentToolGrant $grant, CarbonImmutable $started, ?string $issue = null, ?array $coverage = null): void
     {
-        if (! self::refreshable($grant->tool)) {
+        if (! self::refreshable($grant->tool) && $grant->tool !== 'performance') {
             return;
         }
         // Ignore a late result after reconnection or a more recent read. Never persist provider text.
@@ -48,17 +48,32 @@ final class ConnectorRegistry
         AgentToolGrant::forCustomer($grant->customer_id)->whereKey($grant->id)
             ->where(fn ($q) => $q->whereNull('checked_at')->orWhere('checked_at', '<=', $time))
             ->toBase()->update(['checked_at' => $time, 'read_issue' => $issue]
+                + ($coverage ? ['read_coverage' => json_encode($coverage, JSON_THROW_ON_ERROR)] : [])
                 + ($issue === null ? ['last_read_at' => $time] : []));
     }
 
-    public static function status(?AgentToolGrant $grant): ?array
+    public static function status(?AgentToolGrant $grant, ?string $timezone = null): ?array
     {
-        if (! $grant || ! self::refreshable($grant->tool)) {
+        if (! $grant || (! self::refreshable($grant->tool) && $grant->tool !== 'performance')) {
             return null;
         }
         $last = $grant->last_read_at;
 
+        $coverage = $grant->read_coverage;
+        $state = $grant->read_issue ?? (! $last ? 'waiting' : ($last->lt(now()->subDays(8)) ? 'stale' : 'ready'));
+        $availability = null;
+        if ($timezone && $grant->tool === self::FEEDS) {
+            $availability = SourceCoverage::feeds($grant, CarbonImmutable::today($timezone));
+            if ($state === 'ready') {
+                if ($availability['missing']) {
+                    $state = 'partial';
+                } elseif (($coverage['end'] ?? null) !== $availability['end']) {
+                    $state = 'stale';
+                }
+            }
+        }
+
         return ['checked' => $grant->checked_at?->toIso8601String(), 'lastRead' => $last?->toIso8601String(),
-            'state' => $grant->read_issue ?? (! $last ? 'waiting' : ($last->lt(now()->subDays(8)) ? 'stale' : 'ready'))];
+            'state' => $state, 'coverage' => $coverage, 'availability' => $availability];
     }
 }

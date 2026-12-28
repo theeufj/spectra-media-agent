@@ -5,7 +5,13 @@ namespace App\Services\AgentWork\Pages;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Knowledge\BusinessKnowledge;
+use App\Services\AgentWork\Knowledge\ReportKnowledge;
+use App\Services\AgentWork\RunnableAgent;
+use App\Services\AgentWork\ToolReport;
+use App\Services\AgentWork\WorkUnavailable;
 
 /** An inspection and a publication are separate queue deliveries of the same request. */
 final readonly class SiteMonitor
@@ -79,8 +85,29 @@ final readonly class SiteMonitor
             }
         }
 
-        $work->complete($item, function (AgentWorkItem $locked) use ($hire, $state, $pages, $review) {
-            [$open, $fixed] = $this->issues->reconcile($hire, $pages);
+        $signals = null;
+        if ($hire->usesOwnerSetup()) {
+            $role = app(AgentCatalogue::class)->role($hire->role);
+            if (! $role instanceof RunnableAgent) {
+                throw new WorkUnavailable('unavailable', 'This role cannot run yet.');
+            }
+            $signals = app(ToolReport::class)->run($role, $hire, $item);
+            $signals = app(ReportKnowledge::class)->apply($hire, $signals, ['scripts' => $pages[0]['scripts'] ?? []]);
+        }
+
+        $work->complete($item, function (AgentWorkItem $locked) use ($hire, $state, $pages, $review, $signals, $item) {
+            $locked->setAttribute('input_coverage', $item->getAttribute('input_coverage'));
+            if (! empty($signals['knowledge_sources']) && ! app(BusinessKnowledge::class)->current($hire, $signals['knowledge_sources'])) {
+                throw new WorkUnavailable('knowledge_changed', 'A source changed during this run. Review your business knowledge and retry.');
+            }
+            $delivery = TagReceipt::retest($hire, $locked, $pages[0]);
+            [$open, $fixed] = $this->issues->reconcile($hire, $pages, $delivery);
+            if ($delivery) {
+                $delivery['issues'] = array_column(array_filter($open, fn ($ticket) => in_array($ticket['code'], TagReceipt::EVENT_CODES, true)
+                    && isset($ticket['affected'][$delivery['url']])), 'id');
+                $delivery['verified'] = $delivery['browser'] === 'passed' && ! $delivery['issues']
+                    && (bool) array_intersect($delivery['receipt']['issues'] ?? [], array_column($fixed, 'id'));
+            }
             $locked->scan_state = ['complete' => true];
             $locked->change_plan = $review['proposal'] ?? null;
             if ($review) {
@@ -88,7 +115,15 @@ final readonly class SiteMonitor
             }
             $locked->record('verified', null, ['pages' => count($pages), 'resolved' => count($fixed), 'open' => count($open)]);
 
-            return $this->report($hire, $pages, $open, $fixed, $state['limited'], $review);
+            $report = $this->report($hire, $pages, $open, $fixed, $state['limited'], $review, $delivery);
+            if ($signals) {
+                $report['summary'] .= $signals['summary'];
+                array_push($report['metrics'], ...$signals['metrics']);
+                array_push($report['findings'], ...$signals['findings']);
+                $report += $signals;
+            }
+
+            return $report;
         });
     }
 
@@ -107,7 +142,7 @@ final readonly class SiteMonitor
         $pending->record('cancelled', null, ['reason' => 'superseded_by_inspection', 'review' => $inspection->uuid]);
     }
 
-    private function report(AgentHire $hire, array $pages, array $open, array $fixed, bool $limited, ?array $review): array
+    private function report(AgentHire $hire, array $pages, array $open, array $fixed, bool $limited, ?array $review, ?array $delivery): array
     {
         $seo = $hire->role === 'seo_auditor';
         $total = count($pages);
@@ -126,6 +161,9 @@ final readonly class SiteMonitor
             $summary = 'Issues are grouped by URL path and check. Priority reflects severity, then available Search Console clicks and affected pages. An unknown index status requires separate verification.';
         } else {
             $summary = $pages[0]['runtime'] ?? 'The event journey could not be verified because the starting page was unavailable.';
+            if ($delivery['verified'] ?? false) {
+                $summary = str_replace('Destination receipt remains unverified.', 'The owner verified a separate test event in GA4 and the browser retest passed.', $summary);
+            }
             $metrics[] = ['label' => 'Journey tests', 'value' => ($pages[0]['runtime_tested'] ?? false) ? '4 completed' : 'Unverified'];
             if ($review) {
                 $metrics[] = ['label' => 'Live GTM version', 'value' => (string) $review['version']];
@@ -147,6 +185,9 @@ final readonly class SiteMonitor
             }
             if ($ticket['verified']) {
                 $detail[] = 'Passed retest on '.implode(', ', $ticket['verified']).'.';
+            }
+            if (in_array($ticket['id'], $delivery['issues'] ?? [], true) && $delivery['browser'] === 'passed') {
+                $ticket['recommendation'] = 'Browser checks passed. Confirm a separate test event arrived once in GA4, record the receipt and retest.';
             }
             $findings[] = [
                 'title' => $state.' · '.$ticket['title'].' · '.$ticket['template'].($count ? " ({$count})" : ''),
@@ -174,7 +215,8 @@ final readonly class SiteMonitor
         return [
             'title' => $seo ? 'Technical SEO audit' : 'Tag and event review',
             'summary' => $summary, 'metrics' => $metrics, 'findings' => $findings, 'pages' => $evidence,
-            'tickets' => array_map(fn ($t) => array_intersect_key($t, array_flip(['id', 'code', 'template', 'status', 'since', 'reopened'])), [...$open, ...$fixed]),
+            'tickets' => array_map(fn ($t) => array_intersect_key($t, array_flip(['id', 'code', 'template', 'status', 'since', 'reopened', 'verified', 'unverified'])), [...$open, ...$fixed]),
+            ...($delivery ? ['delivery' => $delivery] : []),
         ];
     }
 }

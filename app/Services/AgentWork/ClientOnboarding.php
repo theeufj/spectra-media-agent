@@ -8,24 +8,26 @@ use App\Models\AgentToolGrant;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\Invitation;
+use App\Services\AgentWork\Connectors\ConnectorRegistry;
+use App\Services\AgentWork\Connectors\SourceCoverage;
 use App\Services\AgentWork\Outcomes\ActionPlan;
 use Illuminate\Support\Collection;
 
 /** Read-only progress from local records. No credentials, provider requests or changes to permissions. */
 final readonly class ClientOnboarding
 {
-    public function __construct(private AgentCatalogue $catalogue) {}
+    public function __construct(private AgentCatalogue $catalogue, private PilotBaselines $baselines) {}
 
     public function progress(): array
     {
         $businesses = Customer::agentBusinesses()->where('agent_invite_only', true)
             ->whereNotNull('agent_pilot_started_at')
             ->with([
-                'users' => fn ($query) => $query->select('users.id')->where('customer_user.role', 'owner')
+                'users' => fn ($query) => $query->select('users.id', 'users.name')->where('customer_user.role', 'owner')
                     ->whereNotNull('email_verified_at')->whereNull('banned_at'),
                 'agentHires' => fn ($query) => $query->where('operator_managed', true)->where('status', '!=', 'cancelled')
                     ->orderBy('id')->with('rules'),
-            ])->get(['id', 'uuid', 'website']);
+            ])->get();
         if ($businesses->isEmpty()) {
             return [];
         }
@@ -34,7 +36,7 @@ final readonly class ClientOnboarding
         $invites = Invitation::whereIn('customer_id', $ids)->where('role', 'agent_owner')
             ->oldest('id')->get(['customer_id', 'created_at'])->keyBy('customer_id');
         $grants = AgentToolGrant::withoutCustomerScope()->whereIn('customer_id', $ids)
-            ->get(['id', 'customer_id', 'user_id', 'hire_ids', 'tool'])->groupBy('customer_id');
+            ->whereJsonLength('hire_ids', '>', 0)->get()->groupBy('customer_id');
         $items = $this->reports($ids);
         $progress = [];
         foreach ($businesses as $business) {
@@ -51,7 +53,26 @@ final readonly class ClientOnboarding
                     ];
                 }
             }
+            $readiness = [];
+            foreach ($sources as $source) {
+                $recipients = $business->agentHires->whereInStrict('id', $source->hire_ids)->filter->usesOwnerSetup();
+                if ($recipients->isEmpty()) {
+                    continue;
+                }
+                $readiness[] = [
+                    'name' => ConnectorRegistry::TOOLS[$source->tool][0] ?? 'Business feeds',
+                    'resource' => $source->tool === ConnectorRegistry::FEEDS ? SourceCoverage::selection($source)['label'] : $source->resource_name,
+                    'feeds' => $source->tool === ConnectorRegistry::FEEDS, 'upload' => $source->tool === 'performance',
+                    'person' => $business->users->find($source->user_id)?->name ?: 'Business owner',
+                    'health' => ConnectorRegistry::status($source, $business->timezone ?: 'UTC'),
+                    'active' => $recipients->contains('status', 'active'),
+                    'recipients' => $recipients->map(fn ($hire) => [
+                        'uuid' => $hire->uuid, 'name' => $this->catalogue->name($hire->role).($hire->status === 'paused' ? ' (paused)' : ''),
+                    ])->values(),
+                ];
+            }
             $progress[$business->uuid] = [
+                'sources' => $readiness, 'baseline' => $this->baselines->stage($business),
                 'owner' => match (true) {
                     $ownerIds !== [] => 'accepted',
                     ! $invite => 'missing',
@@ -81,7 +102,7 @@ final readonly class ClientOnboarding
             ->with(['events' => fn ($query) => $query->where('event', 'completed')
                 ->select(['customer_id', 'agent_work_item_id', 'evidence'])])
             ->latest('id')->get(['id', 'customer_id', 'agent_hire_id', 'action', 'target', 'status',
-                'finished_at', 'deadline_at', 'revision', 'is_current', 'needs_refresh'])->groupBy('agent_hire_id');
+                'finished_at', 'deadline_at', 'revision', 'is_current', 'needs_refresh', 'input_coverage'])->groupBy('agent_hire_id');
     }
 
     private function status(AgentHire $hire, Customer $business, Collection $sources, Collection $items): string
@@ -111,7 +132,8 @@ final readonly class ClientOnboarding
         $report = $matching->firstWhere('status', 'completed');
         if ($report && $report->finished_at && ! $report->needs_refresh && (! $report->revision || $report->is_current)) {
             $evidence = $report->events->firstWhere('customer_id', $business->id)?->evidence;
-            if (! empty($evidence['title']) && ! ActionPlan::hasMissingImports($evidence)) {
+            if (! empty($evidence['title']) && ! ActionPlan::hasMissingImports($evidence)
+                    && ! $report->hasIncompleteInputs()) {
                 return 'reported';
             }
         }

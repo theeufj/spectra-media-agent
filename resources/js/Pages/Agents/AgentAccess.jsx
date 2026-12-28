@@ -407,7 +407,7 @@ function Source({ business, tool, choices, connectedAds }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-60">
                 <h3 className="font-semibold">{name}</h3>
-                {connected && live && <ReadHealth health={tool.health} />}
+                {connected && <ReadHealth health={tool.health} upload={key === 'performance'} person={tool.responsible} active={tool.canRefresh !== false} />}
                 {resource && <p className={'mt-1 flex items-center gap-1.5 break-all text-sm ' + (connected ? 'text-emerald-800' : 'text-amber-800')}>
                     {connected && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{connected && live && (tool.direct ? 'Connected directly · ' : 'Connected · ')}{resource}{!connected && ' · Review access'}
                 </p>}

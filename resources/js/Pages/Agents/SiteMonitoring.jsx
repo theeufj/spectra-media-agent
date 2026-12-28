@@ -1,4 +1,5 @@
 import { FIELD, Field } from '@/Components/Forms';
+import { useForm } from '@inertiajs/react';
 
 export function monitorFields(role, saved = {}) {
     const shared = {
@@ -23,7 +24,7 @@ function Toggle({ title, children, checked, onChange }) {
     </label>;
 }
 
-export function MonitorFields({ data, update, onMode }) {
+export function MonitorFields({ data, update, onMode, owner = false }) {
     const input = (key) => ({ id: key, value: data[key], onChange: (e) => update(key, e.target.value) });
     return <div className="space-y-4">
         <label className="block text-sm font-medium text-slate-700">Inspection scope
@@ -40,13 +41,13 @@ export function MonitorFields({ data, update, onMode }) {
             </div>
             <div className="grid items-start gap-4 sm:grid-cols-2">
                 <Field {...input('page_limit')} type="number" required min="1" max="20" step="1" label="Page limit (1–20)" />
-                <label className="block text-sm font-medium text-slate-700">Frequency if scheduled
+                {!owner && <label className="block text-sm font-medium text-slate-700">Frequency if scheduled
                     <select {...input('monitor_frequency')} className={FIELD + ' mt-1.5'}>
                         <option value="weekly">Weekly</option><option value="daily">Daily</option>
                     </select>
-                </label>
+                </label>}
             </div>
-            {data.role === 'seo_auditor' ? <>
+            {data.role === 'seo_auditor' ? !owner && <>
                 <Toggle title="Inspect rendered HTML" checked={data.rendered} onChange={(v) => update('rendered', v)}>
                     Use the isolated browser to check pages after JavaScript runs. Source-only results are labelled if rendering fails.
                 </Toggle>
@@ -64,9 +65,9 @@ export function MonitorFields({ data, update, onMode }) {
                     <Field {...input('required_fields')} label="Required fields" placeholder="transaction_id, currency" maxLength={500} />
                     <Field {...input('value_cents')} label="Expected value in cents" type="number" min="0" step="1" placeholder="10000" />
                 </div>
-                <Toggle title="Review the managed GTM container" checked={data.managed_gtm} onChange={(v) => update('managed_gtm', v)}>
+                {!owner && <Toggle title="Review the managed GTM container" checked={data.managed_gtm} onChange={(v) => update('managed_gtm', v)}>
                     Requires an existing container linked by SiteToSpend. Inspection is read-only. Pausing or restoring a verified duplicate requires separate business approval for that version.
-                </Toggle>
+                </Toggle>}
             </>}
         </div>}
     </div>;
@@ -96,4 +97,70 @@ export function PagesChecked({ pages }) {
             </li>)}
         </ul>
     </details>;
+}
+
+export function OwnerMonitor({ hire, business }) {
+    const form = useForm({
+        ...monitorFields(hire.role, hire.monitorScope || {}), monitor: hire.monitored, version: hire.monitorVersion,
+    });
+    return <details className="mt-4 text-sm">
+        <summary className="cursor-pointer font-semibold text-brand-darker">{hire.monitored ? 'Edit monitored pages' : 'Track issues and retest fixes'}</summary>
+        <form className="mt-3 space-y-3" onSubmit={(e) => {
+            e.preventDefault();
+            form.post(route('agents.monitor', [business.uuid, hire.uuid]), { preserveScroll: true });
+        }}>
+            <MonitorFields owner data={{ ...form.data, role: hire.role }} update={form.setData} onMode={(monitor) => form.setData('monitor', monitor)} />
+            <p className="text-xs leading-5 text-slate-600">Saving changes starts a new read-only check and replaces any check in progress. The same scope applies to future runs. Changing the paths or event starts a separate issue history.</p>
+            {Object.keys(form.errors).length > 0 && <p role="alert" className="text-red-800">{Object.values(form.errors)[0]}</p>}
+            <button disabled={form.processing || (!form.data.monitor && !hire.monitored)} className="rounded-lg bg-brand-dark px-4 py-2 font-semibold text-white disabled:opacity-50">
+                {form.processing ? 'Starting…' : hire.monitored && !form.isDirty ? 'Recheck now' : 'Save changes and check'}
+            </button>
+        </form>
+    </details>;
+}
+
+function Receipt({ proof }) {
+    return <p className="break-words text-xs leading-5 text-slate-600">
+        {proof.reference} · {proof.tester} · {proof.recorded_at} · Issues {proof.issues.map((id) => id.slice(-12)).join(', ')}
+    </p>;
+}
+
+export function DeliveryEvidence({ item, business, canRecord, retest }) {
+    const { delivery } = item.report;
+    const recorded = item.recordedReceipt;
+    const form = useForm({ receipt_suffix: '', confirmed: false, retest: !!retest });
+    return <section className="mt-4 space-y-2 break-words rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm leading-6">
+        <h4 className="font-semibold">Event delivery · {delivery.event} → {delivery.destination}</h4>
+        <p>Browser check <strong>{delivery.browser}</strong>. Synthetic requests are blocked.</p>
+        {delivery.verified
+            ? <p className="font-medium text-emerald-800">The owner verified a separate GA4 receipt and the retest passed.</p>
+            : <p className="font-medium text-amber-900">Delivery unverified{delivery.issues.length ? ' · Event issues remain open' : ''}.</p>}
+        {delivery.receipt && <>
+            <Receipt proof={delivery.receipt} />
+            <p className="text-xs">Retest {delivery.retest.slice(-12)}{!delivery.verified && ' did not confirm the fix. Use a fresh test event.'}</p>
+        </>}
+        {recorded && <>
+            <p>Receipt recorded after this inspection. Check the next inspection for the retest result.</p>
+            <Receipt proof={recorded} />
+        </>}
+        {!recorded && canRecord && delivery.issues.length > 0 && <details className="pt-1">
+            <summary className="cursor-pointer font-semibold text-brand-darker">Record a GA4 receipt</summary>
+            <form className="mt-3 space-y-3" onSubmit={(e) => {
+                e.preventDefault();
+                form.post(route('agents.receipt', [business.uuid, item.uuid]), { preserveScroll: true });
+            }}>
+                <p>After fixing the issue, verify a separate, consented test in GA4. Use only the last four letters or numbers of your test reference. Keep personal details and raw event data private.</p>
+                <Field id="receipt_suffix" label="Last four characters of test reference" value={form.data.receipt_suffix}
+                    onChange={(e) => form.setData('receipt_suffix', e.target.value)} required pattern="[a-zA-Z0-9]{4}" maxLength={4} />
+                <Toggle title={'I verified that ' + delivery.event + ' arrived exactly once in ' + delivery.destination + '.'}
+                    checked={form.data.confirmed} onChange={(v) => form.setData('confirmed', v)}>
+                    {retest ? 'A read-only retest will start now.' : 'The next scheduled or operator check will retest this event.'}
+                </Toggle>
+                {Object.keys(form.errors).length > 0 && <p role="alert" className="text-red-800">{Object.values(form.errors)[0]}</p>}
+                <button disabled={form.processing || !form.data.confirmed} className="rounded-lg bg-brand-dark px-4 py-2 font-semibold text-white disabled:opacity-50">
+                    {retest ? 'Record receipt and retest' : 'Record receipt'}
+                </button>
+            </form>
+        </details>}
+    </section>;
 }

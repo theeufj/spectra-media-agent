@@ -52,6 +52,12 @@ A new revision returns HTTP 201. An identical replay of the latest revision retu
 2. The business owner opens **Connect your data → Business feeds**. Choose up to one sales provider, one website events feed and 20 ad accounts, all in one currency. Choose which agents may read the selected feeds. Paid Media Manager needs ad costs. CRM & Lifecycle Manager needs events or sales. Conversion Manager and Reporting Analyst can also read business feeds.
 3. Run an authorised agent. Reports use the last seven closed days in the business time zone. The reader supports up to 31 days. Keep dates and currency consistent across systems. A missing day makes that feed type unknown for the window. The other complete feed types remain available. Send an empty day only when the source confirms zero activity.
 
+### Check the first week
+
+In **Connect your data → Business feeds**, owners can select **Test a daily feed sample** and paste one anonymous JSON day. This validates the format and local date without importing data. The live endpoint also checks authorisation, revision conflicts and reuse of identifiers across days.
+
+Select **Save feeds privately** to check totals before sharing with agents. Open **Compare seven days with your records**, select the last closed day of the period and enter a source total for one measure. Use whole numbers for counts and up to two decimal places in the displayed currency for amounts. The difference is the feed total minus the source total. Neither check runs agents or stores the submitted sample or control total. Repeat the check after a correction.
+
 ### Example journey
 
 Use the same case-sensitive anonymous `reference` across the enquiry, booking and provider order. Each website event needs a different `event_id`. Supply a machine-readable `source` and optional `campaign_id` when known. Keep them consistent across systems. Use `meta_ads` and the campaign ID as a string for the native Meta reader. Reports show these codes, so exclude customer identifiers and personal information. Never send contact details, raw click IDs, message text or URLs.

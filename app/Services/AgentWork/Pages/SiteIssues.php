@@ -31,7 +31,7 @@ final class SiteIssues
     }
 
     /** Called only in the final publication transaction, under the assignment lock. */
-    public function reconcile(AgentHire $hire, array $pages): array
+    public function reconcile(AgentHire $hire, array $pages, ?array $delivery = null): array
     {
         $tickets = $this->query($hire)->lockForUpdate()->get()->keyBy('issue_key')->all();
         $failed = $checked = $changes = [];
@@ -81,7 +81,10 @@ final class SiteIssues
                 if (isset($failed[$key][$url])) {
                     continue;
                 }
-                if (isset($checked[$url][$ticket->code])) {
+                $deliveryRequired = in_array($ticket->code, TagReceipt::EVENT_CODES, true);
+                $confirmed = ($delivery['browser'] ?? null) === 'passed' && $delivery['url'] === $url
+                    && in_array($ticket->uuid, $delivery['receipt']['issues'] ?? [], true);
+                if (isset($checked[$url][$ticket->code]) && (! $deliveryRequired || $confirmed)) {
                     $fixed[] = $url;
                     unset($affected[$url]);
                 } else {

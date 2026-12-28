@@ -19,7 +19,7 @@ final readonly class InvestigationReports
 {
     public function __construct(private InvestigationGoals $goals, private InvestigationBrief $brief, private AgentReader $reader, private FollowUpTasks $followUps) {}
 
-    public function present(Customer $business, Collection $investigations, array $roster, bool $shared = false): array
+    public function present(Customer $business, Collection $investigations, array $roster, bool $shared = false, ?int $reviewer = null): array
     {
         if ($investigations->isEmpty()) {
             return [];
@@ -91,6 +91,9 @@ final readonly class InvestigationReports
             }
             $statuses = array_column($tasks, 'status');
             $brief = $this->brief->compose($run->goal, $reports, $tasks, showReadings: $shared && $run->marketing_plan_id !== null);
+            if (! $shared && $reviewer && $run->requested_by === $reviewer) {
+                $brief['weekly'] = WeeklyDecision::present($business, $run, $reports, $tasks, $this->brief->ownerPriority($reports));
+            }
             if ($shared) {
                 // Preserve coverage and warnings, without naming any non-participants.
                 $tasks = array_values(array_filter($tasks, static fn ($task) => $direct ? $task['agent_uuid'] : $task['work_uuid']));
@@ -166,6 +169,8 @@ final readonly class InvestigationReports
         return [
             'metrics' => array_map(static fn ($row) => Arr::only($row, ['label', 'value']), $public['metrics'] ?? []),
             'findings' => $findings, 'actions' => $actions,
+            'revision' => $plan?->evidence['revision'] ?? null, 'period' => $item->periodLabel(),
+            'incomplete' => $item->hasIncompleteInputs(),
             'started_at' => $item->getAttribute('started_at')?->toIso8601ZuluString(), 'finished_at' => $item->getAttribute('finished_at')?->toIso8601ZuluString(),
             'period_start' => $item->period_start, 'period_end' => $item->period_end, 'target' => $item->target,
             'timezone' => $hire->timezone,

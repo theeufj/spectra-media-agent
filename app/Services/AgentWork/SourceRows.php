@@ -7,6 +7,8 @@ use Illuminate\Validation\ValidationException;
 /** Validate only anonymous identifiers and the fields needed to close the day. */
 final class SourceRows
 {
+    public const MAX_BYTES = 2097152;
+
     private const COST = ['spend_cents', 'clicks', 'conversions', 'impressions'];
 
     private const FIELDS = [
@@ -14,6 +16,36 @@ final class SourceRows
         'website' => ['event_id', 'reference', 'kind'],
         'performance' => [...self::COST, 'campaigns'],
     ];
+
+    /**
+     * Keep the sample checker and server-to-server endpoint on the same JSON contract.
+     *
+     * @return array{string, int, array}
+     */
+    public static function decodeDay(#[\SensitiveParameter] string $json): array
+    {
+        // Laravel decodes {} and [] identically. Only an explicit empty list
+        // can assert zero sales, events or spend for this business day.
+        $body = json_decode($json, false, 8);
+        if (! is_object($body) || array_diff(array_keys((array) $body), ['day', 'revision', 'rows'])
+            || ! is_string($body->day ?? null) || ! is_int($body->revision ?? null)
+            || ! is_array($body->rows ?? null)) {
+            throw ValidationException::withMessages(['snapshot' => 'Send a business day, integer revision and complete list of rows.']);
+        }
+
+        $rows = array_map(static function ($row) {
+            if (! is_object($row)) {
+                return null;
+            }
+            if (is_array($row->campaigns ?? null)) {
+                $row->campaigns = array_map(static fn ($part) => is_object($part) ? (array) $part : null, $row->campaigns);
+            }
+
+            return (array) $row;
+        }, $body->rows);
+
+        return [$body->day, $body->revision, $rows];
+    }
 
     public static function validate(string $kind, array $rows): array
     {

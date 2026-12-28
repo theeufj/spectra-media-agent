@@ -81,14 +81,30 @@ final readonly class BusinessFeeds
 
         return [
             'sources' => $sources, 'version' => $this->version($grant),
+            'lastClosedDay' => $yesterday, 'timezone' => $business->timezone ?: 'UTC',
             'selection' => $grant?->credentials['source_uuids'] ?? [],
-            'health' => ConnectorRegistry::status($grant),
+            'health' => ConnectorRegistry::status($grant, $business->timezone ?: 'UTC'),
             'agents' => $hires->map(fn (AgentHire $hire) => [
                 'uuid' => $hire->uuid, 'name' => $this->catalogue->name($hire->role),
                 'paused' => $hire->status === 'paused',
                 'shared' => in_array($hire->id, $grant->hire_ids ?? [], true),
             ])->values(),
         ];
+    }
+
+    /**
+     * Use only the saved selection. Never accept replacement source IDs from a comparison request.
+     *
+     * @return list<string>
+     */
+    public function selectedForReview(Customer $business, string $version): array
+    {
+        $grant = AgentToolGrant::forCustomer($business)->where('tool', ConnectorRegistry::FEEDS)->sharedLock()->first();
+        if (! $grant || $version !== $this->version($grant) || ! self::valid($business, $grant)) {
+            throw ValidationException::withMessages(['feeds' => 'The saved feeds changed or are unavailable. Reload and review your selection.']);
+        }
+
+        return $grant->credentials['source_uuids'];
     }
 
     public function save(Customer $customer, User $user, array $input): void

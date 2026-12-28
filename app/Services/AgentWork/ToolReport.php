@@ -9,6 +9,7 @@ use App\Services\AgentWork\Analysis\ManagedAdSignals;
 use App\Services\AgentWork\Analysis\PerformanceWindow;
 use App\Services\AgentWork\Connectors\ConnectorRegistry;
 use App\Services\AgentWork\Connectors\HubSpotPipeline;
+use App\Services\AgentWork\Connectors\SourceCoverage;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use Carbon\CarbonImmutable;
 
@@ -58,7 +59,9 @@ final class ToolReport
         $metric = static function (string $label, string|int|float $value) use (&$metrics) {
             $metrics[] = ['label' => $label, 'value' => (string) $value];
         };
+        $coverageByTool = [];
         foreach ($grants as $tool => $grant) {
+            $coverage = SourceCoverage::snapshot($tool, $today);
             $readStarted = CarbonImmutable::now();
             $readIssue = null;
             try {
@@ -130,7 +133,8 @@ final class ToolReport
                         break;
                     case ConnectorRegistry::FEEDS:
                         $ledger = app(RevenueAttribution::class)->report($business, $grant->credentials['source_uuids'], $start, $end, $item);
-                        if (! $ledger['complete']) {
+                        $coverage = SourceCoverage::feeds($grant, $today);
+                        if (! $ledger['complete'] || $coverage['missing']) {
                             $readIssue = 'partial';
                         }
                         if ($hire->role === 'crm_lifecycle_manager') {
@@ -142,9 +146,9 @@ final class ToolReport
                     case 'hubspot':
                         if ($hire->role === 'crm_lifecycle_manager') {
                             $inputs['pipeline_snapshot'] = $this->shared->read($grant, $period.':pipeline',
-                                fn () => app(HubSpotPipeline::class)->read(app(HubSpotAccess::class)->token($grant), $hire->timezone));
+                                fn () => app(HubSpotPipeline::class)->read($hire, $grant));
                         }
-                        $won = $this->shared->read($grant, $period, fn () => $this->insights->hubspot(app(HubSpotAccess::class)->token($grant), $hire->timezone));
+                        $won = $this->shared->read($grant, $period, fn () => $this->insights->hubspot(app(HubSpotAccess::class)->agentToken($hire, $grant), $hire->timezone));
                         $metric('HubSpot won deals', $won);
                         break;
                     case 'microsoft_ads':
@@ -152,6 +156,10 @@ final class ToolReport
                         $csv = isset($grant->credentials['direct'])
                             ? $this->directAds->export($business, $hire, $grant, $period)
                             : $this->ads->export($business, $grant, $period);
+                        $coverage = SourceCoverage::advertising($tool, $today, $csv);
+                        if ($coverage['missing'] || $coverage['openDay']) {
+                            $readIssue = 'partial';
+                        }
                         // An account-specific budget cannot be applied to two accounts,
                         // even if one provider is temporarily unavailable.
                         if ($bothAccounts || ($expanded && ! $spendRole)) {
@@ -168,6 +176,12 @@ final class ToolReport
                     case 'performance':
                         if (! isset($grants['google_ads']) && ! isset($grants['microsoft_ads'])) {
                             $inputs += $grant->credentials;
+                            $coverage = SourceCoverage::advertising($tool, $today, $inputs['performance_csv']);
+                            if ($coverage['missing'] || $coverage['openDay']) {
+                                $readIssue = 'partial';
+                            }
+                        } else {
+                            continue 2;
                         }
                         break;
                     case 'events':
@@ -176,12 +190,15 @@ final class ToolReport
                         $inputs += $grant->credentials;
                         break;
                 }
-                ConnectorRegistry::record($grant, $readStarted, $readIssue);
+                $coverageByTool[$tool] = $coverage + ['complete' => ! $readIssue && empty($coverage['missing'])];
+                ConnectorRegistry::record($grant, $readStarted, $readIssue, $coverage);
             } catch (WorkUnavailable $e) {
                 // Only a successful provider response with no daily rows confirms inactivity.
                 $priorWindow = $tool === 'microsoft_ads' && $e->issueCode === 'microsoft_ads_empty_prior';
                 if (isset($adSources[$tool]) && ($priorWindow || $e->issueCode === $tool.'_empty')) {
-                    ConnectorRegistry::record($grant, $readStarted);
+                    $coverage = SourceCoverage::advertising($tool, $today, null, $priorWindow);
+                    $coverageByTool[$tool] = $coverage + ['complete' => ! $priorWindow];
+                    ConnectorRegistry::record($grant, $readStarted, $priorWindow ? 'partial' : null, $coverage);
                     $provider = $adSources[$tool];
                     if ($priorWindow) {
                         $earlierMicrosoft = $e->getMessage();
@@ -200,6 +217,7 @@ final class ToolReport
             }
         }
 
+        $item->setAttribute('input_coverage', $coverageByTool);
         // Reuse the original export validators, reconciliation, spend analysis
         // and draft generator without placing sensitive inputs in hire settings.
         $context = clone $hire;
@@ -238,6 +256,10 @@ final class ToolReport
                     ? 'These totals are separate signals. Sessions alone do not establish conversions. Anonymous event references are optional for matching individual bookings.'
                     : 'Each tool counts activity independently. Ad spend and cost per conversion require a connected ad account or performance export.',
                 'metrics' => [], 'findings' => []];
+        } elseif ($hire->monitored()) {
+            // The monitor has already inspected every approved page. Append the
+            // existing tool signals without making a second single-page request.
+            $report = ['summary' => '', 'metrics' => [], 'findings' => []];
         } else {
             $report = $role->run($context, $item);
         }

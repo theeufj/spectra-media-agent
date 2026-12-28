@@ -134,6 +134,80 @@ function Status({ status }) {
     return <span className={'text-xs font-semibold ' + colour}>{STATUS[status] ?? 'Unavailable'}</span>;
 }
 
+function Reading({ step }) {
+    if (!step.metric) return null;
+    return <span className="block">
+        {step.metric} · {step.baseline != null ? 'Baseline ' + step.baseline : 'Baseline not recorded'}
+        {' · '}{step.current != null ? 'Current ' + step.current : 'Awaiting a comparable reading'}
+        {step.change != null && <> · Change {step.change}</>}
+    </span>;
+}
+
+function WeeklyDecision({ weekly, task, business, uuid, onOpen, formatTime }) {
+    const { previous, record } = weekly;
+    const [assignee, setAssignee] = useState(record?.assignee || '');
+    const [due, setDue] = useState(record?.due || '');
+    const [busy, setBusy] = useState(false);
+    const [errors, setErrors] = useState({});
+
+    function decide(event) {
+        event.preventDefault();
+        const choice = event.nativeEvent.submitter?.value;
+        if (!choice || busy) return;
+        setBusy(true);
+        setErrors({});
+        router.post(route('agents.investigations.decide', [business.uuid, uuid]), {
+            choice, selection: weekly.selection,
+            ...(choice === 'decline' ? {} : { assignee: assignee.trim(), due }),
+        }, { preserveScroll: true, onError: setErrors, onFinish: () => setBusy(false) });
+    }
+
+    return <section aria-label="Weekly decision" className="mt-4 break-words rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm leading-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <h3 className="font-semibold text-brand-darker">Week of {weekly.week}</h3>
+            <p className="text-slate-600">{weekly.coverage}</p>
+        </div>
+        <h4 className="mt-2 text-lg font-semibold">{weekly.title}</h4>
+        <p className="mt-1">{weekly.action}</p>
+        <p className="mt-2 text-slate-700">{weekly.evidence} <span className="font-medium">Confidence · {weekly.confidence}</span></p>
+        <Reading step={weekly} />
+        {weekly.status && <p>{STAGE[weekly.status]}{weekly.outcome && ' · ' + OUTCOME[weekly.outcome]}</p>}
+        <div className="flex flex-wrap items-center gap-x-3">
+            {task.agent_uuid ? <button className={LINK} type="button" onClick={() => onOpen(task)}>
+                {task.status === 'completed' ? 'Source report' : 'Review setup'} · {task.name}
+            </button> : task.name}
+            {weekly.period || (task.finished_at && formatTime(task.finished_at))}
+        </div>
+        <div className="mt-1 border-t border-stone-200 py-3 text-slate-700">
+            <span className="font-semibold">Previous decision</span>
+            {previous.title && <> · {previous.title}</>}
+            {previous.outcome && <> · {OUTCOME[previous.outcome]}</>}
+            {previous.assignee && <p>{previous.assignee} · Due {previous.due}</p>}
+            <Reading step={previous} />
+            {previous.reason && <p>{previous.reason}</p>}
+        </div>
+        {record && <p role="status" className="mb-2 font-medium">
+            {{ accept: 'Accepted', defer: 'Deferred', decline: 'Declined' }[record.choice]} · {formatTime(record.at)}
+            {record.assignee && <> · {record.assignee} · {record.choice === 'defer' ? 'Revisit' : 'Due'} {record.due}</>}
+        </p>}
+        {weekly.selection && <form onSubmit={decide} className="border-t border-stone-200 pt-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+                <Field id="weekly-assignee" label="Assigned to" value={assignee} onChange={(event) => setAssignee(event.target.value)}
+                    maxLength={80} required error={errors.assignee} />
+                <Field id="weekly-due" label="Due or revisit date" type="date" value={due} min={weekly.today}
+                    onChange={(event) => setDue(event.target.value)} required error={errors.due} />
+            </div>
+            <p className="my-3 text-xs leading-5 text-slate-600">Accept or defer with a name and date. No one is notified. Live changes require separate approval.</p>
+            {(errors.selection || errors.decision || errors.choice) && <p role="alert" className="mb-2 text-red-800">{errors.selection || errors.decision || errors.choice}</p>}
+            <div className="flex flex-wrap items-center gap-5">
+                <div><button className={SUBMIT} disabled={busy} value="accept">Accept</button></div>
+                <button className={LINK} disabled={busy} value="defer">Defer</button>
+                <button className={LINK} disabled={busy} formNoValidate value="decline">Decline</button>
+            </div>
+        </form>}
+    </section>;
+}
+
 function Brief({ brief, business, onOpen, formatTime }) {
     const byRole = Object.fromEntries(brief.tasks.map((task) => [task.role, task]));
     return <>
@@ -144,7 +218,7 @@ function Brief({ brief, business, onOpen, formatTime }) {
             </div>
             <h3 className="mt-2 text-xl font-semibold tracking-tight">{brief.label}</h3>
             {brief.objective && <p className="mt-2 text-sm text-slate-600">{brief.via_mcp ? 'Asked via MCP' : 'Private goal'} · {brief.objective}</p>}
-            <p className="mt-3 leading-6">{brief.summary}</p>
+            {!brief.weekly && <p className="mt-3 leading-6">{brief.summary}</p>}
             {brief.via_plan ? <p className="mt-3 text-xs text-slate-600">Scheduled by your marketing plan</p> : brief.via_mcp
                 ? <p className="mt-3 text-xs text-slate-600">Only the AI connection that asked can retrieve this investigation. Owners can also see it here.</p>
                 : <Sharing key={brief.uuid} business={business} brief={brief} />}
@@ -153,6 +227,9 @@ function Brief({ brief, business, onOpen, formatTime }) {
                 Review agent follow-ups <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
             </Link>}
         </div>
+
+        {brief.weekly && <WeeklyDecision key={brief.weekly.selection || 'recorded'} weekly={brief.weekly}
+            task={byRole[brief.weekly.role]} business={business} uuid={brief.uuid} onOpen={onOpen} formatTime={formatTime} />}
 
         <ul aria-label="Specialist checks" className="mt-4 divide-y divide-stone-100 border-y border-stone-200">
             {brief.tasks.map((task) => <li key={task.role} className="flex flex-wrap items-center justify-between gap-x-4 py-2 text-sm">
@@ -193,7 +270,7 @@ function Brief({ brief, business, onOpen, formatTime }) {
                 {brief.priorities.map((item, i) => {
                     const task = byRole[item.role];
                     return <li key={i} className="break-words py-3 text-sm">
-                        <details className="group" open={i === 0}>
+                        <details className="group" open={!brief.weekly && i === 0}>
                             <summary className="flex cursor-pointer list-none items-center gap-3 [&::-webkit-details-marker]:hidden">
                                 <span className="flex-1">
                                     <span className="block text-xs font-semibold text-slate-600">{task?.name} · {item.focused ? 'Your priority' : ['High priority', 'Medium priority', 'Low priority'][item.priority - 1] ?? 'Recommended'}

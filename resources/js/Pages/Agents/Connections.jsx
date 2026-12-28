@@ -100,6 +100,19 @@ function BusinessConnections({ business, workspaceUrl, endpoint, tokenUrl, conne
                                 <p>{entry.last_used_at ? 'Last used ' + date(entry.last_used_at) : 'Not used yet'}</p>
                                 {entry.expires_at && <p>Expires {date(entry.expires_at)}</p>}
                             </div>
+                            <details className="mt-3 rounded-lg bg-stone-50 px-3 py-2 text-slate-700">
+                                <summary className="cursor-pointer font-semibold">Check access in your AI app</summary>
+                                <p className="mt-2 font-medium">{entry.client} · {entry.last_listed_at
+                                    ? 'Agent list verified ' + date(entry.last_listed_at) : 'No successful agent list recorded yet'}</p>
+                                <ol className="mt-2 list-decimal space-y-2 pl-5 leading-5">
+                                    <li>{entry.testUrl ? 'Choose Test and ask the app to list agents.' : 'Ask the person who connected this app to run Test.'} Check that only the names above appear.</li>
+                                    <li>Open one shared report and compare its date and warnings with the workspace. A newer failed run should flag old results.</li>
+                                    <li>Ask for an unshared agent. Its work should be unavailable. New agents need new permission.</li>
+                                    {entry.can_create && <li>Preview a private draft shared for review. Keep it unpublished.</li>}
+                                    <li>Use a temporary connection to test revocation. Revoke it, then request the list again. Access should fail.</li>
+                                </ol>
+                                <p className="mt-2 text-xs">The timestamp confirms the list check only. If access looks wrong, revoke this connection and reconnect with the intended permissions.</p>
+                            </details>
                             <ReportPrompt key={entry.agents.join(',')} agents={entry.agents}
                                 canInvestigate={entry.can_investigate} canCreate={entry.can_create && studioAvailable} />
                         </li>)}

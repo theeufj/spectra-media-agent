@@ -130,6 +130,7 @@ final class AgentTools
         $hires = $this->invitedHires($customer)->orderBy('id')->get();
         $assigned = $hires->concat($customer->agentHires()->where('status', 'paused')
             ->where('operator_managed', true)->where('settings->invited', true)->get());
+        $owners = $customer->users()->wherePivot('role', 'owner')->pluck('users.name', 'users.id');
         $tools = $extra = [];
         foreach (ConnectorRegistry::TOOLS as $key => [$name, $reason, $roles]) {
             $matching = $hires->whereIn('role', $roles);
@@ -149,8 +150,11 @@ final class AgentTools
                     'campaignReviewer' => $reviewer->uuid,
                     'campaignReview' => DirectAdAccess::canReviewCampaigns($reviewer, $grant),
                 ] : []),
-                ...($live ? [
+                ...($live || $key === 'performance' ? [
                     'health' => ConnectorRegistry::status($grant),
+                    'responsible' => $grant ? $owners->get($grant->user_id) : null,
+                ] : []),
+                ...($live ? [
                     'connected' => $connected,
                     'connection' => $connected && $viewer?->id === $grant->user_id ? $this->connectionKey($grant) : null,
                     'hasRecipients' => $shared->isNotEmpty(),
@@ -395,14 +399,16 @@ final class AgentTools
     }
 
     /** @return array<string, AgentToolGrant> */
-    public function forHire(AgentHire $hire, Customer $business): array
+    public function forHire(AgentHire $hire, Customer $business, ?string $only = null): array
     {
         $result = [];
         if ($hire->customer_id !== $business->id || ! $business->agent_invite_only || $business->hasAdvertising()
             || $business->is_sandbox || ! $hire->operator_managed || $hire->status === 'cancelled') {
             return [];
         }
-        foreach (AgentToolGrant::forCustomer($business)->whereJsonContains('hire_ids', $hire->id)->get() as $grant) {
+        $grants = AgentToolGrant::forCustomer($business)->whereJsonContains('hire_ids', $hire->id)
+            ->when($only !== null, fn ($query) => $query->where('tool', $only));
+        foreach ($grants->get() as $grant) {
             $expanded = in_array($grant->tool, ConnectorRegistry::LIVE, true) && ($grant->credentials['insights'] ?? false) === true;
             $roles = $grant->tool === ConnectorRegistry::FEEDS
                 ? ConnectorRegistry::FEED_ROLES : (ConnectorRegistry::TOOLS[$grant->tool][2] ?? []);
@@ -468,6 +474,9 @@ final class AgentTools
             $grants = $this->forHire($hire, $business);
             $settings = ['invited' => true, 'url' => $business->website,
                 'tool_ids' => array_map(fn ($grant) => $grant->id, $grants)];
+            if (($hire->settings['url'] ?? null) === $business->website) {
+                $settings += Pages\MonitorSettings::ownerOptions($hire);
+            }
             $connectedAds = isset($grants['google_ads']) || isset($grants['microsoft_ads']);
             $ready = self::readyFor($hire->role, $settings['tool_ids']);
             if (isset($grants[ConnectorRegistry::FEEDS])) {

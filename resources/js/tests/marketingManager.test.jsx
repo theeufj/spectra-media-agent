@@ -44,6 +44,36 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe('Marketing Manager', () => {
+    it('keeps the source report and prior outcome together and submits only a reviewed weekly choice', () => {
+        const weekly = {
+            week: '2026-12-21', today: '2026-12-27', coverage: '1 of 2 assigned reports available.', role: conversion.role,
+            title: 'Check booking events', action: 'Inspect three missing events.', confidence: 'medium', evidence: 'A gap appeared on Tuesday.',
+            selection: 'current-review', previous: { title: 'Fix checkout', metric: 'Bookings', baseline: '2', current: '4', outcome: 'improved' },
+        };
+        const { rerender } = render(page({ manager: { ...manager, investigations: [{ ...brief, weekly }] } }));
+        open();
+        const review = within(screen.getByRole('region', { name: 'Weekly decision' }));
+        expect(review.getByText(/Bookings · Baseline 2 · Current 4/)).toBeVisible();
+        expect(review.getByText(/Fix checkout · Improved/)).toBeVisible();
+        expect(review.getByLabelText('Due or revisit date')).toHaveAttribute('min', weekly.today);
+        fireEvent.change(review.getByLabelText('Assigned to'), { target: { value: 'Alex' } });
+        fireEvent.change(review.getByLabelText('Due or revisit date'), { target: { value: '2026-12-29' } });
+        fireEvent.click(button('Defer'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/__route__/agents.investigations.decide/one,first',
+            { choice: 'defer', selection: 'current-review', assignee: 'Alex', due: '2026-12-29' },
+            expect.objectContaining({ preserveScroll: true }));
+        expect(button('Accept')).toBeDisabled();
+        const callbacks = post.mock.calls[0][2];
+        act(() => { callbacks.onError({ selection: 'Review changed' }); callbacks.onFinish(); });
+        expect(review.getByRole('alert')).toHaveTextContent('Review changed');
+        const record = { choice: 'accept', assignee: 'Alex', at: brief.created_at, due: '2026-12-29' };
+        rerender(page({ manager: { ...manager, investigations: [{ ...brief, weekly: { ...weekly, selection: null, record } }] } }));
+        expect(panel().getByText(/Alex · Due 2026-12-29/)).toBeVisible();
+        expect(panel().queryByRole('button', { name: 'Decline' })).toBeNull();
+        fireEvent.click(button('Source report · Conversion Manager'));
+        expect(screen.getByRole('heading', { name: 'old report' })).toBeVisible();
+    });
+
     it('shows the owner which question came from an AI app without a portal share toggle', () => {
         const direct = { ...brief, via_mcp: true, share_with_ai: false, objective: 'Why are bookings down?' };
         render(page({ manager: { ...manager, investigations: [direct] } }));

@@ -353,6 +353,45 @@ describe('monitored tag changes', () => {
     const tags = { ...hire, managed: true, monitored: true, role: 'tag_manager', name: 'Tag Manager', version: 3,
         modes: { inspect: 'automatic' }, items: [check], monitorScope: { page_limit: 5, paths: '/shop' } };
     const publish = { ...request, action: 'publish_tag', proposal: plan };
+    const delivery = { event: 'generate_lead', destination: 'G-TEST', issues: ['issue-id'], browser: 'passed', verified: false };
+    const inspection = { ...check, proposal: null, receiptEligible: true, report: { ...check.report, delivery } };
+    it('offers invited owners optional issue monitoring without granting publishing or changing scheduling', () => {
+        render(<Workspace enabled canApprove business={business} hires={[{ ...tags, monitored: false, ownerSetup: true, monitorVersion: 3, monitorScope: null, items: [] }]} />);
+        fireEvent.click(screen.getByText('Track issues and retest fixes'));
+        fireEvent.change(screen.getByLabelText('Inspection scope'), { target: { value: 'monitor' } });
+        expect(screen.queryByText('Review the managed GTM container')).toBeNull();
+        expect(screen.queryByText('Frequency if scheduled')).toBeNull();
+        fireEvent.change(screen.getByLabelText('Event name'), { target: { value: 'generate_lead' } });
+        fireEvent.change(screen.getByLabelText('GA4 destination'), { target: { value: 'G-TEST' } });
+        fireEvent.click(screen.getByText('Save changes and check'));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.monitor/one,abc', expect.objectContaining({
+            version: 3, monitor: true, event_name: 'generate_lead', destination: 'G-TEST',
+        }));
+    });
+    it('keeps intercepted sends unverified and binds the receipt to the active report', () => {
+        const scoped = { ...tags, ownerSetup: true, items: [inspection] };
+        const { rerender } = render(<Workspace enabled canApprove business={business} hires={[scoped]} />);
+        expect(screen.getByText(/Delivery unverified/)).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Record a GA4 receipt'));
+        const submit = screen.getByRole('button', { name: 'Record receipt and retest' });
+        expect(submit).toBeDisabled();
+        const suffix = screen.getByLabelText('Last four characters of test reference');
+        expect(suffix).toHaveAttribute('maxlength', '4');
+        fireEvent.change(suffix, { target: { value: 'X124' } });
+        fireEvent.click(screen.getByText(/I verified that generate_lead/));
+        fireEvent.click(submit);
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.receipt/one,done', { confirmed: true, receipt_suffix: 'X124', retest: true });
+        rerender(<Workspace enabled business={business} hires={[scoped]} />);
+        expect(screen.queryByText('Record a GA4 receipt')).toBeNull();
+        rerender(<Workspace enabled canApprove business={business} hires={[{ ...scoped, items: [{ ...inspection, outdated: true }] }]} />);
+        expect(screen.queryByText('Record a GA4 receipt')).toBeNull();
+        const verified = { ...delivery, issues: [], verified: true, retest: 'inspection-id',
+            receipt: { reference: '••••X124', tester: 'Owner 4444', recorded_at: '2026-12-28', issues: ['issue-id'] } };
+        rerender(<Workspace enabled canApprove business={business} hires={[{ ...scoped, items: [{ ...inspection, report: { delivery: verified } }] }]} />);
+        expect(screen.getByText(/the retest passed/)).toBeInTheDocument();
+        expect(screen.getByText(/••••X124/)).toHaveTextContent('issue-id');
+        expect(screen.queryByText('Record a GA4 receipt')).toBeNull();
+    });
     it('requests approval using only the saved report and assignment, with page evidence', () => {
         render(<Workspace enabled operator business={business} hires={[tags]} />);
         expect(screen.getByText('Source HTML')).toBeInTheDocument();
@@ -1180,5 +1219,60 @@ describe('owner imports', () => {
         click('Write a brief');
         expect(screen.getByLabelText('Brief and brand guidelines')).toHaveValue('');
         expect(post).not.toHaveBeenCalled();
+    });
+});
+
+describe('first five customer milestones', () => {
+    const pilot = {
+        today: '2026-12-29', start: '2026-12-22', end: '2026-12-28', timezone: business.timezone, currency: 'AUD',
+        history: [], version: 0, choices: [{ id: 'key', label: 'SEO Auditor · City Cycles', daily: false }],
+        reviewers: [{ email: 'pat@example.org', name: 'Pat' }],
+    };
+
+    it('keeps technical progress separate from baseline acceptance and shows the owner who can repair missing dates', () => {
+        const status = {
+            owner: 'accepted', baseline: 'waiting', agents: [{ uuid: 'seo', name: 'SEO Auditor', status: 'reported' }],
+            sources: [{ name: 'Google Ads', resource: 'New store', person: 'Pat', active: true, recipients: [{ uuid: 'ads', name: 'Paid Media Manager' }],
+                health: { state: 'partial', coverage: { start: pilot.start, end: pilot.end, missing: ['2026-12-24'] } } }],
+        };
+        const props = { businesses: [{ ...business, agent_invite_only: true, users_count: 1, active_count: 1 }] };
+        const { rerender } = render(<Operations {...props} pilot={{ one: status }} />);
+        expect(screen.getByText('1 of 5 clients onboarded')).toBeInTheDocument();
+        expect(screen.getByText('0 of 5 baselines accepted')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: /Check baseline evidence/ })).toHaveAttribute('href', '/admin.agents.show/one#pilot-brief');
+        fireEvent.click(screen.getByText('Shared sources · 1'));
+        expect(screen.getByText('Missing dates · 2026-12-24')).toBeInTheDocument();
+        expect(screen.getByText('Owner · Pat')).toBeInTheDocument();
+        rerender(<Operations {...props} pilot={{ one: { ...status, baseline: 'accepted' } }} />);
+        expect(screen.getByText('1 of 5 baselines accepted')).toBeInTheDocument();
+    });
+
+    it('creates a separate brief in the operator workspace without expanding the invitation', () => {
+        render(<Workspace business={business} enabled operator roles={[role]} hires={[hire]} pilotBrief={pilot} />);
+        fireEvent.change(screen.getByLabelText('Agreed business outcome'), { target: { value: 'Check landing page' } });
+        fireEvent.change(screen.getByLabelText('Review due'), { target: { value: '2026-12-31' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save pilot brief' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.brief/one', {
+            version: 0, outcome: 'Check landing page', source: 'key', reviewer: 'pat@example.org', start: pilot.today, end: pilot.today, due: '2026-12-31',
+        });
+    });
+
+    it('binds owner acceptance to the named report and next action, then removes it when corrected', () => {
+        const props = { business, enabled: true, canApprove: true, hires: [hire] };
+        const data = { ...pilot, version: 2, canAccept: true, details: { outcome: 'Check landing page', reviewer: 'Pat' },
+            report: { uuid: 'specific-work', title: 'Initial findings', metrics: [], finished: '2026-12-29T01:00:00Z' } };
+        const { rerender } = render(<Workspace {...props} pilotBrief={data} />);
+        expect(screen.getByRole('button', { name: 'Accept baseline' })).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('First follow-up'), { target: { value: 'Review page title' } });
+        fireEvent.change(screen.getByLabelText('Person responsible'), { target: { value: 'Pat' } });
+        fireEvent.change(screen.getByLabelText('Follow-up due'), { target: { value: '2026-12-31' } });
+        fireEvent.click(screen.getByLabelText(/I accept this report/));
+        fireEvent.click(screen.getByRole('button', { name: 'Accept baseline' }));
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.baseline.accept/one', {
+            version: 2, work: 'specific-work', action: 'Review page title', assignee: 'Pat', due: '2026-12-31', confirm: true,
+        });
+        rerender(<Workspace {...props} pilotBrief={{ ...data, canAccept: false, report: null, reason: 'Evidence changed.' }} />);
+        expect(screen.queryByRole('button', { name: 'Accept baseline' })).toBeNull();
+        expect(screen.getByText('Evidence changed.')).toBeInTheDocument();
     });
 });

@@ -64,7 +64,8 @@ final class RunAgentWork implements ShouldQueue
             $report = ! empty($hire->settings['invited'])
                 ? app(ToolReport::class)->run($agent, $hire, $item)
                 : $agent->run($hire, $item);
-            $work->complete($item, static function () use ($hire, $report) {
+            $work->complete($item, static function (AgentWorkItem $current) use ($hire, $report, $item) {
+                $current->setAttribute('input_coverage', $item->getAttribute('input_coverage'));
                 if (! empty($report['knowledge_sources']) && ! app(BusinessKnowledge::class)->current($hire, $report['knowledge_sources'])) {
                     throw new WorkUnavailable('knowledge_changed', 'A source changed during this run. Review your business knowledge and retry.');
                 }

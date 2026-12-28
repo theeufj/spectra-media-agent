@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property array|null $scan_state
  * @property array|null $change_plan
  * @property array|null $failure
+ * @property array|null $input_coverage
  * @property array|null $source_versions
  * @property string|null $period_start
  * @property string|null $period_end
@@ -27,7 +28,7 @@ class AgentWorkItem extends Model
 
     public const OPEN_STATUSES = ['awaiting_approval', 'queued', 'running', 'waiting_for_data'];
 
-    protected $hidden = ['scan_state', 'change_plan'];
+    protected $hidden = ['scan_state', 'change_plan', 'input_coverage'];
 
     protected $fillable = [
         'period_start', 'period_end', 'comparison_start', 'source_versions', 'failure',
@@ -43,11 +44,17 @@ class AgentWorkItem extends Model
             'finished_at' => 'immutable_datetime',
             'failure' => 'array',
             'scan_state' => 'array',
+            'input_coverage' => 'array',
             'change_plan' => 'array',
             'source_versions' => 'array',
             'is_current' => 'boolean',
             'needs_refresh' => 'boolean',
         ];
+    }
+
+    public function hasIncompleteInputs(): bool
+    {
+        return array_any($this->input_coverage ?? [], static fn ($source) => empty($source['complete']));
     }
 
     public function periodLabel(): ?string

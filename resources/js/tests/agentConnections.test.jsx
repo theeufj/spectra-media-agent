@@ -44,6 +44,19 @@ afterEach(() => {
 });
 
 describe('Agent connections', () => {
+    it('distinguishes real list checks from general activity and limits the private draft check to approved clients', () => {
+        const entry = { client: 'Review app', uuid: 'one', agents: ['SEO Auditor'], created_at: '2026-12-01T00:00:00Z',
+            last_used_at: '2026-12-04T00:00:00Z', type: 'token', testUrl: '/check/one' };
+        const { rerender } = render(<Connections {...setup} connections={[entry]} />);
+        fireEvent.click(screen.getByText('Check access in your AI app'));
+        expect(screen.getByText(/No successful agent list recorded yet/)).toBeVisible();
+        expect(screen.queryByText(/Preview a private draft shared/)).toBeNull();
+        rerender(<Connections {...setup} connections={[{ ...entry, can_create: true, agents: ['Ad Creative Producer'], last_listed_at: '2026-12-03T00:00:00Z' }]} />);
+        expect(screen.getByText(/Review app · Agent list verified/)).toBeVisible();
+        expect(screen.getByText(/Preview a private draft shared/)).toBeVisible();
+        expect(screen.getByText(/temporary connection to test revocation/)).toBeVisible();
+    });
+
     it('suggests evidence-based questions for the agents actually approved on each connection', async () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal('navigator', { clipboard: { writeText } });
