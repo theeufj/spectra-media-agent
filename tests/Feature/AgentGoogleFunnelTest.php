@@ -99,6 +99,7 @@ class AgentGoogleFunnelTest extends TestCase
 
     #[TestWith([false, 'lead'])]
     #[TestWith([true, 'signup'])]
+    #[TestWith([true, 'onboarding'])]
     public function test_requires_separate_consent_for_exact_funnel(bool $enabled, string $requested): void
     {
         $grant = $this->grant('lead', $enabled);
@@ -120,6 +121,49 @@ class AgentGoogleFunnelTest extends TestCase
         } finally {
             Http::assertNothingSent();
         }
+    }
+
+    public function test_expanded_consent_is_not_onboarding_consent(): void
+    {
+        $grant = $this->grant('onboarding');
+        $this->expectException(WorkUnavailable::class);
+        try {
+            $this->read($grant, 'onboarding');
+        } finally {
+            Http::assertNothingSent();
+        }
+    }
+
+    #[TestWith([[100, 30, 28, 26], 'business_setup_complete', '70 (70.0%)', 'URL validation'])]
+    #[TestWith([[100, 90, 40, 35], 'source_connected', '50 (55.6%)', 'read access'])]
+    #[TestWith([[100, 95, 90, 40], 'report_viewed', '50 (55.6%)', 'completed report'])]
+    public function test_onboarding_uses_each_preceding_step_as_denominator_and_targets_the_largest_loss(array $values, string $next, string $loss, string $check): void
+    {
+        $report = new GoogleFunnel('onboarding', '2026-01-03', '2026-01-09');
+        $data = $this->response(GoogleFunnel::STEPS['onboarding'], $values, [90, 80, 70, 40]);
+        $result = $report->report($data);
+        $metrics = array_column($result['metrics'], 'value', 'label');
+        $this->assertSame($loss, $metrics["Drop before {$next}"]);
+        $this->assertSame($values[3].'.0%', $metrics['GA4 funnel completion']);
+        $this->assertStringContainsString('consenting active users', $result['findings'][0]['detail']);
+        $this->assertStringContainsString('40 of 90', $result['findings'][0]['detail']);
+        $this->assertStringContainsString('Prior drop-off', $result['findings'][1]['detail']);
+        $this->assertStringContainsString($check, $result['findings'][1]['recommendation']);
+    }
+
+    public function test_onboarding_does_not_claim_a_loss_from_incomplete_data_or_a_rate_without_entrants(): void
+    {
+        $report = new GoogleFunnel('onboarding', '2026-01-03', '2026-01-09');
+        $steps = GoogleFunnel::STEPS['onboarding'];
+        foreach ([[0, 0, 0, 0], [5, 4, 2], [5, 4, 5, 2]] as $counts) {
+            $result = $report->report($this->response($steps, $counts));
+            $this->assertSame([], $result['metrics']);
+            $this->assertSame(['GA4 funnel unavailable'], array_column($result['findings'], 'title'));
+        }
+        $result = $report->report($this->response($steps, [3, 2, 0, 0]));
+        $this->assertSame('No entrants', array_column($result['metrics'], 'value', 'label')['Drop before report_viewed']);
+        $this->assertStringContainsString('Small sample', $result['findings'][0]['detail']);
+        $this->assertStringContainsString('missing instrumentation', $result['findings'][2]['detail']);
     }
 
     public function test_rejects_a_refresh_with_extra_permissions_before_reading_any_data(): void

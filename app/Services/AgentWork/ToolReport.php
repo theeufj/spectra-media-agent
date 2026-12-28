@@ -42,7 +42,8 @@ final class ToolReport
         $hasSpend = $hasClarity = false;
         // Read the role's primary source first on a cold cache. Preserve the
         // existing order for standard grants and the identity check above.
-        if ($hire->role === 'crm_lifecycle_manager' || array_any($grants, fn ($grant) => ($grant->credentials['insights'] ?? false) === true)) {
+        $onboarding = isset($grants['ga4']) && GoogleFunnel::canReadOnboarding($hire, $grants['ga4']);
+        if ($onboarding || $hire->role === 'crm_lifecycle_manager' || array_any($grants, fn ($grant) => ($grant->credentials['insights'] ?? false) === true)) {
             $priority = match ($hire->role) {
                 'paid_media_manager', 'reporting_analyst' => ['google_ads', 'microsoft_ads', 'ga4', 'hubspot', 'clarity'],
                 'crm_lifecycle_manager' => ['hubspot', ConnectorRegistry::FEEDS],
@@ -95,11 +96,22 @@ final class ToolReport
                 }
                 switch ($tool) {
                     case 'ga4':
-                        $funnel = $grant->credentials['funnel'] ?? null;
-                        if ($expanded && $funnel) {
+                        $funnel = $onboarding ? 'onboarding' : ($grant->credentials['funnel'] ?? null);
+                        if ($onboarding) {
+                            $metric('GA4 funnel', 'onboarding');
+                        }
+                        if ($onboarding && ($check['status'] ?? null) !== 'matched') {
+                            $readIssue = 'partial';
+                            $findings[] = ['severity' => 'warning', 'title' => 'GA4 funnel unavailable',
+                                'detail' => 'Onboarding needs a verified match between the property and the business website. No loss was inferred.',
+                                'recommendation' => 'Verify the website and Analytics web streams, then refresh the report.'];
+                        } elseif ($onboarding || ($expanded && $funnel)) {
                             try {
-                                $journey = $this->shared->read($grant, $period.':'.$funnel,
-                                    fn () => $this->google->conversionReport($grant, $start, $end, $funnel));
+                                // An assignment-specific read must never enter the shared team cache.
+                                $journey = $onboarding
+                                    ? $this->google->conversionReport($grant, $start, $end, 'onboarding', $hire)
+                                    : $this->shared->read($grant, $period.':'.$funnel,
+                                        fn () => $this->google->conversionReport($grant, $start, $end, $funnel));
                                 $merge($journey);
                             } catch (WorkUnavailable) {
                                 $readIssue = 'partial';
@@ -112,7 +124,7 @@ final class ToolReport
                         $metric('GA4 sessions', $traffic['sessions']);
                         $metric('GA4 users', $traffic['users']);
                         $metric('GA4 key events', $traffic['key_events']);
-                        if ($traffic['sessions'] > 0 && $traffic['key_events'] == 0) {
+                        if (! $onboarding && $traffic['sessions'] > 0 && $traffic['key_events'] == 0) {
                             $findings[] = ['severity' => 'warning', 'title' => 'Traffic without key events',
                                 'detail' => 'GA4 reported sessions but no key events during the period.',
                                 'recommendation' => 'Check key event definitions and consent before interpreting this as lost sales.'];
@@ -282,6 +294,15 @@ final class ToolReport
         } else {
             $report = $role->run($context, $item);
         }
+        if ($onboarding) {
+            $overview = $journey['summary'] ?? 'GA4 could not establish an onboarding completion or drop-off rate for this period.';
+            if ($analyticsOnly && ! $feedReport) {
+                $report['title'] = 'Onboarding funnel';
+                $report['summary'] = $overview;
+            } else {
+                $report['summary'] = $overview.' '.$report['summary'];
+            }
+        }
         if ($hire->role === 'ad_creative_producer' && isset($inputs['performance_csv'])) {
             $window = PerformanceWindow::forHire($context);
             $metric('Ad clicks ('.$window->period.')', array_sum(array_column($window->days, 'clicks')));
@@ -299,7 +320,7 @@ final class ToolReport
         if (isset($gtm)) {
             $report['summary'] .= ' Tag counts reflect the latest live version.';
         }
-        $priority = self::nextCheck($hire->role, $journey ?? [], $clarity ?? []);
+        $priority = $onboarding ? null : self::nextCheck($hire->role, $journey ?? [], $clarity ?? []);
         if ($priority) {
             array_unshift($findings, $priority);
         }

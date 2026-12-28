@@ -111,6 +111,32 @@ function ResourceSelect({ tool, resources, value, onChange, website, optional = 
     </>;
 }
 
+function OnboardingFunnel({ checked, onChange, disabled, funnel }) {
+    return <div className="mt-3 text-sm text-slate-700">
+        <label className="flex items-start gap-2 font-medium">
+            <input type="checkbox" className="mt-0.5 rounded border-stone-300 text-brand-dark focus:ring-brand-dark"
+                aria-describedby="onboarding-steps" checked={checked} disabled={disabled || !!funnel}
+                onChange={(event) => onChange(event.target.checked)} />
+            Include SiteToSpend onboarding for Conversion Manager
+        </label>
+        <div id="onboarding-steps" className="ml-6 mt-1 space-y-1 text-xs leading-5 text-slate-600">
+            {funnel && <p className="font-medium text-amber-900">Select “No funnel analysis” above to switch to onboarding.</p>}
+            <p>Choose this if your GA4 property records the four events below. Only Conversion Manager receives this funnel.</p>
+            <p>GA4 counts active users who opted into analytics and reached each step in order during the last seven completed days. Several users can belong to one business.</p>
+            <details>
+                <summary className="cursor-pointer font-medium text-brand-darker">View the four onboarding events</summary>
+                <ol className="list-decimal pl-5">
+                    <li>Accept an invitation · <code className="break-all">invitation_accepted</code></li>
+                    <li>Confirm the business website · <code className="break-all">business_setup_complete</code></li>
+                    <li>Connect a data source · <code className="break-all">source_connected</code></li>
+                    <li>Open a report from Recent activity · <code className="break-all">report_viewed</code></li>
+                </ol>
+            </details>
+            <p>Connected AI apps with access to this agent can read its recommendations. Reconnecting resets this option.</p>
+        </div>
+    </div>;
+}
+
 function ResourceChoice({ business, choices, tool }) {
     const { data, setData, post, processing, errors } = useForm({ resource_id: '', selection: choices.selection });
     const adImport = ads.includes(tool.key);
@@ -183,7 +209,7 @@ function ConfirmSource({ tool, business, preview, close, permissions }) {
     </form>;
 }
 
-function InsightOptions({ tool, expanded, funnel, onChange, disabled, dual }) {
+function InsightOptions({ tool, expanded, funnel, onChange, disabled, dual, onboarding = false }) {
     const additional = tool.insightAgents ?? [];
     const locked = dual && tool.current && tool.insights && expanded;
     return <div className="mt-3 text-sm text-slate-700">
@@ -202,13 +228,14 @@ function InsightOptions({ tool, expanded, funnel, onChange, disabled, dual }) {
                 : 'To share both ad accounts, select Expanded read-only insights here too.'}
                 {' '}Reports keep providers separate. Budget pacing needs a single account.</p>}
         </div>
-        {tool.key === 'ga4' && expanded && <label className="mt-2 block max-w-md font-medium">
+        {tool.key === 'ga4' && expanded && !onboarding && <label className="mt-2 block max-w-md font-medium">
             Conversion funnel (optional)
             <select className={FIELD + ' mt-1'} value={funnel} disabled={disabled} onChange={(event) => onChange(true, event.target.value)}>
                 <option value="">No funnel analysis</option>
                 {Object.entries(funnels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
         </label>}
+        {expanded && onboarding && <p className="mt-1 text-xs text-slate-600">Clear SiteToSpend onboarding below to choose another funnel.</p>}
     </div>;
 }
 
@@ -335,6 +362,8 @@ function Source({ business, tool, choices, connectedAds }) {
     const selecting = choices?.tool === key && (!adImport || directSignIn) && (!sharingBoth || (dual && choices.insights));
     const canReview = key === 'google_ads' && connected && tool.direct && !!tool.connection && !!tool.campaignReviewer;
     const [campaignReview, setCampaignReview] = useState(!!tool.campaignReview);
+    const canOnboard = key === 'ga4' && connected && !!tool.connection && !!tool.onboardingReviewer;
+    const [onboarding, setOnboarding] = useState(canOnboard && !!tool.onboardingFunnel);
     const approved = !!(canExpand && current && tool.insights);
     const [expanded, setExpanded] = useState(selecting ? !!choices.insights : approved);
     const [funnel, setFunnel] = useState((selecting ? choices.funnel : approved && tool.funnel) || '');
@@ -348,6 +377,7 @@ function Source({ business, tool, choices, connectedAds }) {
     const eligible = live || tool.agents.length > 0;
     const needsConsent = sharingBoth && dual && !permissions.insights;
     const changed = current && !selecting && ((canReview && campaignReview !== !!tool.campaignReview)
+        || (canOnboard && onboarding !== !!tool.onboardingFunnel)
         || approved !== expanded || (expanded && funnel !== (tool.funnel || '')));
     const canShare = connected && tool.connection && recipients.length > 0 && !selecting && (!current || changed);
     let action = live ? 'Connect' : key === 'budget' ? 'Set target' : 'Enter data';
@@ -432,12 +462,14 @@ function Source({ business, tool, choices, connectedAds }) {
                 </p>}
                 {!selecting && !canShare && (!connected || !live || !current) && !!tool.agents.length && <p className="mt-2 text-xs font-medium text-slate-600">{tool.agents.join(' · ')}</p>}
                 {canExpand && (!unavailable || tool.connection) && !blocked && (!otherAd || dual) && !selecting && !removing && <>
-                    <InsightOptions tool={tool} expanded={expanded} funnel={funnel} disabled={!!busy || !!preview} dual={dual}
+                    <InsightOptions tool={tool} expanded={expanded} funnel={funnel} disabled={!!busy || !!preview} dual={dual} onboarding={onboarding}
                         onChange={(value, step) => { setExpanded(value); setFunnel(step); }} />
                     {changed && !preview && !canShare && <p role="status" className="mt-2 text-sm text-amber-800">
                         {needsConsent ? 'Select Remove to stop sharing this source.' : 'Select ' + action + ' to confirm this change.'} Your existing access is still active.
                     </p>}
                 </>}
+                {canOnboard && !selecting && !removing && !preview &&
+                    <OnboardingFunnel checked={onboarding} onChange={setOnboarding} disabled={!!busy} funnel={funnel} />}
                 {canReview && !blocked && !selecting && !removing && !preview && <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
                     <input type="checkbox" className="mt-0.5 rounded border-slate-300 text-brand-dark" disabled={!!busy}
                         checked={campaignReview} onChange={(event) => setCampaignReview(event.target.checked)} />
@@ -464,6 +496,7 @@ function Source({ business, tool, choices, connectedAds }) {
                             router.post(route('agents.tools.authorize', [business.uuid, key]), {
                                 connection: tool.connection, consent: true, ...permissions,
                                 ...(canReview && campaignReview ? { campaignReviewFor: tool.campaignReviewer } : {}),
+                                ...(canOnboard && onboarding && !funnel ? { onboardingFunnelFor: tool.onboardingReviewer } : {}),
                             }, requestOptions('Sharing…'));
                         }}>Share with agents</button>}
                     {current && live && tool.canRefresh !== false && !selecting && !changed && <button className={button + ' inline-flex items-center gap-2'}
@@ -554,6 +587,7 @@ export default function AgentAccess({ business, tools, choices, googleGroupAvail
     // Discard unsubmitted choices if the recipients or available permissions change.
     const accessKey = (tool) => [
         business.uuid, tool.key, tool.connection, tool.connected, tool.current, tool.insights, tool.funnel, tool.insightIds, tool.recipientIds, tool.account,
+        tool.onboardingReviewer, tool.onboardingFunnel,
         tool.directAvailable, tool.direct, choices?.tool === tool.key && choices.selection, [...ads, 'performance', 'budget'].includes(tool.key) && adAccess,
     ].join(':');
     const list = (sources) => <ul className="divide-y divide-stone-200">{sources.map((tool) =>

@@ -19,18 +19,19 @@ final class PerformanceInvestigations
         $inactive = array_filter(self::AD_ACCOUNTS, fn ($name) => ($raw[$name.' activity'] ?? null) === 'No recorded activity');
 
         return match ($role) {
-            'conversion_manager' => $this->conversions($now, $last, $titles),
+            'conversion_manager' => $this->conversions($now, $last, $titles, $raw),
             'reporting_analyst' => $this->reporting($now, $last, $titles, $inactive),
             'ad_creative_producer' => $this->creative($now, $last, $inactive),
             default => [],
         };
     }
 
-    private function conversions(array $now, array $last, array $titles): array
+    private function conversions(array $now, array $last, array $titles, array $raw): array
     {
         $actions = [];
+        $onboarding = ($raw['GA4 funnel'] ?? null) === 'onboarding';
         $sessions = $now['GA4 sessions'] ?? 0;
-        if ($sessions > 0 && ($now['GA4 key events'] ?? null) === 0.0) {
+        if (! $onboarding && $sessions > 0 && ($now['GA4 key events'] ?? null) === 0.0) {
             $evidence = "GA4 recorded {$sessions} sessions and zero key events.";
             if (isset($now['GTM tags'])) {
                 $evidence .= " The live container lists {$now['GTM tags']} tags. Delivery is unverified.";
@@ -50,9 +51,12 @@ final class PerformanceInvestigations
             );
         }
 
-        $drop = self::funnelDrop($now);
+        $counts = self::funnelCounts($raw);
+        $drop = self::funnelDrop($counts);
         $friction = self::friction($now);
-        if ($drop) {
+        if ($onboarding) {
+            $actions[] = self::onboarding($counts, $drop, in_array('GA4 sampling', $titles, true));
+        } elseif ($drop) {
             [$from, $to, $entrants, $loss] = $drop;
             $sampled = in_array('GA4 sampling', $titles, true);
             $actions[] = new Proposal(
@@ -109,30 +113,84 @@ final class PerformanceInvestigations
         return $actions;
     }
 
-    /** Use the same ordered steps and absolute loss rule as GoogleFunnel. */
-    private static function funnelDrop(array $now): ?array
+    private static function onboarding(array $counts, ?array $drop, bool $sampled): Proposal
     {
-        if (! isset($now['GA4 funnel completion'])) {
-            return null;
+        $sampling = $sampled ? 'GA4 sampled this funnel. ' : '';
+        if ($drop) {
+            [, $to, $entrants, $loss] = $drop;
+            $small = $entrants < GoogleFunnel::MIN_ONBOARDING_USERS;
+            $rate = number_format(100 * $loss / $entrants, 1);
+
+            return new Proposal(
+                key: 'funnel_'.$to, title: 'Check the gap between '.GoogleFunnel::onboardingTransition($to),
+                evidence: $sampling."GA4 did not record the next step for {$loss} of {$entrants} active users ({$rate}%)."
+                    .($small ? ' This step has very few observations.' : ''),
+                action: GoogleFunnel::checkFor($to),
+                impact: 'Check the largest observed gap before changing onboarding. Consent or timing can explain missing events. User counts cannot establish how many businesses stopped.',
+                confidence: $sampled || $small || ! $counts['report_viewed'] ? 'low' : 'medium',
+                priority: 2, metric: 'GA4 funnel completion', direction: 'up',
+            );
         }
-        foreach (GoogleFunnel::STEPS as $steps) {
-            $largest = null;
-            $before = null;
-            foreach ($steps as $index => $step) {
-                $users = $now["GA4 active users at {$step}"] ?? null;
-                if ($users === null || $users < 0 || ($before !== null && $users > $before)) {
+
+        $users = $counts['invitation_accepted'] ?? 0;
+        if ($users > 0) {
+            return new Proposal(
+                key: 'monitor_onboarding', title: 'Check onboarding again with more journeys',
+                evidence: $sampling.($users === 1.0
+                    ? 'GA4 recorded one active user accepting an invitation and completing all four steps.'
+                    : "GA4 recorded all four steps for all {$users} active users who accepted an invitation."),
+                action: 'Check for test activity and review the next complete week before changing onboarding.',
+                impact: 'Avoid drawing conclusions about businesses from a limited set of consenting users.',
+                confidence: $sampled || $users < GoogleFunnel::MIN_ONBOARDING_USERS ? 'low' : 'medium', priority: 3, effort: 'low',
+            );
+        }
+
+        return new Proposal(
+            key: 'verify_onboarding', title: 'Verify onboarding measurement',
+            evidence: 'GA4 did not return a usable onboarding sequence. A drop-off cannot be estimated.',
+            action: 'Verify analytics consent and check the four events in order in GA4 DebugView. Allow time for processing and check reporting dates and privacy thresholds.',
+            impact: 'Distinguish missing tracking from a delay in completing onboarding.',
+            confidence: 'low', priority: 2,
+        );
+    }
+
+    /** @return array<string, float> Complete closed sequence, in event order, for actions and later outcome checks. */
+    public static function funnelCounts(array $metrics): array
+    {
+        if (Proposal::number($metrics['GA4 funnel completion'] ?? null) === null) {
+            return [];
+        }
+        $onboarding = ($metrics['GA4 funnel'] ?? null) === 'onboarding';
+        foreach (GoogleFunnel::STEPS as $name => $steps) {
+            if (($name === 'onboarding') !== $onboarding) {
+                continue;
+            }
+            $counts = [];
+            foreach ($steps as $step) {
+                $users = Proposal::number($metrics["GA4 active users at {$step}"] ?? null);
+                if ($users === null || ($counts && $users > end($counts))) {
                     continue 2;
                 }
-                if ($before !== null && $before - $users > ($largest[3] ?? 0)) {
-                    $largest = [$steps[$index - 1], $step, $before, $before - $users];
-                }
-                $before = $users;
+                $counts[$step] = $users;
             }
 
-            return $largest;
+            return $counts;
         }
 
-        return null;
+        return [];
+    }
+
+    private static function funnelDrop(array $counts): ?array
+    {
+        $index = GoogleFunnel::largestDrop($counts);
+        if ($index === null) {
+            return null;
+        }
+        $events = array_keys($counts);
+        $from = $events[$index - 1];
+        $to = $events[$index];
+
+        return [$from, $to, $counts[$from], $counts[$from] - $counts[$to]];
     }
 
     private static function friction(array $now): ?array

@@ -151,6 +151,25 @@ The latest read can come from the short-lived reporting cache. Its timestamp des
 
 Existing publishing assignments still apply. Facebook, Instagram and Creative Studio images use Ad Creative Producer. Google Business Profile and WordPress require SEO Auditor. Adding a new planning specialist does not transfer an existing destination or its publishing rights.
 
+### Find onboarding drop-offs with Conversion Manager
+
+The owner who connected Google Analytics can open **Manage tool access → Google Analytics**, select **Include SiteToSpend onboarding for Conversion Manager**, review the recipients and choose **Share with agents**. Use the GA4 property that records the portal events and matches the workspace website. Standard read access is enough. If another funnel is selected, choose **No funnel analysis** before switching. Only the selected Conversion Manager receives this sequence. Uncheck and save to stop future reads. Reconnecting resets the option.
+
+The funnel starts when someone accepts an invitation. It cannot measure unopened invitations.
+
+| Step in order | GA4 event | What to check if fewer users reach it |
+| --- | --- | --- |
+| Accept invitation | `invitation_accepted` | Consent, event delivery and reporting dates |
+| Finish business setup | `business_setup_complete` | Sign-in return, website validation and save errors |
+| Connect a source | `source_connected` | Account selection, read permissions and matching properties |
+| Open a report | `report_viewed` | Whether the report finished and the owner could find it in Recent activity |
+
+Conversion Manager compares the last seven completed days with the preceding week when available. Each drop percentage uses the users who reached the preceding step. Overall completion uses accepted invitations as the starting step. The recommendation targets the largest gap by user count. GA4 counts consenting active users who completed the steps in order within the reporting window. Late completions, changes of device and consent gaps can look like losses. Fewer than ten users entering the highlighted step warrants extra caution. For counts of individual client workspaces, use [Track client onboarding](#track-client-onboarding).
+
+Use this prompt with an [MCP connection](agent-mcp.md) that can read Conversion Manager reports.
+
+> Use only the latest Conversion Manager report. Show the onboarding dates, users at each step, number and percentage lost at each step, and overall completion. What should we check first? Flag missing data, small samples and any newer failed run.
+
 ### Importing data
 
 Connect a source once for the listed assignments. Live checks repeat weekly. **Refresh now** queues a new read for the active, eligible agents with existing permission. Pending, paused and busy agents stay untouched. Approval actions and changes to external systems are excluded. Saved exports alone and creative drafts are one-off.

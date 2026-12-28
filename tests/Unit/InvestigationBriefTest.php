@@ -81,6 +81,21 @@ final class InvestigationBriefTest extends TestCase
         $this->assertSame([], $this->compose('conversion', $reports)['findings']);
     }
 
+    public function test_onboarding_is_checked_against_consent_and_not_inferred_from_site_traffic_or_won_deals(): void
+    {
+        $reports = [
+            'conversion_manager' => $this->report(self::TRAFFIC + ['GA4 funnel' => 'onboarding'], ['GA4 funnel unavailable']),
+            'reporting_analyst' => $this->report(self::TRAFFIC + ['HubSpot won deals' => '3']),
+            'tag_manager' => $this->report(['Tag IDs' => '0']),
+        ];
+        $result = $this->compose('conversion', $reports);
+        $this->assertSame(['Verify onboarding measurement with consent'], array_column($result['findings'], 'title'));
+        $this->assertSame(['conversion_manager', 'tag_manager'], $result['findings'][0]['roles']);
+        $this->assertStringContainsString('invitation acceptance to report view', $result['findings'][0]['detail']);
+        unset($reports['tag_manager']);
+        $this->assertSame([], $this->compose('conversion', $reports)['findings']);
+    }
+
     public function test_traffic_growth_prompts_a_segmented_funnel_check_with_sampling_disclosed(): void
     {
         $reports = [

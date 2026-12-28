@@ -1180,6 +1180,67 @@ describe('owner imports', () => {
         }, expect.anything());
     });
 
+    const portalAnalytics = source('ga4', 'Analytics', {
+        connected: true, current: true, connection: 'grant', resource: 'Portal', onboardingReviewer: 'conversion',
+        agents: ['Reporting Analyst', 'Conversion Manager'], recipientIds: ['reporting', 'conversion'],
+        insightAgents: ['SEO Auditor'], insightIds: ['reporting', 'conversion', 'abc'],
+    });
+    const onboarding = () => screen.queryByRole('checkbox', { name: /Include SiteToSpend onboarding/ });
+
+    it('shares only the onboarding sequence with Conversion Manager using standard access and allows withdrawal', () => {
+        const { rerender } = render(<Workspace {...props} tools={[portalAnalytics]} />);
+        click('Manage tool access');
+        expect(onboarding()).not.toBeChecked();
+        expect(onboarding()).toHaveAccessibleDescription(/active users who opted into analytics.*Several users can belong to one business/);
+        fireEvent.click(screen.getByText('View the four onboarding events'));
+        for (const step of ['invitation_accepted', 'business_setup_complete', 'source_connected', 'report_viewed']) {
+            expect(screen.getByText(step)).toBeVisible();
+        }
+        fireEvent.click(onboarding());
+        expect(scope('Analytics')).not.toBeChecked();
+        expect(post).not.toHaveBeenCalled();
+        click('Share Analytics with agents');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.authorize/one,ga4', {
+            connection: 'grant', consent: true, recipientIds: ['reporting', 'conversion'], onboardingFunnelFor: 'conversion',
+        }, expect.anything());
+        rerender(<Workspace {...props} tools={[{ ...portalAnalytics, connection: 'approved', onboardingFunnel: true }]} />);
+        expect(onboarding()).toBeChecked();
+        fireEvent.click(onboarding());
+        click('Share Analytics with agents');
+        expect(post).toHaveBeenLastCalledWith('/agents.tools.authorize/one,ga4', {
+            connection: 'approved', consent: true, recipientIds: ['reporting', 'conversion'],
+        }, expect.anything());
+    });
+
+    it('allows expanded totals and onboarding together only after clearing any other funnel', () => {
+        const analytics = { ...portalAnalytics, insights: true, funnel: 'signup' };
+        render(<Workspace {...props} tools={[analytics]} />);
+        click('Manage tool access');
+        expect(onboarding()).toBeDisabled();
+        expect(screen.getByText(/Select “No funnel analysis”/)).toBeVisible();
+        fireEvent.change(screen.getByLabelText(/Conversion funnel/), { target: { value: '' } });
+        fireEvent.click(onboarding());
+        expect(screen.queryByLabelText(/Conversion funnel/)).toBeNull();
+        expect(screen.getByText(/Clear SiteToSpend onboarding/)).toBeVisible();
+        click('Share Analytics with agents');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.tools.authorize/one,ga4', {
+            connection: 'grant', consent: true, insights: true, insightIds: analytics.insightIds, onboardingFunnelFor: 'conversion',
+        }, expect.anything());
+    });
+
+    it('requires a saved connection owned by the viewer and a current reviewer, and omits onboarding on reconnect', () => {
+        const analytics = { ...portalAnalytics, onboardingFunnel: true };
+        const { rerender } = render(<Workspace {...props} tools={[{ ...analytics, connection: null }]} />);
+        click('Manage tool access');
+        expect(onboarding()).toBeNull();
+        rerender(<Workspace {...props} tools={[{ ...analytics, onboardingReviewer: null }]} />);
+        expect(onboarding()).toBeNull();
+        rerender(<Workspace {...props} tools={[analytics]} />);
+        expect(onboarding()).toBeChecked();
+        click('Choose access for Analytics');
+        expect(post).toHaveBeenCalledExactlyOnceWith('/agents.google.start/one,ga4', {}, expect.anything());
+    });
+
     it('only opts the selected Paid Media Manager into campaign review on a saved direct Google Ads connection', () => {
         const ad = source('google_ads', 'Google Ads', {
             connected: true, current: true, connection: 'grant', directAvailable: true, direct: true, resource: 'Store',

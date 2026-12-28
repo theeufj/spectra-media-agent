@@ -4,6 +4,7 @@ namespace App\Services\AgentWork\Outcomes;
 
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Services\AgentWork\GoogleFunnel;
 use Carbon\CarbonImmutable;
 
 /** Evaluate the same measure only when its entire window followed the recorded change. */
@@ -25,7 +26,7 @@ final readonly class OutcomeMeasurement
     {
         $label = $row['metric'];
         $value = $this->metrics[$label ?? ''] ?? null;
-        $reading = $label === null || $this->partial || Proposal::number($value) === null || ! $this->reliable($label) ? null : (string) $value;
+        $reading = $label === null || $this->partial || Proposal::number($value) === null || ! $this->reliable($label, $row['key']) ? null : (string) $value;
         $row['latest_reading'] = $reading;
         $window = $this->window($label);
         $row['manual'] = $window === null;
@@ -69,10 +70,10 @@ final readonly class OutcomeMeasurement
     }
 
     /** Apply the same quality checks to the baseline and the later observation. */
-    private function reliable(string $label): bool
+    private function reliable(string $label, string $key): bool
     {
         if ($label === 'GA4 funnel completion') {
-            return ! in_array('GA4 sampling', $this->titles, true);
+            return ! in_array('GA4 sampling', $this->titles, true) && $this->sameFunnel($key);
         }
         if ($label === 'Open issues') {
             return preg_match('/^(\d+) of (\d+)$/D', $this->metrics['Pages assessed'] ?? '', $pages)
@@ -91,6 +92,22 @@ final readonly class OutcomeMeasurement
         }
 
         return true;
+    }
+
+    /** A retained commitment must still refer to a measured step in this funnel. */
+    private function sameFunnel(string $key): bool
+    {
+        $onboarding = ($this->metrics['GA4 funnel'] ?? null) === 'onboarding';
+        $counts = PerformanceInvestigations::funnelCounts($this->metrics);
+        $before = null;
+        foreach ($counts as $step => $users) {
+            if ($before !== null && $key === 'funnel_'.$step) {
+                return $onboarding ? $before >= GoogleFunnel::MIN_ONBOARDING_USERS && $counts['report_viewed'] > 0 : $before > 0;
+            }
+            $before = $users;
+        }
+
+        return false;
     }
 
     private function comparable(array $row, string $window): bool

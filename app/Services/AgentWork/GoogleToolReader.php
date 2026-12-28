@@ -2,6 +2,7 @@
 
 namespace App\Services\AgentWork;
 
+use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use Illuminate\Http\Client\ConnectionException;
@@ -165,11 +166,13 @@ final class GoogleToolReader
     }
 
     /** A closed funnel is a separate opt-in from the GA4 totals, even on the same property. */
-    public function conversionReport(AgentToolGrant $grant, string $start, string $end, string $funnel): array
+    public function conversionReport(AgentToolGrant $grant, string $start, string $end, string $funnel, ?AgentHire $hire = null): array
     {
         $credentials = $grant->credentials;
-        if (! config('agent_work.enabled') || ($credentials['insights'] ?? null) !== true || ($credentials['funnel'] ?? null) !== $funnel
-            || ! isset(GoogleFunnel::STEPS[$funnel])) {
+        $approved = $funnel === 'onboarding'
+            ? $hire && GoogleFunnel::canReadOnboarding($hire, $grant)
+            : ($credentials['insights'] ?? null) === true && ($credentials['funnel'] ?? null) === $funnel;
+        if (! config('agent_work.enabled') || ! $approved || ! isset(GoogleFunnel::STEPS[$funnel])) {
             throw new WorkUnavailable('funnel_access', 'Choose a funnel and approve its read-only Analytics access.');
         }
 
