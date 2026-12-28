@@ -9,6 +9,7 @@ use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentHires;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\GoogleToolReader;
 use App\Services\AgentWork\ToolInsights;
 use App\Services\AgentWork\WorkUnavailable;
@@ -45,6 +46,7 @@ final class AgentToolsController extends Controller
             $business->save();
             $this->tools->refresh($request->user(), $business);
         });
+        app(WebsiteCheck::class)->onboarding($customer->refresh());
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Website confirmed. Your agents can start as their inputs become available.');
     }
@@ -159,6 +161,9 @@ final class AgentToolsController extends Controller
     public function authorizeConnection(Request $request, Customer $customer, string $tool): RedirectResponse
     {
         $this->tools->authorizeConnection($request, $customer, $tool);
+        if ($tool === 'ga4') {
+            app(WebsiteCheck::class)->onboarding($customer);
+        }
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Read-only access saved for the listed agents.');
     }

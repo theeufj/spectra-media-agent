@@ -6,6 +6,7 @@ use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Services\AgentWork\AgentGoogleClient;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\DirectAdAccess;
 use App\Services\AgentWork\GoogleReportingAccess;
 use App\Services\AgentWork\GoogleToolReader;
@@ -216,6 +217,9 @@ final class AgentToolAccessController extends Controller
             return back()->withErrors(['google_access' => 'Selection expired. Choose your Google sources again.']);
         }
         $this->tools->grantGoogleGroup($request->user(), $customer, $resources, $pending);
+        if (isset($resources['ga4'])) {
+            app(WebsiteCheck::class)->onboarding($customer);
+        }
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Your selected Google sources are connected.');
     }
@@ -269,6 +273,9 @@ final class AgentToolAccessController extends Controller
         }
         $grant = $this->tools->grant($request->user(), $customer, $tool, $resource['id'], $resource['name'],
             $pending['credentials'] + ($pending['sharing'] ?? []), $pending['assignments'], $pending['grant_id']);
+        if ($tool === 'ga4') {
+            app(WebsiteCheck::class)->onboarding($customer);
+        }
 
         return redirect()->route('agents.workspace', $customer)->with('success', $grant->hire_ids
             ? ($ad ? 'Ad reports shared with the listed agents.' : 'Read-only access granted.')

@@ -37,9 +37,24 @@ const activityTime = (item) => (item.report && item.finished) || item.requested;
 const TITLES = { publish_tag: 'Live GTM change', audit: 'SEO audit', recheck: 'SEO recheck', inspect: 'Tag check', report: 'Performance report', draft: 'Ad draft', compare: 'Competitor comparison', review: 'Budget review', reconcile: 'Conversion check', review_pipeline: 'Pipeline review', plan_social: 'Social calendar', plan_content: 'Editorial brief' };
 const RUN = { audit: 'Run audit', recheck: 'Recheck page', inspect: 'Check tags', report: 'Create report', draft: 'Draft ads', compare: 'Compare pages', review: 'Review spend', reconcile: 'Check conversions', review_pipeline: 'Review pipeline', plan_social: 'Draft social posts', plan_content: 'Create editorial brief' };
 
-function ProgressUpdates({ frequency, withManager }) {
-    usePoll(frequency, { only: ['hires', 'enabled', 'canApprove', ...(withManager ? ['manager'] : [])] });
+function ProgressUpdates({ frequency, withManager, withChecks }) {
+    usePoll(frequency, { only: ['hires', 'enabled', 'canApprove', ...(withManager ? ['manager'] : []), ...(withChecks ? ['tools'] : [])] });
     return null;
+}
+
+function WebsiteWarnings({ tools, onReview }) {
+    const excluded = tools.filter(tool => tool.website_check?.status === 'mismatch');
+    const mixed = tools.filter(tool => tool.website_check?.status === 'mixed');
+    const first = excluded[0] ?? mixed[0];
+    if (!first) return null;
+    return <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+        <div role="status" className="min-w-0 flex-1 basis-60">
+            <p className="flex items-center gap-2 font-semibold"><ExclamationTriangleIcon className="h-5 w-5" aria-hidden="true" />Check your website connections</p>
+            {!!excluded.length && <p>Agents exclude {excluded.map(tool => tool.name).join(', ')} from new reports because the website doesn’t match.</p>}
+            {!!mixed.length && <p>Data may include other websites or apps · {mixed.map(tool => tool.name).join(', ')}</p>}
+        </div>
+        <button className={BUTTON} onClick={() => onReview(first.key)}>Review sources</button>
+    </div>;
 }
 
 function AgentIcon({ role }) {
@@ -438,6 +453,7 @@ function AgentDetails({ business, hire, contentUrl, studioUrl, wordpressUrl, ope
 export default function Workspace({ business, pilotBrief, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], teamMembers, sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, creativeReviewsUrl, pendingCreativeReviews = 0, knowledgeUrl, contentUrl, executionUrl, wordpressAvailable, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
     const { flash = {}, errors = {}, businessFeeds } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
+    const withChecks = showTools && tools.some(tool => tool.website_check);
     const [view, setView] = useState(() => {
         if (operator && enabled && sourceToken) return 'sources';
         if (business.website && !choices && !Object.keys(errors).length && hires.some(hire => window.location.hash === '#hire-' + hire.uuid)) return 'work';
@@ -504,7 +520,8 @@ export default function Workspace({ business, pilotBrief, operator, roles = [], 
     return (
         <AgentLayout businessUuid={operator ? undefined : business.uuid}>
             <Head title={business.name} />
-            {enabled && (showingWork || showingManager) && updating && <ProgressUpdates key={updating + '-' + withManager} frequency={updating} withManager={withManager} />}
+            {enabled && (showingWork || showingManager) && updating && <ProgressUpdates key={updating + '-' + withManager + '-' + withChecks}
+                frequency={updating} withManager={withManager} withChecks={withChecks} />}
             <header className="mb-8 flex flex-wrap items-end justify-between gap-5 border-b border-stone-200 pb-7">
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-brand-darker">{operator ? 'Manage workspace' : 'Your agent workspace'}</p>
@@ -546,6 +563,10 @@ export default function Workspace({ business, pilotBrief, operator, roles = [], 
                 </div>}
             </header>
             {flash.success && <p role="status" className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-900">{flash.success}</p>}
+            {withChecks && business.website && !choices && view !== 'tools' && <WebsiteWarnings tools={tools} onReview={key => {
+                flushSync(() => setView('tools'));
+                reveal(document.getElementById('source-' + key));
+            }} />}
             {!enabled && <p className="mb-5 rounded-lg bg-amber-50 p-4 text-sm">New work is paused. Previous reports are available below.</p>}
             {pilotBrief && enabled && !choices && <PilotBrief key={business.uuid + ':' + pilotBrief.version} business={business} pilot={pilotBrief} operator={operator} />}
             {ownerReviews && !operator && enabled && canApprove && business.website && !choices && <OwnerReviews

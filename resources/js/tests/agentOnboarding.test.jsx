@@ -608,6 +608,72 @@ describe('owner imports', () => {
     const scope = (name) => screen.getByRole('checkbox', { name: 'Expanded read-only insights for ' + name });
     const unshared = { agents: [], recipientIds: [], insightAgents: [], insightIds: [], hasRecipients: false, sharedWith: [], canRefresh: false };
 
+    const mismatch = {
+        status: 'mismatch', message: 'The saved property uses other.example instead of example.org.',
+        recommendation: 'Select a property for example.org.', checked_at: '2026-12-28T08:00:00Z',
+    };
+
+    it('shows a site mismatch on a private connection even before a business has agents', () => {
+        const tools = [source('ga4', 'Google Analytics', {
+            ...unshared, current: true, resource: 'Store', website_check: mismatch, health: { state: 'partial' },
+        }), source('gtm', 'Tag Manager', unshared)];
+        render(<Workspace {...props} hires={[]} tools={tools} />);
+        const check = screen.getByRole('status', { name: 'Google Analytics website check' });
+        expect(check).toHaveTextContent('Website mismatch · excluded from new reports');
+        expect(check).toHaveTextContent(mismatch.message);
+        expect(check).toHaveTextContent(mismatch.recommendation);
+        expect(check.querySelector('time')).toHaveAttribute('datetime', mismatch.checked_at);
+        expect(screen.queryByText(/Check the report for missing data/)).toBeNull();
+        click('Choose Google sources');
+        expect(screen.getByRole('status', { name: 'Google Analytics website check' })).toHaveTextContent(mismatch.message);
+        expect(screen.getByLabelText('Google Analytics')).not.toBeChecked();
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('shows owners a warning when an agent detects a mismatch and focuses the source for repair', () => {
+        const analytics = source('ga4', 'Analytics', { current: true, resource: 'Store',
+            website_check: { status: 'matched', message: 'The property includes example.org.' } });
+        const running = { ...hire, items: [{ ...request, status: 'running' }] };
+        const { rerender } = render(<Workspace {...props} hires={[running]} tools={[analytics]} />);
+        expect(poll).toHaveBeenCalledWith(4500, { only: ['hires', 'enabled', 'canApprove', 'tools'] });
+        expect(screen.queryByText('Review sources')).toBeNull();
+        const tools = [
+            source('search_console', 'Search Console', { current: true, resource: 'Site',
+                website_check: { status: 'mixed', message: 'Other sites share this property.' } }),
+            { ...analytics, website_check: mismatch },
+        ];
+        rerender(<Workspace {...props} tools={tools} />);
+        expect(screen.getByText(/Agents exclude/)).toHaveTextContent('Analytics');
+        expect(screen.getByText(/Data may include other websites/)).toHaveTextContent('Search Console');
+        click('Review sources');
+        const check = screen.getByRole('status', { name: 'Analytics website check' });
+        expect(check.closest('li')).toHaveFocus();
+        expect(screen.getByRole('button', { name: 'Change property for Analytics' })).toBeEnabled();
+        expect(screen.getByRole('status', { name: 'Search Console website check' })).toHaveTextContent('Multiple data streams');
+        expect(post).not.toHaveBeenCalled();
+        rerender(<Workspace {...props} tools={[analytics]} />);
+        expect(screen.getByRole('status', { name: 'Analytics website check' })).toHaveTextContent(analytics.website_check.message);
+        expect(screen.queryByText(mismatch.message)).toBeNull();
+        click('View reports');
+        expect(screen.queryByText('Review sources')).toBeNull();
+    });
+
+    it('distinguishes unverified properties from a mismatch and hides owner checks from members', () => {
+        const tool = source('ga4', 'Analytics', { current: true, resource: 'Store', website_check: {
+            status: 'unverified', message: 'Google did not return a website.', checked_at: null,
+        } });
+        const { rerender } = render(<Workspace {...props} tools={[tool]} />);
+        expect(screen.queryByText('Review sources')).toBeNull();
+        click('Manage tool access');
+        const check = screen.getByRole('status', { name: 'Analytics website check' });
+        expect(check).toHaveTextContent('Website unconfirmed');
+        expect(check.querySelector('time')).toBeNull();
+        click('View reports');
+        rerender(<Workspace {...props} canApprove={false} tools={[{ ...tool, website_check: mismatch }]} />);
+        expect(screen.queryByText('Review sources')).toBeNull();
+        expect(screen.queryByText(mismatch.message)).toBeNull();
+    });
+
     it('starts one Google sign-in with only the selected sources, recipients and funnel', () => {
         const tools = [
             source('ga4', 'Google Analytics', expanded), source('search_console', 'Search Console', expanded),
@@ -768,6 +834,7 @@ describe('owner imports', () => {
         click('Choose access for Google Analytics');
         expect(post).toHaveBeenCalledWith('/agents.google.start/one,ga4', { recipientIds: [] }, expect.anything());
         rerender(<Workspace {...config} choices={{ selection: 'chosen', tool: 'ga4', resources: [{ id: 'properties/1', name: 'Store' }] }} />);
+        expect(screen.getByLabelText('GA4 property')).toHaveAccessibleDescription('We’ll check the property against https://example.org when you save.');
         expect(screen.getByText(/Save this resource to your business/)).toBeVisible();
         expect(screen.getByRole('button', { name: 'Save connection' })).toBeDisabled();
         fireEvent.change(screen.getByLabelText('GA4 property'), { target: { value: 'properties/1' } });
@@ -1279,6 +1346,22 @@ describe('first five customer milestones', () => {
         history: [], version: 0, choices: [{ id: 'key', label: 'SEO Auditor · City Cycles', daily: false }],
         reviewers: [{ email: 'pat@example.org', name: 'Pat' }],
     };
+
+    it('flags website mismatches in admin onboarding without offering to change owner permissions', () => {
+        const status = {
+            owner: 'accepted', baseline: 'waiting', agents: [{ uuid: 'seo', name: 'SEO Auditor', status: 'retry' }],
+            sources: [{ name: 'Search Console', resource: 'example.net', person: 'Pat', active: true, recipients: [],
+                website_check: { status: 'mismatch', message: 'Search Console covers example.net. This workspace uses example.org.',
+                    recommendation: 'Choose a domain that covers the workspace URL.' } }],
+        };
+        render(<Operations businesses={[{ ...business, agent_invite_only: true }]} pilot={{ one: status }} />);
+        fireEvent.click(screen.getByText('Check website connections'));
+        const check = screen.getByRole('status', { name: 'Search Console website check' });
+        expect(check).toHaveTextContent(status.sources[0].website_check.message);
+        expect(check).toHaveTextContent(status.sources[0].website_check.recommendation);
+        expect(screen.queryByRole('button', { name: /Change property/ })).toBeNull();
+        expect(post).not.toHaveBeenCalled();
+    });
 
     it('keeps technical progress separate from baseline acceptance and shows the owner who can repair missing dates', () => {
         const status = {

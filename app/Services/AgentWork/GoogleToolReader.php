@@ -223,18 +223,50 @@ final class GoogleToolReader
         return $summary;
     }
 
+    /**
+     * Check the selected property's websites and whether app activity can contribute to its totals. Never follow a returned URI.
+     *
+     * @return array{urls: list<string|null>, has_apps: bool}
+     */
+    public function analyticsStreams(AgentToolGrant $grant): array
+    {
+        $access = $this->access($grant, 'ga4', 3);
+        $url = 'https://analyticsadmin.googleapis.com/v1beta/'.$grant->resource_id.'/dataStreams?fields=dataStreams(type,webStreamData(defaultUri)),nextPageToken';
+        $uris = [];
+        $hasApps = false;
+        foreach ($this->listing($access, $url, 'dataStreams', microtime(true) + 3) as $stream) {
+            if (is_array($stream) && in_array($stream['type'] ?? null, ['ANDROID_APP_DATA_STREAM', 'IOS_APP_DATA_STREAM'], true)) {
+                $hasApps = true;
+
+                continue;
+            }
+            $uri = $stream['webStreamData']['defaultUri'] ?? null;
+            $uris[] = is_string($uri) ? $uri : null;
+        }
+        $this->requireCurrent($grant, 'ga4');
+
+        return ['urls' => $uris, 'has_apps' => $hasApps];
+    }
+
     /** No bearer or HTTP client is exposed outside the fixed read operations. */
-    private function read(AgentToolGrant $grant, string $tool, array $parameters = []): array
+    private function access(AgentToolGrant $grant, string $tool, int $seconds): string
     {
         $this->requireCurrent($grant, $tool);
-        $funnel = $tool === 'ga4' && isset($parameters['funnel']);
         $access = $grant->google_authorization_id !== null
-            ? GoogleReportingAccess::refresh($grant, $funnel ? 4 : 7)
+            ? GoogleReportingAccess::refresh($grant, $seconds)
             : $this->token($tool, [
                 'grant_type' => 'refresh_token',
                 'refresh_token' => $grant->credentials['refresh_token'],
-            ], $funnel ? 4 : 7)['access_token'];
+            ], $seconds)['access_token'];
         $this->requireCurrent($grant, $tool);
+
+        return $access;
+    }
+
+    private function read(AgentToolGrant $grant, string $tool, array $parameters = []): array
+    {
+        $funnel = $tool === 'ga4' && isset($parameters['funnel']);
+        $access = $this->access($grant, $tool, $funnel ? 4 : 7);
         $resource = $grant->resource_id;
         $url = match ($tool) {
             'ga4' => $funnel
@@ -334,7 +366,7 @@ final class GoogleToolReader
             if ($seconds < 1) {
                 throw new WorkUnavailable('google_access', 'Google took too long to list your resources. Please try again.');
             }
-            $data = $this->request($token, $next ? $url.'?pageToken='.rawurlencode($next) : $url, null, min(7, $seconds));
+            $data = $this->request($token, $next !== null ? $url.(str_contains($url, '?') ? '&' : '?').'pageToken='.rawurlencode($next) : $url, null, min(7, $seconds));
             $rows = $data[$key] ?? [];
             $next = $data['nextPageToken'] ?? '';
             if (! is_array($rows) || ! is_string($next) || isset($seen[$next])) {

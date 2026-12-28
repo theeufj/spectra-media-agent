@@ -8,6 +8,7 @@ use App\Models\AgentInvestigation;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\MarketingExecution;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Mcp\AgentReader;
 use App\Services\AgentWork\Outcomes\ActionPlan;
@@ -80,6 +81,7 @@ final readonly class InvestigationReports
                     'work_uuid' => $status === 'stale' ? null : $item?->uuid, 'status' => $status,
                     'finished_at' => $status === 'stale' ? null : $item?->getAttribute('finished_at')?->toIso8601ZuluString(),
                     'reused' => $ref['reused'],
+                    ...($item && in_array($status, ['completed', 'partial', 'failed'], true) ? WebsiteCheck::flags($item) : []),
                     ...($direct && $shared && isset($reports[$role]) ? [
                         'period' => $item?->periodLabel(),
                         'metrics' => $this->reader->metrics($reports[$role]['metrics']),

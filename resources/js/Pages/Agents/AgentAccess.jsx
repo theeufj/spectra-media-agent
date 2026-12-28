@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import HubSpotCheck from '@/Components/Agents/HubSpotCheck';
-import BusinessFeeds, { ReadHealth } from './BusinessFeeds';
+import BusinessFeeds, { ReadHealth, WebsiteCheck } from './BusinessFeeds';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowPathIcon, CheckCircleIcon, LinkIcon, LockClosedIcon, PaintBrushIcon } from '@heroicons/react/24/outline';
 import { Field, FIELD, SUBMIT } from '@/Components/Forms';
@@ -9,6 +9,7 @@ import { fetchJson } from '@/utils/http';
 const button = 'rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-stone-50 disabled:opacity-50';
 const panel = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6';
 const google = ['ga4', 'search_console', 'gtm'];
+const websiteProperties = ['ga4', 'search_console'];
 const ads = ['google_ads', 'microsoft_ads'];
 const manual = ['performance', 'events', 'budget'];
 const funnels = {
@@ -46,7 +47,7 @@ function ConfirmWebsite({ business, hires }) {
     return <section className={panel}>
         <h2 className="text-xl font-semibold">Confirm your website</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">{hires.map((hire) => hire.name).join(' · ')}</p>
-        <p className="mt-3 text-sm text-slate-600">Your agents can start public checks on this site. Next, choose the services your agents can read.</p>
+        <p className="mt-3 text-sm text-slate-600">Your agents can start public checks on this site. We’ll also use it to check the Google Analytics and Search Console properties you connect.</p>
         {hires.some(hire => hire.role === 'social_media_manager') && <p className="mt-2 text-sm text-slate-600">
             Social Media Manager will use approved Content Studio dates and counts to suggest posting times. Private captions stay in the studio.
         </p>}
@@ -94,16 +95,19 @@ function AdPermissions({ toolKey }) {
     </p>;
 }
 
-function ResourceSelect({ tool, resources, value, onChange, optional = false }) {
+function ResourceSelect({ tool, resources, value, onChange, website, optional = false }) {
     const adImport = ads.includes(tool.key);
     const label = adImport ? tool.name + ' account' : { ga4: 'GA4 property', gtm: 'GTM container', search_console: 'Search Console site' }[tool.key];
     const id = 'resource-' + tool.key;
+    const checkWebsite = websiteProperties.includes(tool.key);
     return <>
         <label htmlFor={id} className="block text-sm font-medium">{label}</label>
-        <select id={id} required={!optional} className={FIELD} value={value} onChange={(event) => onChange(event.target.value)}>
+        <select id={id} required={!optional} className={FIELD} value={value} onChange={(event) => onChange(event.target.value)}
+            aria-describedby={checkWebsite ? id + '-check' : undefined}>
             <option value="">{optional ? 'Skip this source' : adImport ? 'Choose an ad account' : 'Choose one resource'}</option>
             {resources.map(({ name, id }) => <option key={id} value={id}>{name}{!adImport && id !== name && ' · ' + id}</option>)}
         </select>
+        {checkWebsite && <p id={id + '-check'} className="break-words text-sm text-slate-600">We’ll check the property against {website} when you save.</p>}
     </>;
 }
 
@@ -115,7 +119,7 @@ function ResourceChoice({ business, choices, tool }) {
         event.preventDefault();
         post(route(adImport ? 'agents.ads.select' : 'agents.google.select', [business.uuid, tool.key]));
     }}>
-        <ResourceSelect tool={tool} resources={choices.resources} value={data.resource_id} onChange={(value) => setData('resource_id', value)} />
+        <ResourceSelect website={business.website} tool={tool} resources={choices.resources} value={data.resource_id} onChange={(value) => setData('resource_id', value)} />
         {[errors.resource_id, errors.selection, errors.account, errors.insights, errors.funnel].filter(Boolean).map((error) =>
             <p key={error} role="alert" className="text-sm text-red-800">{error}</p>)}
         <p className="text-sm font-medium">{recipients.length
@@ -268,9 +272,10 @@ function GoogleGroup({ business, tools, connectedAds, choices, errors, onClose, 
                         {name}
                     </label>}
                     {resource && <p className="mt-1 break-words text-slate-600">{selected[key] ? 'Saving replaces ' : 'Saved · '}{resource}</p>}
+                    {resource && !reviewing && <WebsiteCheck tool={tool} />}
                     {issue ? <p className="mt-2 text-amber-900">Skipped · {issue}</p> : access && <>
                         {reviewing && <div className="mt-3 space-y-1">
-                            <ResourceSelect optional tool={tool} resources={source.resources} value={selected[key] || ''} onChange={(value) => update(key, value)} />
+                            <ResourceSelect optional website={business.website} tool={tool} resources={source.resources} value={selected[key] || ''} onChange={(value) => update(key, value)} />
                         </div>}
                         <p className="mt-2 leading-5 text-slate-700">{recipients.length
                             ? (selected[key] ? 'Agent access on save · ' : 'If selected · ') + recipients.join(' · ')
@@ -320,6 +325,7 @@ function Source({ business, tool, choices, connectedAds }) {
     const isHubSpotOAuth = key === 'hubspot' && tool.oauth;
     const live = !suggestion && !manual.includes(key);
     const connected = tool.connected ?? current;
+    const mismatch = tool.website_check?.status === 'mismatch';
     const canExpand = live && !!tool.insightIds?.length;
     const adImport = ads.includes(key);
     const directSignIn = adImport && tool.directAvailable;
@@ -345,7 +351,7 @@ function Source({ business, tool, choices, connectedAds }) {
         || approved !== expanded || (expanded && funnel !== (tool.funnel || '')));
     const canShare = connected && tool.connection && recipients.length > 0 && !selecting && (!current || changed);
     let action = live ? 'Connect' : key === 'budget' ? 'Set target' : 'Enter data';
-    if (resource) action = 'Update';
+    if (resource) action = mismatch ? 'Change property' : 'Update';
     if (suggestion) action = suggestion.action;
     if (directSignIn) action = (tool.direct ? 'Reconnect with ' : 'Sign in with ') + provider;
     if (selecting) action = 'Change ' + (adImport ? provider : 'Google') + ' account';
@@ -404,14 +410,15 @@ function Source({ business, tool, choices, connectedAds }) {
             setBusy(null);
         }
     };
-    return <li className="py-5">
+    return <li id={'source-' + key} tabIndex={-1} className="scroll-mt-4 py-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-60">
                 <h3 className="font-semibold">{name}</h3>
-                {connected && <ReadHealth health={tool.health} upload={key === 'performance'} person={tool.responsible} active={tool.canRefresh !== false} />}
-                {resource && <p className={'mt-1 flex items-center gap-1.5 break-all text-sm ' + (connected ? 'text-emerald-800' : 'text-amber-800')}>
-                    {connected && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{connected && live && (tool.direct ? 'Connected directly · ' : 'Connected · ')}{resource}{!connected && ' · Review access'}
+                {connected && <ReadHealth health={tool.health} upload={key === 'performance'} person={tool.responsible} active={!mismatch && tool.canRefresh !== false} />}
+                {resource && <p className={'mt-1 flex items-center gap-1.5 break-all text-sm ' + (connected && !mismatch ? 'text-emerald-800' : 'text-amber-800')}>
+                    {connected && !mismatch && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{connected && live && (tool.direct ? 'Connected directly · ' : 'Connected · ')}{resource}{!connected && ' · Review access'}
                 </p>}
+                {resource && <WebsiteCheck tool={tool} />}
                 <p className="mt-1 text-sm leading-5 text-slate-600">{reason}</p>
                 {key === 'clarity' && <p className="mt-1 text-sm leading-5 text-slate-600">
                     This rolling summary covers the entire project. Recordings and heatmaps stay in Clarity.
@@ -465,7 +472,7 @@ function Source({ business, tool, choices, connectedAds }) {
                             router.post(url, {}, requestOptions('Refreshing…'));
                         }}><ArrowPathIcon className="h-4 w-4" />Refresh now</button>}
                     {!unavailable && <button className={live && connected ? 'text-sm font-semibold text-brand-darker hover:underline disabled:opacity-50' : button}
-                        aria-label={isGoogle ? 'Choose access for ' + name : suggestion || directSignIn ? action : action + ' ' + name}
+                        aria-label={isGoogle ? (mismatch && !selecting ? 'Change property for ' : 'Choose access for ') + name : suggestion || directSignIn ? action : action + ' ' + name}
                         aria-describedby={directSignIn ? 'permissions-' + key : undefined}
                         disabled={needsConsent} onClick={start}>{action}</button>}
                     {fallback && <button disabled={needsConsent} className="text-sm text-slate-600 underline disabled:opacity-50" onClick={() => {
@@ -535,7 +542,8 @@ export default function AgentAccess({ business, tools, choices, googleGroupAvail
     const adAccess = connectedAds.map((ad) => [ad.key, ad.current, ad.insights, ad.hasRecipients]);
     const noAgents = !imports.some((tool) => tool.agents.length || tool.insightIds?.length);
     const priority = (tool) => {
-        if (tool.key === choices?.tool) return 0;
+        if (tool.key === choices?.tool) return -1;
+        if (tool.website_check?.status === 'mismatch') return 0;
         if (needsConversion && ['ga4', 'clarity', 'hubspot'].includes(tool.key)) return 1;
         if (tool.resource) return 2;
         return ads.includes(tool.key) && !tool.account && !tool.directAvailable ? 4 : 3;

@@ -5,10 +5,12 @@ namespace App\Services\AgentWork;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentHire;
 use App\Models\AgentInvestigation;
+use App\Models\AgentToolGrant;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\Agents\AgentIssue;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\Outcomes\ActionPlan;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use App\Services\AgentWork\Pages\MonitorSettings;
@@ -156,6 +158,24 @@ final class AgentWork
         $sameSchedule = $sameDay && $last->trigger === 'scheduled' && $finished?->gte(now($hire->timezone)->startOfDay());
         if (! $sameSchedule && ! $finished?->gt(now()->subMinutes(5))) {
             return false;
+        }
+        // Reuse is local only. Require a checked report whose result still matches
+        // the current connection. A new or previously excluded property needs a fresh run.
+        $ids = array_intersect_key($hire->settings['tool_ids'] ?? [], ['ga4' => true, 'search_console' => true]);
+        if ($ids) {
+            $business = $hire->customer;
+            if (! $business instanceof Customer) {
+                return false;
+            }
+            $grants = AgentToolGrant::forCustomer($business)->whereKey(array_values($ids))->get()->keyBy('tool');
+            foreach ($ids as $tool => $id) {
+                $grant = $grants->get($tool);
+                $status = $last->input_coverage[$tool]['website_status'] ?? null;
+                if (! $grant || $grant->id !== $id || ! $status || $status === 'mismatch'
+                    || $status !== (WebsiteCheck::saved($business, $grant)['status'] ?? null)) {
+                    return false;
+                }
+            }
         }
         $report = $last->events()->forCustomer($hire->customer_id)->where('event', 'completed')->latest('id')->first();
 
@@ -384,6 +404,9 @@ final class AgentWork
             $item->finished_at = now();
             if ($result instanceof AgentIssue) {
                 $item->failure = $result->toArray();
+                if ($result->code === 'website_mismatch') {
+                    $item->input_coverage = $attempt->input_coverage;
+                }
                 $item->status = 'failed';
                 $evidence = ['code' => $result->code];
             } else {

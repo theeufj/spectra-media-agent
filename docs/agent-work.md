@@ -231,6 +231,17 @@ Invite the business with **Ad Creative Producer** selected. Once a verified owne
 3. After a change request, choose **Create a private revision**, describe the changes and select **Generate private revision**. This uses one image attempt. The original stays intact. Use **Review and share revision** to choose who sees the new version.
 4. **Stop sharing this version** removes that review and feedback from both participants’ workspaces and future AI reads. It keeps the Studio image. No review decision publishes content.
 
+### Website checks for connected properties
+
+The owner can review website checks under **Manage tool access**. **Review sources** jumps to the affected connection. Choose **Change property**, select the correct source and run a fresh report. Admins can see the result under **Shared sources** in client onboarding. A matching address confirms the configuration only. It cannot tell you whether a tag fired or a sale occurred.
+
+- **Google Analytics** uses the existing read-only permission to check the selected property’s [web streams](https://developers.google.com/analytics/devguides/config/admin/v1/rest/v1beta/properties.dataStreams/list). The check runs after selection and before agents read totals or funnels, including cached results. The workspace shows the last check without making a provider request on every page view.
+- **Search Console** checks the saved [domain or URL prefix](https://support.google.com/webmasters/answer/34592?hl=en) against the workspace URL. Domain properties cover subdomains. URL prefixes also depend on protocol, host, port and path.
+- **Mismatch** excludes that source from new reports. Other approved inputs remain usable. When no usable primary data remains, the run flags the problem instead of returning zero activity. A temporary metadata failure does not clear a known mismatch.
+- **Multiple data streams** or **Website unconfirmed** means figures describe the property as a whole and could include other websites or app activity. Check the stream settings before attributing results to the workspace site. The Marketing Manager keeps those readings separate from website and CRM comparisons. Account names alone cannot verify the websites used by other providers.
+
+Apply the agent source website checks migration before updating web and worker processes. Existing Analytics connections are checked on their next run. Historical reports retain their original evidence. MCP reports and investigations expose source warnings without disclosing connected hostnames, stream URLs or credentials.
+
 ### Provider setup and permissions
 
 - Create [two separate web OAuth clients](https://support.google.com/cloud/answer/15549257?hl=en#agentic-client) in the dedicated agent portal project. Register `https://sitetospend.com/auth/google/callback` on both. Use `AGENT_GOOGLE_LOGIN_CLIENT_ID` and `AGENT_GOOGLE_LOGIN_CLIENT_SECRET` for sign-in and invitation acceptance. Use `AGENT_GOOGLE_CLIENT_ID` and `AGENT_GOOGLE_CLIENT_SECRET` for read-only tool consent and token refresh. Keep the existing platform credentials for advertising, managed Tag Manager and other brands.

@@ -8,6 +8,24 @@ const states = {
 };
 const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
+export function WebsiteCheck({ tool }) {
+    const check = tool.website_check;
+    if (!check) return null;
+    const labels = {
+        mismatch: 'Website mismatch · excluded from new reports',
+        mixed: 'Multiple data streams',
+        unverified: 'Website unconfirmed',
+    };
+    const tone = check.status === 'matched' ? 'text-emerald-800'
+        : check.status === 'unverified' ? 'text-slate-700' : 'rounded-lg bg-amber-50 p-3 text-amber-950';
+    return <div role="status" aria-label={tool.name + ' website check'} className={'mt-2 space-y-1 break-words text-sm leading-5 ' + tone}>
+        {labels[check.status] && <p className="font-semibold">{labels[check.status]}</p>}
+        <p>{check.message}</p>
+        {check.recommendation && <p>{check.recommendation}</p>}
+        {check.checked_at && <p className="text-xs">Checked <time dateTime={check.checked_at}>{date(check.checked_at)}</time></p>}
+    </div>;
+}
+
 export function ReadHealth({ health, feeds = false, upload = false, active = true, person, operator = false }) {
     if (!health) return null;
     const { state, coverage, availability } = health;

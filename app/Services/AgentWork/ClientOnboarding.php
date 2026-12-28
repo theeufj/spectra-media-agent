@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\Invitation;
 use App\Services\AgentWork\Connectors\ConnectorRegistry;
 use App\Services\AgentWork\Connectors\SourceCoverage;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\Outcomes\ActionPlan;
 use Illuminate\Support\Collection;
 
@@ -65,6 +66,7 @@ final readonly class ClientOnboarding
                     'feeds' => $source->tool === ConnectorRegistry::FEEDS, 'upload' => $source->tool === 'performance',
                     'person' => $business->users->find($source->user_id)?->name ?: 'Business owner',
                     'health' => ConnectorRegistry::status($source, $business->timezone ?: 'UTC'),
+                    'website_check' => WebsiteCheck::saved($business, $source),
                     'active' => $recipients->contains('status', 'active'),
                     'recipients' => $recipients->map(fn ($hire) => [
                         'uuid' => $hire->uuid, 'name' => $this->catalogue->name($hire->role).($hire->status === 'paused' ? ' (paused)' : ''),
