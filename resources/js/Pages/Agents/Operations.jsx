@@ -1,4 +1,4 @@
-import { ReadHealth } from './BusinessFeeds';
+import { ReadHealth, WebsiteCheck } from './BusinessFeeds';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowRightIcon, UserPlusIcon } from '@heroicons/react/24/outline';
 import { useState } from 'react';
@@ -129,13 +129,18 @@ function ClientOnboarding({ businesses, pilot }) {
                         {stages[pilot[business.uuid].baseline]}<span className="sr-only"> for {business.name}</span>
                     </Link>
                     {pilot[business.uuid].sources?.length ? <details className="min-w-0 grow basis-80">
-                        <summary className="cursor-pointer font-semibold">Shared sources · {pilot[business.uuid].sources.length}</summary>
+                        <summary className="cursor-pointer font-semibold">Shared sources · {pilot[business.uuid].sources.length}
+                            {pilot[business.uuid].sources.some(source => ['mismatch', 'mixed'].includes(source.website_check?.status)) &&
+                                <span className="ml-2 text-amber-900">Check website connections</span>}
+                        </summary>
                         {pilot[business.uuid].sources.map(source => <div key={source.name} className="mt-3 break-words rounded-xl bg-stone-50 p-4">
                             <p className="font-semibold">{source.name} · {source.resource}</p>
                             <p>Owner · {source.person}</p>
                             <div className="flex flex-wrap gap-x-3">{source.recipients.map(agent =>
                                 <Link className="font-medium text-brand-dark underline" key={agent.uuid} href={route('admin.agents.show', business.uuid) + '#hire-' + agent.uuid}>{agent.name}</Link>)}</div>
-                            <ReadHealth health={source.health} feeds={source.feeds} upload={source.upload} active={source.active} person={source.person} operator />
+                            <ReadHealth health={source.health} feeds={source.feeds} upload={source.upload}
+                                active={source.active && source.website_check?.status !== 'mismatch'} person={source.person} operator />
+                            <WebsiteCheck tool={source} />
                         </div>)}
                     </details> : <p className="text-slate-600">No tools shared with agents</p>}
                 </div>}

@@ -5,6 +5,7 @@ namespace App\Services\AgentWork\Mcp;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Outcomes\ActionPlans;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -16,7 +17,7 @@ final readonly class AgentReader
 {
     private const WORK_FIELDS = [
         'id', 'customer_id', 'scope_version', 'uuid', 'action', 'status', 'trigger', 'created_at', 'finished_at', 'request_key',
-        'period_start', 'period_end', 'revision', 'is_current', 'needs_refresh',
+        'period_start', 'period_end', 'revision', 'is_current', 'needs_refresh', 'input_coverage',
     ];
 
     public function __construct(private AgentCatalogue $catalogue) {}
@@ -95,10 +96,16 @@ final readonly class AgentReader
             }
         }
 
+        $failure = $this->latestFailure($hire, $actions, $item->id ?? 0);
+        $warnings = $failure ? WebsiteCheck::flags($failure) : [];
+
         return [
             'agent' => $this->identity($hire),
-            'work' => $item ? $this->metadata($item, $this->latestFailure($hire, $actions, $item->id)) : null,
+            'work' => $item ? $this->metadata($item, $failure) : null,
             'report' => $report,
+            ...($warnings ? ['failed_run' => [
+                'work_uuid' => $failure->uuid, 'finished_at' => $failure->getAttribute('finished_at')?->toIso8601ZuluString(),
+            ] + $warnings] : []),
         ];
     }
 
@@ -123,7 +130,7 @@ final readonly class AgentReader
         // cannot make an older report fresh, even if the retry finishes out of order.
         return $hire->workItems()->forCustomer($hire->customer_id)
             ->whereIn('action', $actions)->where('status', 'failed')->where('id', '>', $after)
-            ->latest('id')->first(['id', 'uuid', 'finished_at']);
+            ->latest('id')->first(['id', 'uuid', 'finished_at', 'input_coverage']);
     }
 
     private function workUuid(string $uuid): string
@@ -149,6 +156,7 @@ final readonly class AgentReader
 
         return [
             'work_uuid' => $item->uuid, 'action' => $item->action, 'status' => $item->status,
+            ...WebsiteCheck::flags($item),
             'trigger' => $item->trigger, 'requested_at' => $item->created_at?->toIso8601ZuluString(),
             'finished_at' => $item->getAttribute('finished_at')?->toIso8601ZuluString(),
             'period' => $item->periodLabel(), 'revision' => $item->revision,

@@ -2,6 +2,7 @@
 
 namespace App\Services\AgentWork\Marketing;
 
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\Outcomes\Proposal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
@@ -16,7 +17,7 @@ final class InvestigationBrief
 
     public function compose(string $goal, array $reports, array $tasks, bool $showReadings = false): array
     {
-        $current = $groups = $missing = [];
+        $current = $groups = $missing = $warnings = [];
         $roles = InvestigationGoals::roles($goal);
         foreach ($tasks as $task) {
             $role = $task['role'];
@@ -24,6 +25,9 @@ final class InvestigationBrief
                 continue;
             }
             $report = $reports[$role] ?? null;
+            foreach ($task['website_warnings'] ?? [] as $tool => $status) {
+                $warnings[$tool][$status][] = $role;
+            }
             if ($task['status'] !== 'completed' || ! $report) {
                 $missing[] = $role;
 
@@ -31,10 +35,17 @@ final class InvestigationBrief
             }
 
             $current[$role] = $report;
+            $report['website_warnings'] = $task['website_warnings'] ?? [];
             $groups[$this->window($role, $report)][$role] = $report;
         }
 
         $findings = [];
+        foreach ($warnings as $tool => $byStatus) {
+            foreach ($byStatus as $status => $affected) {
+                $warning = WebsiteCheck::warning($tool, $status);
+                $findings[] = $this->finding($warning['title'], $warning['detail'].' '.$warning['recommendation'], $affected);
+            }
+        }
         foreach ($groups as $group) {
             if (count($group) > 1) {
                 array_push($findings, ...$this->compare($goal, $group));
@@ -57,7 +68,9 @@ final class InvestigationBrief
             count($groups) === 1 && ! $findings => ' No joint finding emerged from these checks.',
             default => '',
         };
-        if ($priorities) {
+        if ($warnings) {
+            $summary .= ' Check the connected websites before comparing results.';
+        } elseif ($priorities) {
             $summary .= ' Start with “'.$priorities[0]['title'].'”.';
         }
 
@@ -100,14 +113,18 @@ final class InvestigationBrief
         }
         $reference = reset($traffic);
         $conflict = array_any($traffic, static fn ($pair) => $pair !== $reference);
-        $analytics = $conflict ? [] : $traffic;
+        // Trends within the same GA4 property are still informative. Only attribute
+        // those readings to a specific website when the configuration agrees.
+        $siteTraffic = ! array_any($reports, static fn ($r) => isset($r['website_warnings']['ga4']));
+        $siteSearch = ! array_any($reports, static fn ($r) => isset($r['website_warnings']['search_console']));
+        $analytics = $conflict || ! $siteTraffic ? [] : $traffic;
         $tracking = $conflict
             ? $this->finding('Reconcile the GA4 reports',
                 'Session or key event totals differ. Verify the property, filters and refresh time before treating a change as a trend.', array_keys($traffic))
-            : $this->measurement($analytics, $values, $checks);
+            : $this->measurement($traffic, $values, $checks, $siteTraffic);
         $ads = $this->advertising($analytics, $values, $checks);
         $message = $this->positioning($values, $checks);
-        $search = $this->visibility($analytics, $values, $checks);
+        $search = $siteSearch ? $this->visibility($analytics, $values, $checks) : null;
 
         $followUp = $editorial = null;
         $unplanned = $this->count($values['crm_lifecycle_manager']['Deals without a next activity'] ?? null);
@@ -141,7 +158,7 @@ final class InvestigationBrief
         return Proposal::number($value);
     }
 
-    private function measurement(array $traffic, array $values, array $checks): ?array
+    private function measurement(array $traffic, array $values, array $checks, bool $siteTraffic): ?array
     {
         $conversion = $values['conversion_manager'] ?? [];
         $tags = $values['tag_manager'] ?? [];
@@ -166,7 +183,7 @@ final class InvestigationBrief
                 "Sessions increased without a rise in key events. {$sample}The ordered funnel shows {$completion}% completion. Compare step completion by source and device. Validate events before changing the page.",
                 ['reporting_analyst', 'conversion_manager']);
         }
-        if (! $sessions || $events !== 0.0) {
+        if (! $siteTraffic || ! $sessions || $events !== 0.0) {
             return null;
         }
 

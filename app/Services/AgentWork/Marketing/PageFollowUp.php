@@ -8,6 +8,7 @@ use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\CompetitorAnalyst;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\GoogleToolReader;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use App\Services\AgentWork\Pages\PublicPage;
@@ -179,6 +180,18 @@ final readonly class PageFollowUp
         }
 
         if ($grant = $this->grant($hire, 'search_console')) {
+            $business = $hire->customer;
+            if (! $business instanceof Customer) {
+                throw new WorkUnavailable('access_changed', 'Check access to the business website.');
+            }
+            $check = WebsiteCheck::saved($business, $grant);
+            if ($check && $check['status'] !== 'matched') {
+                $warning = WebsiteCheck::warning('search_console', $check['status']);
+                if ($check['status'] === 'mismatch') {
+                    return $this->result(false, $warning['detail'], $evidence, $warning['recommendation']);
+                }
+                $evidence[] = $warning['detail'];
+            }
             // Match the source report's seven closed days, even for a delayed approval.
             $day = ($item->getAttribute('started_at') ?? $item->getAttribute('finished_at'))->setTimezone($hire->timezone);
             $start = $day->subWeek()->toDateString();

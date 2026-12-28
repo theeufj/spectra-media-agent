@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AgentWork\Connectors\BusinessFeeds;
 use App\Services\AgentWork\Connectors\ConnectorRegistry;
 use App\Services\AgentWork\Connectors\SourceCoverage;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -158,6 +159,7 @@ final class AgentTools
                 ] : []),
                 ...($live ? [
                     'connected' => $connected,
+                    'website_check' => $connected ? WebsiteCheck::saved($customer, $grant) : null,
                     'connection' => $connected && $viewer?->id === $grant->user_id ? $this->connectionKey($grant) : null,
                     'hasRecipients' => $shared->isNotEmpty(),
                     'sharedWith' => $shared->map(fn (AgentHire $hire) => $this->catalogue->name($hire->role)
@@ -381,6 +383,11 @@ final class AgentTools
         $grant->hire_ids = $ids;
         $grant->credentials = $credentials;
         $grant->google_authorization_id = $googleAuthorizationId;
+        // Re-sharing the same property with another agent must not remove a known warning.
+        if ($tool === 'ga4' && $previous?->resource_id === $resourceId && $previous->user_id === $user->id) {
+            $grant->website_check = $previous->website_check;
+            $grant->website_checked_at = $previous->website_checked_at;
+        }
         $grant->save();
         $this->forgetUnusedAuthorization($previous);
 

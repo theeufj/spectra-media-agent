@@ -295,6 +295,25 @@ final class AgentGoogleGroupTest extends TestCase
         $this->assertFalse($item->events()->where('event', 'completed')->exists());
     }
 
+    public function test_group_selection_checks_the_selected_property_and_domain_before_work_runs(): void
+    {
+        $this->business->forceFill(['website' => 'https://shop.example.test'])->saveQuietly();
+        $this->google(['ga4', 'search_console'], [
+            'https://analyticsadmin.googleapis.com/v1beta/properties/456/dataStreams*' => Http::response([
+                'dataStreams' => [['webStreamData' => ['defaultUri' => 'https://another.test/path?private-stream']]],
+            ]),
+        ]);
+        $choices = $this->discover($this->permissions('ga4', 'search_console'));
+        $this->select($choices, ['ga4' => self::RESOURCES['ga4'], 'search_console' => self::RESOURCES['search_console']])->assertSessionHasNoErrors();
+        $tools = collect($this->get(route('agents.workspace', $this->business))->assertOk()->assertDontSee('private-stream')
+            ->viewData('page')['props']['tools'])->keyBy('key');
+        $this->assertSame('mismatch', $tools['ga4']['website_check']['status']);
+        $this->assertSame('matched', $tools['search_console']['website_check']['status']);
+        $this->assertTrue($tools['ga4']['connected']);
+        $this->assertCount(1, Http::recorded(fn (Request $r) => str_contains($r->url(), '/dataStreams')));
+        Http::assertNotSent(fn (Request $r) => $r->url() === self::GA4_REPORT);
+    }
+
     public function test_a_narrowed_refresh_cannot_read_the_removed_tool_or_invalidate_a_sibling(): void
     {
         $this->google(['ga4', 'gtm'], [self::TOKEN => Http::sequence()

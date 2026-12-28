@@ -10,13 +10,14 @@ use App\Services\AgentWork\Analysis\PerformanceWindow;
 use App\Services\AgentWork\Connectors\ConnectorRegistry;
 use App\Services\AgentWork\Connectors\HubSpotPipeline;
 use App\Services\AgentWork\Connectors\SourceCoverage;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use Carbon\CarbonImmutable;
 
 /** Resolve the specific resources approved for a hire; never persist raw responses in work history. */
 final class ToolReport
 {
-    public function __construct(private AgentTools $tools, private GoogleToolReader $google, private ToolInsights $insights, private SharedToolRead $shared, private ManagedAdRead $ads, private DirectAdAccess $directAds) {}
+    public function __construct(private AgentTools $tools, private GoogleToolReader $google, private ToolInsights $insights, private SharedToolRead $shared, private ManagedAdRead $ads, private DirectAdAccess $directAds, private WebsiteCheck $websites) {}
 
     public function run(RunnableAgent $role, AgentHire $hire, AgentWorkItem $item): array
     {
@@ -59,7 +60,8 @@ final class ToolReport
         $metric = static function (string $label, string|int|float $value) use (&$metrics) {
             $metrics[] = ['label' => $label, 'value' => (string) $value];
         };
-        $coverageByTool = [];
+        $coverageByTool = $websiteWarnings = [];
+        $excluded = [];
         foreach ($grants as $tool => $grant) {
             $coverage = SourceCoverage::snapshot($tool, $today);
             $readStarted = CarbonImmutable::now();
@@ -76,6 +78,20 @@ final class ToolReport
                         'recommendation' => 'Refresh the source to request another report.'];
 
                     continue;
+                }
+                $check = $this->websites->inspect($business, $grant);
+                if ($check) {
+                    $coverage['website_status'] = $check['status'];
+                    if ($check['status'] !== 'matched') {
+                        $websiteWarnings[] = WebsiteCheck::warning($tool, $check['status']);
+                    }
+                    if ($check['status'] === 'mismatch') {
+                        $excluded[] = ConnectorRegistry::TOOLS[$tool][0];
+                        $coverageByTool[$tool] = $coverage + ['complete' => false];
+                        ConnectorRegistry::record($grant, $readStarted, 'partial', $coverage);
+
+                        continue;
+                    }
                 }
                 switch ($tool) {
                     case 'ga4':
@@ -249,6 +265,9 @@ final class ToolReport
                 'metrics' => [], 'findings' => []];
         } elseif ($analyticsOnly) {
             if (! $hasSpend && ! $hasClarity && ! isset($traffic) && ! isset($won) && empty($journey['metrics'])) {
+                if ($excluded) {
+                    throw new WorkUnavailable('website_mismatch', implode(' and ', $excluded).' excluded because the property does not cover this website. Select the correct property in Manage tool access and retry.');
+                }
                 throw new WorkUnavailable('missing_metrics', 'No connected data was available. Check your tool permissions and retry.');
             }
             $report = ['title' => $hire->role === 'conversion_manager' ? 'Conversion signals' : 'Weekly performance report',
@@ -298,7 +317,10 @@ final class ToolReport
             }
         }
         $report['metrics'] = [...$report['metrics'], ...$metrics];
-        $report['findings'] = [...$report['findings'], ...$findings];
+        $report['findings'] = [...$websiteWarnings, ...$report['findings'], ...$findings];
+        if ($excluded) {
+            $report['summary'] .= ' Website mismatch. Excluded '.implode(' and ', $excluded).' from this report.';
+        }
 
         // These reports can be built entirely from aggregate tool data, without
         // calling the CSV role. Compare goals only after all metrics are present.

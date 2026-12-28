@@ -11,6 +11,7 @@ use App\Services\AgentWork\Analysis\ExportRows;
 use App\Services\AgentWork\Analysis\PerformanceWindow;
 use App\Services\AgentWork\Analysis\WebsiteReconciliation;
 use App\Services\AgentWork\ConnectedInputs;
+use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\DirectAdAccess;
 use App\Services\AgentWork\GoogleFunnel;
 use App\Services\AgentWork\GoogleToolReader;
@@ -84,6 +85,20 @@ final readonly class PerformanceFollowUp
     private function analytics(AgentHire $hire, AgentWorkItem $item, string $key, array $metrics, ?AgentToolGrant $grant): array
     {
         $evidence = [];
+        if ($grant && $item->started_at && ($key === 'verify_key_event' || ($grant->credentials['insights'] ?? false) === true)) {
+            $business = $hire->customer;
+            if (! $business instanceof Customer) {
+                throw new WorkUnavailable('access_changed', 'Check access to the business website.');
+            }
+            $check = app(WebsiteCheck::class)->inspect($business, $grant);
+            if ($check && $check['status'] !== 'matched') {
+                $warning = WebsiteCheck::warning('ga4', $check['status']);
+                if ($check['status'] === 'mismatch') {
+                    return $this->result($warning['detail'], [], $warning['recommendation'], true);
+                }
+                $evidence[] = $warning['detail'];
+            }
+        }
         if (isset($metrics['GA4 sessions'], $metrics['GA4 key events'])) {
             $evidence[] = "Original report recorded {$metrics['GA4 sessions']} sessions and {$metrics['GA4 key events']} key events.";
         }
