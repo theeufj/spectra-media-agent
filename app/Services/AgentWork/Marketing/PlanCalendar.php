@@ -53,10 +53,10 @@ final class PlanCalendar
         $upcoming = collect($settings['promotions'])->filter(fn ($p) => $p['date'] >= $day->toDateString()
             && $p['date'] < $day->addWeek()->toDateString())->sortBy('date');
         $leads = [
-            'conversion' => ['conversion_manager', 'tag_manager'],
+            'conversion' => ['conversion_manager', 'tag_manager', 'crm_lifecycle_manager'],
             'acquisition' => ['reporting_analyst', 'paid_media_manager'],
-            'visibility' => ['seo_auditor', 'competitor_analyst'],
-            'creative' => ['ad_creative_producer'],
+            'visibility' => ['seo_auditor', 'competitor_analyst', 'content_marketing_manager'],
+            'creative' => ['ad_creative_producer', 'social_media_manager'],
         ];
         $rotation = array_keys(array_filter($leads, fn ($team) => array_intersect($roles, $team) !== []));
         // The objective can reorder existing teams. It cannot add an agent, permission or action.

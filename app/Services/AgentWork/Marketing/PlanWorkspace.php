@@ -28,7 +28,7 @@ final readonly class PlanWorkspace
         $replace = $other && ! $this->plans->hasApprover($plan, $business);
         $roster = $this->plans->roster($business);
         $agents = [];
-        foreach (InvestigationGoals::roles('overview') as $role) {
+        foreach (InvestigationGoals::teamRoles('overview', $roster) as $role) {
             $entry = $roster[$role] ?? null;
             $agents[] = $this->goals->specialist($role) + [
                 'ref' => $entry ? MarketingPlans::ref($entry['hire']) : null,
@@ -46,7 +46,7 @@ final readonly class PlanWorkspace
             'budgetTarget' => ($roster['paid_media_manager']['work']['mode'] ?? null) === 'automatic' ? $this->budgetGuard->option($business) : null,
             'agents' => $agents,
             'goals' => array_map(fn ($key) => ['key' => $key, 'label' => InvestigationGoals::label($key),
-                'roles' => InvestigationGoals::roles($key), 'description' => $this->goals->preview($key, $roster)['description']], InvestigationGoals::keys()),
+                'roles' => InvestigationGoals::teamRoles($key, $roster), 'description' => $this->goals->preview($key, $roster)['description']], InvestigationGoals::keys()),
             'otherOwner' => $other && ! $replace, 'replacementRevision' => $replace ? $plan->revision : null,
             'plan' => $plan && ! $other ? $this->present($business, $owner, $plan, $roster) : null,
         ];

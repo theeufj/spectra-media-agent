@@ -32,6 +32,11 @@ class AgentToolOnboardingTest extends TestCase
 {
     use DatabaseTransactions;
 
+    private const ORIGINAL_TEAM = [
+        'seo_auditor', 'tag_manager', 'conversion_manager', 'reporting_analyst',
+        'paid_media_manager', 'competitor_analyst', 'ad_creative_producer',
+    ];
+
     private User $owner;
 
     private Customer $business;
@@ -263,7 +268,7 @@ class AgentToolOnboardingTest extends TestCase
             self::SITE => Http::response('<html><head><title>Cycles</title></head><body><h1>Repairs</h1></body></html>'),
             'https://8.8.8.8/shop' => Http::response('<html><body><h1>Repairs today</h1></body></html>'),
         ]);
-        $this->workspace(array_keys(config('agent_work.roles')));
+        $this->workspace(self::ORIGINAL_TEAM);
         $this->assertSame(5, $this->business->agentHires()->where('status', 'pending')->count());
         Queue::assertPushed(RunAgentWork::class, 2);
         Queue::assertCount(2);
@@ -665,7 +670,7 @@ class AgentToolOnboardingTest extends TestCase
 
     public function test_all_seven_invited_agents_can_use_the_same_seven_approved_sources_and_mcp_gets_the_diagnosis(): void
     {
-        $this->workspace(array_keys(config('agent_work.roles')));
+        $this->workspace(self::ORIGINAL_TEAM);
         config(['services.google.client_id' => 'test', 'services.google.client_secret' => 'secret', 'microsoftads.manager_account_id' => '9999',
             'passport.private_key' => 'unused', 'passport.public_key' => 'unused']);
         $this->business->forceFill(['microsoft_ads_customer_id' => '8888', 'microsoft_ads_account_id' => '7777', 'google_ads_customer_id' => '1234567890',

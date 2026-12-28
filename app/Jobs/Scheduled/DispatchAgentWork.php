@@ -73,7 +73,7 @@ final class DispatchAgentWork implements ShouldQueue
                 }
             });
 
-        AgentWorkItem::where('needs_refresh', true)
+        AgentWorkItem::where('needs_refresh', true)->whereNotNull('period_end')
             ->whereIn('agent_hire_id', AgentHire::where('status', 'active')->where('recurrence', '!=', 'manual')->select('id'))
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('agent_work_items as later')
                 ->whereColumn('later.agent_hire_id', 'agent_work_items.agent_hire_id')

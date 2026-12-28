@@ -111,11 +111,11 @@ class AgentKnowledgeWorkspaceTest extends TestCase
                 'valid_from' => now()->subDay()->toDateString(), 'valid_until' => now()->addDay()->toDateString()]];
     }
 
-    public function test_owner_can_preview_exactly_the_sources_granted_to_each_of_seven_hires(): void
+    public function test_owner_can_preview_exactly_the_sources_granted_to_each_hire(): void
     {
         $this->get(route('agents.workspace', $this->business))->assertInertia(fn (Assert $page) => $page->where('knowledgeUrl', $this->url()));
         $this->get($this->url())->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
-            ->assertInertia(fn (Assert $page) => $page->component('Agents/BusinessKnowledge')->has('agents', 7)->has('sources', 0));
+            ->assertInertia(fn (Assert $page) => $page->component('Agents/BusinessKnowledge')->has('agents', count(config('agent_work.roles')))->has('sources', 0));
         $roles = array_keys(config('agent_work.roles'));
         $source = $this->add(['roles' => $roles, 'category' => 'profile'] + self::NOTE);
         $this->assertStringNotContainsString('ochre', $source->getRawOriginal('details'));

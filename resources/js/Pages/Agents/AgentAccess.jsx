@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import BusinessFeeds, { ReadHealth } from './BusinessFeeds';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowPathIcon, CheckCircleIcon, LinkIcon, LockClosedIcon, PaintBrushIcon } from '@heroicons/react/24/outline';
 import { Field, FIELD, SUBMIT } from '@/Components/Forms';
@@ -45,6 +46,9 @@ function ConfirmWebsite({ business, hires }) {
         <h2 className="text-xl font-semibold">Confirm your website</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">{hires.map((hire) => hire.name).join(' · ')}</p>
         <p className="mt-3 text-sm text-slate-600">Your agents can start public checks on this site. Next, choose the services your agents can read.</p>
+        {hires.some(hire => hire.role === 'social_media_manager') && <p className="mt-2 text-sm text-slate-600">
+            Social Media Manager will use approved Content Studio dates and counts to suggest posting times. Private captions stay in the studio.
+        </p>}
         <form className="mt-5 space-y-5" onSubmit={(event) => {
             event.preventDefault();
             post(route('agents.setup', business.uuid));
@@ -347,7 +351,7 @@ function Source({ business, tool, choices, connectedAds }) {
     const fallback = suggestion?.manual || (isHubSpotOAuth && 'Use a private app token')
         || (directSignIn && tool.account && !selecting && 'Use managed account ' + tool.account);
     let reason = suggestion?.reason || tool.reason;
-    if (key === 'hubspot') reason = 'Read deals across your selected HubSpot account to import won-deal counts without contact details.';
+    if (key === 'hubspot') reason = tool.reason || 'Read deals across your selected HubSpot account to import won-deal counts without contact details.';
     if (directSignIn) reason = 'Choose one account for daily spend, clicks and conversion reports.';
     if (unavailable) reason = 'Direct sign-in for ' + name + ' is unavailable. Ask SiteToSpend to enable it.';
     else if (adImport && blocked) reason = 'Remove ' + otherAd.name + ' first to switch ad accounts.'
@@ -403,6 +407,7 @@ function Source({ business, tool, choices, connectedAds }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-60">
                 <h3 className="font-semibold">{name}</h3>
+                {connected && live && <ReadHealth health={tool.health} />}
                 {resource && <p className={'mt-1 flex items-center gap-1.5 break-all text-sm ' + (connected ? 'text-emerald-800' : 'text-amber-800')}>
                     {connected && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{connected && live && (tool.direct ? 'Connected directly · ' : 'Connected · ')}{resource}{!connected && ' · Review access'}
                 </p>}
@@ -481,6 +486,7 @@ function Source({ business, tool, choices, connectedAds }) {
 }
 
 const needs = {
+    crm_lifecycle_manager: 'Connect HubSpot for deal follow-up or share a sales or website feed for a weekly review.',
     conversion_manager: 'Connect Google Analytics, Microsoft Clarity or HubSpot. One is enough to start.',
     reporting_analyst: 'Connect Analytics, HubSpot or an ad account, or share expanded insights from Clarity.',
     paid_media_manager: 'Connect an ad account or add a daily report and budget.',
@@ -493,7 +499,7 @@ function WebsiteSource({ business, hire }) {
     return <li className="flex flex-wrap items-center justify-between gap-3 py-5">
         <div className="min-w-0 flex-1 basis-60">
             <h3 className="font-semibold">{hire.name}</h3>
-            <p className="mt-1 break-words text-sm text-slate-600">Run weekly public checks on {business.website}.</p>
+            <p className="mt-1 break-words text-sm text-slate-600">Use {business.website} for weekly checks.{hire.role === 'social_media_manager' && ' Include calendar counts to find gaps without reading private captions.'}</p>
             {errors.website && <p role="alert" className="mt-2 text-sm text-red-800">{errors.website}</p>}
         </div>
         <button className={button} disabled={processing} aria-label={'Use website for ' + hire.name}
@@ -504,7 +510,7 @@ function WebsiteSource({ business, hire }) {
 }
 
 export default function AgentAccess({ business, tools, choices, googleGroupAvailable = true, hires, studioUrl, onDone }) {
-    const { errors = {} } = usePage().props;
+    const { errors = {}, businessFeeds } = usePage().props;
     const groupChoices = choices?.tool === 'google_group' ? choices : null;
     const [choosingGoogle, setChoosingGoogle] = useState(false);
     const studio = studioUrl && <Link className="inline-flex items-center gap-2 text-sm font-semibold text-brand-darker hover:underline"
@@ -512,7 +518,7 @@ export default function AgentAccess({ business, tools, choices, googleGroupAvail
     if (!business.website) return <><ConfirmWebsite business={business} hires={hires} />{studio}</>;
 
     const pending = hires.filter((hire) => hire.status === 'pending' && needs[hire.role]);
-    const websiteChecks = hires.filter((hire) => hire.ownerSetup && hire.status === 'pending' && ['seo_auditor', 'tag_manager'].includes(hire.role));
+    const websiteChecks = hires.filter((hire) => hire.ownerSetup && hire.status === 'pending' && ['seo_auditor', 'tag_manager', 'social_media_manager', 'content_marketing_manager'].includes(hire.role));
     const needsConversion = pending.some((hire) => hire.role === 'conversion_manager');
     const imports = tools.filter(({ key }) => !manual.includes(key) && !web[key]);
     const directAds = imports.some((tool) => tool.directAvailable || tool.direct);
@@ -575,6 +581,8 @@ export default function AgentAccess({ business, tools, choices, googleGroupAvail
             {imports.some((tool) => tool.current && tool.canRefresh !== false) && <p className="mt-3 text-sm text-slate-600">
                 <strong>Refresh now</strong> requests a new run for each active agent using that source. Agents can reuse expanded summaries for up to 30 minutes for Clarity and five minutes for other tools.
             </p>}
+            {businessFeeds && !choices && <BusinessFeeds business={business} access={businessFeeds}
+                key={JSON.stringify([business.uuid, businessFeeds.version, businessFeeds.agents, businessFeeds.sources.map(s => [s.uuid, s.available])])} />}
             {!!websiteChecks.length && !choices && <ul className="divide-y divide-stone-200">
                 {websiteChecks.map((hire) => <WebsiteSource key={hire.uuid} hire={hire} business={business} />)}
             </ul>}

@@ -2,6 +2,8 @@
 
 A business can use either agent independently. Both can read the same confirmed sales. SiteToSpend staff configure the business and decide which work needs approval. The business receives results in its private workspace. Invoicing remains separate.
 
+For the invite-only portal, see [Connect business feeds and attribute revenue](#connect-business-feeds-and-attribute-revenue). Existing calendar assignments can continue using the setup below.
+
 ## Set up the business
 
 1. Follow [Enable the portal](agent-work.md#enable-the-portal). Apply the source, calendar and scheduling migrations, run the scheduler and queue workers, and build the frontend. PDF downloads use the existing Browsershot setup with Node and Chromium.
@@ -37,12 +39,71 @@ The endpoint is `POST /api/agent-sources/{uuid}/days`. Use a closed local day in
 | Kind | Example row | Rules |
 | --- | --- | --- |
 | Provider | `{"reference":"B123","status":"confirmed","amount_cents":10000,"refunded_cents":2500}` | One stable reference per transaction. Allowed statuses are `confirmed`, `pending` and `cancelled`. Refunds are cumulative and default to zero. |
-| Website | `{"reference":"B123","event_id":"W987","kind":"confirmation"}` | Match the case-sensitive provider reference and give each event its own ID. Mark a link click as `referral`. The default is `confirmation`. |
+| Website | `{"reference":"B123","event_id":"W987","kind":"confirmation"}` | Match the case-sensitive provider reference and give each event its own ID. Choose `enquiry`, `booking`, `referral` for link clicks, or `confirmation` (default). Only confirmations count in daily reconciliation. |
 | Performance | `{"spend_cents":7500,"clicks":52,"conversions":3.5}` | Send one total per account per day. Attributed conversions can have up to six decimal places. Avoid counting the same spend across feeds. |
 
 Send `"rows":[]` only after checking a genuine zero. Provider and website days allow up to 5,000 rows each. Payloads are limited to 2 MiB. Amounts are nonnegative integer cents. Record changes on the original day. A provider reference or website event ID cannot move between days in the same source.
 
 A new revision returns HTTP 201. An identical replay of the latest revision returns 200. An older revision or conflicting reuse of the same revision returns 409. Fix invalid data on 422. Check the source URL, token and enabled business on 404. Back off on 429.
+
+## Connect business feeds and attribute revenue
+
+1. An administrator creates a source per system in **Data sources**. Use the authenticated server endpoint above for a custom CRM, website or booking system. See [Meta Ads reporting](agent-meta-ads.md) for managed accounts. If a native reader already supplies an account, leave that account out of the custom feed.
+2. The business owner opens **Connect your data → Business feeds**. Choose up to one sales provider, one website events feed and 20 ad accounts, all in one currency. Choose which agents may read the selected feeds. Paid Media Manager needs ad costs. CRM & Lifecycle Manager needs events or sales. Conversion Manager and Reporting Analyst can also read business feeds.
+3. Run an authorised agent. Reports use the last seven closed days in the business time zone. The reader supports up to 31 days. Keep dates and currency consistent across systems. A missing day makes that feed type unknown for the window. The other complete feed types remain available. Send an empty day only when the source confirms zero activity.
+
+### Example journey
+
+Use the same case-sensitive anonymous `reference` across the enquiry, booking and provider order. Each website event needs a different `event_id`. Supply a machine-readable `source` and optional `campaign_id` when known. Keep them consistent across systems. Use `meta_ads` and the campaign ID as a string for the native Meta reader. Reports show these codes, so exclude customer identifiers and personal information. Never send contact details, raw click IDs, message text or URLs.
+
+**Website events**
+
+```json
+{
+  "day": "2026-12-20", "revision": 1,
+  "rows": [
+    {"reference": "B123", "event_id": "W1", "kind": "enquiry", "source": "meta_ads", "campaign_id": "9100"},
+    {"reference": "B123", "event_id": "W2", "kind": "booking"}
+  ]
+}
+```
+
+**Sales provider**
+
+```json
+{
+  "day": "2026-12-20", "revision": 2,
+  "rows": [
+    {"reference": "B123", "status": "confirmed", "amount_cents": 10000, "refunded_cents": 2500}
+  ]
+}
+```
+
+**Advertising costs** from a custom reader, only if the native reader does not already cover this account
+
+```json
+{
+  "day": "2026-12-20", "revision": 1,
+  "rows": [{
+    "source": "meta_ads", "spend_cents": 3000, "clicks": 15, "impressions": 800, "conversions": 1,
+    "campaigns": [
+      {"campaign_id": "9100", "spend_cents": 2500, "clicks": 10, "impressions": 500, "conversions": 1},
+      {"campaign_id": "9200", "spend_cents": 500, "clicks": 5, "impressions": 300, "conversions": 0}
+    ]
+  }]
+}
+```
+
+With complete AUD data and no other activity in the window, the report shows one enquiry, one booking and one order. Gross sales of AUD 100 less AUD 25 refunded give AUD 75 in net sales. Campaign 9100 has AUD 25 of spend and AUD 75 of matched sales, for a 3.00× return. Across both campaigns the return is 2.50×. The platform conversion stays a separate estimate.
+
+### Matching rules and limits
+
+- `source` starts with a lowercase ASCII letter, permits lowercase letters, digits and underscores, and has a 32-character limit. Omit unknown tags. The code `unattributed` is reserved. A `campaign_id` requires a source, starts with an ASCII letter or digit, and permits letters, digits, underscores and hyphens up to 64 characters.
+- Send one cost row per account-day. It can have one `campaign_id` or a breakdown of 1–500 distinct `campaigns`. Each measure must sum exactly to the account figure, including optional integer impressions. The reader counts a breakdown once and rejects overlapping source and campaign codes across cost feeds for the same day. It cannot detect overlaps between untagged exports. Use distinct codes for unrelated accounts. The report supports up to 5,000 groups and highlights the top five by spend, then net sales.
+- Count one enquiry and one booking per anonymous reference across the window. A confirmed order uses its own tags first, otherwise the first tagged website event with the same reference on or before the sale day in that window. Within one day, send events in chronological order. All website events for that day are processed before sales. Preserve the original acquisition tags on later sales if the initial event may fall outside the window.
+- Only confirmed provider orders contribute revenue. Record a refund by replacing the original day with a higher revision and the cumulative refunded amount. Full refunds remove positive-value orders from the count. An order without a tag or matching event remains unattributed.
+- Matched return on ad spend divides net sales that match a positive cost by all selected ad costs. Matching requires the same source and campaign code, including both sides omitting the campaign for a source-level match. No spend, no usable cost tags, or a missing cost or provider feed makes return unknown. Net sales without matching costs prevent a claim of zero return. A match cannot establish that an ad caused the sale.
+- Filling a gap, correcting a used day or revoking a feed flags affected rolling reports as outdated in the workspace and MCP. A report already running cannot publish the obsolete result. Run again or wait for the next authorised rolling report. Historical figures remain available.
 
 ## Import existing SiteToSpend data
 

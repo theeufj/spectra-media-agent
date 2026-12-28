@@ -35,8 +35,23 @@ final class InvestigationBriefTest extends TestCase
         ], array_column($result['findings'], 'title'));
         $this->assertStringContainsString('52 sessions', $result['findings'][0]['detail']);
         $this->assertStringContainsString('no matching tag', $result['findings'][0]['detail']);
-        $this->assertEqualsCanonicalizing(InvestigationGoals::roles('overview'), array_unique(array_merge(...array_column($result['findings'], 'roles'))));
+        $this->assertEqualsCanonicalizing(InvestigationGoals::teamRoles('overview', []), array_unique(array_merge(...array_column($result['findings'], 'roles'))));
         $this->assertStringNotContainsString('private', json_encode($result, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_overview_joins_follow_up_and_editorial_evidence_only_where_authorised(): void
+    {
+        $reports = [
+            'conversion_manager' => $this->report(['Enquiries' => '7']),
+            'crm_lifecycle_manager' => $this->report(['Deals without a next activity' => '2']),
+            'social_media_manager' => $this->report(['Channels with open days' => '3']),
+            'content_marketing_manager' => $this->report(['Contact path detected' => 'No']),
+        ];
+        $findings = $this->compose('overview', $reports)['findings'];
+        $this->assertSame(['Check follow-up before increasing lead volume', 'Verify the destination before filling calendar gaps'], array_column($findings, 'title'));
+        $this->assertStringContainsString('These groups may differ', $findings[0]['detail']);
+        unset($reports['crm_lifecycle_manager'], $reports['social_media_manager']);
+        $this->assertSame([], $this->compose('overview', $reports)['findings']);
     }
 
     public function test_repeated_reads_of_one_source_are_not_independent_support_for_a_finding(): void

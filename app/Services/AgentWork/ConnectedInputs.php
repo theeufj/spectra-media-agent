@@ -62,7 +62,7 @@ final class ConnectedInputs
             ->orderBy('id')->lockForUpdate()->get();
     }
 
-    /** Called in the writer's transaction. Only published periods can be marked dirty. */
+    /** Called while the writer holds the source lock. */
     public function changed(AgentSource $source, string $day): void
     {
         $hires = AgentHire::forCustomer($source->customer_id)->where('operator_managed', true)
@@ -71,6 +71,21 @@ final class ConnectedInputs
             ->whereIn('agent_hire_id', $hires->select('id'))
             ->whereRaw('scope_version = (select h.scope_version from agent_hires h where h.id = agent_work_items.agent_hire_id)')
             ->whereRaw('? BETWEEN COALESCE(comparison_start, period_start) AND period_end', [$day])
+            ->update(['needs_refresh' => true]);
+
+        $this->invalidateWindow($source, $day);
+    }
+
+    /** A rolling report pins its selected sources before reading, including days still missing.
+     * Revoking the source invalidates every rolling window that used it.
+     */
+    public function invalidateWindow(AgentSource $source, ?string $day = null): void
+    {
+        AgentWorkItem::forCustomer($source->customer_id)->whereNull('period_end')
+            ->whereIn('status', ['running', 'completed'])->where('needs_refresh', false)
+            ->whereJsonContains('source_versions->feeds->sources', $source->uuid)
+            ->when($day, fn ($query) => $query->where('source_versions->feeds->start', '<=', $day)
+                ->where('source_versions->feeds->end', '>=', $day))
             ->update(['needs_refresh' => true]);
     }
 

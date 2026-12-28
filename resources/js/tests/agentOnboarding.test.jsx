@@ -147,7 +147,8 @@ describe('operator-managed agent workspaces', () => {
         act(() => onSuccess());
         expect(screen.getByRole('heading', { name: conversion.name })).toBeVisible();
         expect(screen.getByText(/Waiting for the business owner/)).toBeVisible();
-        expect(screen.queryByText(/Data sources|Edit assignment|CSV|Action permissions|No runs yet|Public page URL|Check conversions|Connect sources/)).toBeNull();
+        expect(screen.getByRole('button', { name: 'Data sources' })).toBeVisible();
+        expect(screen.queryByText(/Add source|Edit assignment|CSV|Action permissions|No runs yet|Public page URL|Check conversions|Connect sources/)).toBeNull();
     });
 
     it('shows a failed assignment and lets the admin try again', () => {
@@ -218,6 +219,28 @@ describe('operator-managed agent workspaces', () => {
         expect(article).toHaveAccessibleName('A new audit');
         expect(row).toHaveFocus();
         expect(article.scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('requires a verified Meta Ads mapping and locks an existing account and conversion goal', () => {
+        const setup = { ...business, metaAds: { configured: true, account: null, currency: 'AUD' } };
+        const { rerender } = render(<Workspace enabled operator business={setup} hires={[]} />);
+        fireEvent.click(screen.getByText('Data sources'));
+        fireEvent.click(screen.getByText(/Meta Ads reporting · Add/));
+        const submit = screen.getByRole('button', { name: 'Verify and import Meta Ads' });
+        fireEvent.change(screen.getByLabelText('Managed ad account ID'), { target: { value: 'act_1234' } });
+        fireEvent.change(screen.getByLabelText('Website pixel conversion'), { target: { value: 'purchase' } });
+        expect(submit).toBeDisabled();
+        fireEvent.click(screen.getByLabelText(/I verified this ad account belongs to City Cycles/));
+        fireEvent.click(submit);
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.sources.meta/one', {
+            meta_account: 'act_1234', meta_goal: 'purchase', meta_confirmed: true,
+        });
+        rerender(<Workspace enabled operator business={{ ...setup, metaAds: { ...setup.metaAds, account: '1234' } }} hires={[]}
+            sources={[{ ...source, native: true, kind: 'performance', metaGoal: 'purchase' }]} />);
+        expect(screen.getByText(/Meta Ads reporting · Refresh/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Managed ad account ID')).toHaveAttribute('readonly');
+        expect(screen.getByLabelText('Website pixel conversion')).toBeDisabled();
+        expect(screen.queryByText('Rotate token')).toBeNull();
     });
 
     it('creates a source, removes the secret from Inertia history and never reveals it again after dismissal', () => {

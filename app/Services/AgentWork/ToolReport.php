@@ -7,6 +7,8 @@ use App\Models\AgentWorkItem;
 use App\Models\Customer;
 use App\Services\AgentWork\Analysis\ManagedAdSignals;
 use App\Services\AgentWork\Analysis\PerformanceWindow;
+use App\Services\AgentWork\Connectors\ConnectorRegistry;
+use App\Services\AgentWork\Connectors\HubSpotPipeline;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use Carbon\CarbonImmutable;
 
@@ -38,9 +40,10 @@ final class ToolReport
         $hasSpend = $hasClarity = false;
         // Read the role's primary source first on a cold cache. Preserve the
         // existing order for standard grants and the identity check above.
-        if (array_any($grants, fn ($grant) => ($grant->credentials['insights'] ?? false) === true)) {
+        if ($hire->role === 'crm_lifecycle_manager' || array_any($grants, fn ($grant) => ($grant->credentials['insights'] ?? false) === true)) {
             $priority = match ($hire->role) {
                 'paid_media_manager', 'reporting_analyst' => ['google_ads', 'microsoft_ads', 'ga4', 'hubspot', 'clarity'],
+                'crm_lifecycle_manager' => ['hubspot', ConnectorRegistry::FEEDS],
                 'tag_manager' => ['gtm', 'ga4'],
                 'seo_auditor' => ['search_console', 'ga4'],
                 default => ['ga4', 'clarity', 'hubspot'],
@@ -56,12 +59,15 @@ final class ToolReport
             $metrics[] = ['label' => $label, 'value' => (string) $value];
         };
         foreach ($grants as $tool => $grant) {
+            $readStarted = CarbonImmutable::now();
+            $readIssue = null;
             try {
                 if (! GoogleToolReader::currentClient($grant) || ! $grant->newQuery()->forCustomer($business)->whereKey($grant->id)->exists()) {
                     throw new WorkUnavailable('revoked', 'Access has been removed.');
                 }
                 $expanded = ($grant->credentials['insights'] ?? false) === true;
                 if ($item->started_at && self::outOfTime($hire->role, $tool, now()->diffInSeconds($item->started_at, absolute: true))) {
+                    ConnectorRegistry::record($grant, $readStarted, 'deferred');
                     $findings[] = ['severity' => 'warning', 'title' => 'Import deferred · '.str_replace('_', ' ', $tool),
                         'detail' => 'Earlier imports took longer than expected. This source is missing from the report.',
                         'recommendation' => 'Refresh the source to request another report.'];
@@ -77,6 +83,7 @@ final class ToolReport
                                     fn () => $this->google->conversionReport($grant, $start, $end, $funnel));
                                 $merge($journey);
                             } catch (WorkUnavailable) {
+                                $readIssue = 'partial';
                                 $findings[] = ['severity' => 'warning', 'title' => 'GA4 funnel unavailable',
                                     'detail' => 'The ordered funnel could not be read. No drop-off was inferred.',
                                     'recommendation' => 'Check access to GA4 funnel reports and retry.'];
@@ -121,7 +128,22 @@ final class ToolReport
                         }
                         $hasClarity = true;
                         break;
+                    case ConnectorRegistry::FEEDS:
+                        $ledger = app(RevenueAttribution::class)->report($business, $grant->credentials['source_uuids'], $start, $end, $item);
+                        if (! $ledger['complete']) {
+                            $readIssue = 'partial';
+                        }
+                        if ($hire->role === 'crm_lifecycle_manager') {
+                            $inputs['ledger_snapshot'] = $ledger;
+                        } else {
+                            $merge($ledger);
+                        }
+                        break;
                     case 'hubspot':
+                        if ($hire->role === 'crm_lifecycle_manager') {
+                            $inputs['pipeline_snapshot'] = $this->shared->read($grant, $period.':pipeline',
+                                fn () => app(HubSpotPipeline::class)->read(app(HubSpotAccess::class)->token($grant), $hire->timezone));
+                        }
                         $won = $this->shared->read($grant, $period, fn () => $this->insights->hubspot(app(HubSpotAccess::class)->token($grant), $hire->timezone));
                         $metric('HubSpot won deals', $won);
                         break;
@@ -154,10 +176,12 @@ final class ToolReport
                         $inputs += $grant->credentials;
                         break;
                 }
+                ConnectorRegistry::record($grant, $readStarted, $readIssue);
             } catch (WorkUnavailable $e) {
                 // Only a successful provider response with no daily rows confirms inactivity.
                 $priorWindow = $tool === 'microsoft_ads' && $e->issueCode === 'microsoft_ads_empty_prior';
                 if (isset($adSources[$tool]) && ($priorWindow || $e->issueCode === $tool.'_empty')) {
+                    ConnectorRegistry::record($grant, $readStarted);
                     $provider = $adSources[$tool];
                     if ($priorWindow) {
                         $earlierMicrosoft = $e->getMessage();
@@ -170,6 +194,7 @@ final class ToolReport
 
                     continue;
                 }
+                ConnectorRegistry::record($grant, $readStarted, 'error');
                 $findings[] = ['severity' => 'warning', 'title' => 'Could not read '.$grant->resource_name,
                     'detail' => $e->getMessage(), 'recommendation' => 'Check the selected resource and renew access if needed.'];
             }
@@ -184,7 +209,11 @@ final class ToolReport
             'conversion_manager' => ! isset($inputs['events_csv']),
             default => false,
         };
-        if ($spendRole && $inactive && count($inactive) === count($adSources)) {
+        $feedReport = isset($ledger) && ! $hasSpend && ! isset($inputs['performance_csv'])
+            && ($analyticsOnly || $hire->role === 'paid_media_manager');
+        if ($feedReport) {
+            $report = ['title' => $ledger['title'], 'summary' => $ledger['summary'], 'metrics' => [], 'findings' => []];
+        } elseif ($spendRole && $inactive && count($inactive) === count($adSources)) {
             $activity = isset($earlierMicrosoft)
                 ? ($bothAccounts ? 'No recorded activity in Google Ads for the last 14 completed days. ' : '').$earlierMicrosoft
                 : 'No recorded activity in '.implode(' or ', $inactive).' for the last 14 completed days.';
@@ -219,6 +248,9 @@ final class ToolReport
         }
         if (isset($grants['events']) && (isset($grants['hubspot']) || isset($grants['ga4']) || isset($grants['clarity']))) {
             $report['summary'] .= ' Individual reference matches use the saved export only. Live totals are separate signals.';
+        }
+        if (isset($ledger) && ! $feedReport && $hire->role !== 'crm_lifecycle_manager') {
+            $report['summary'] .= ' '.$ledger['summary'].' Keep feed results separate from account totals to avoid counting the same spend twice.';
         }
         if (isset($traffic) || isset($search) || isset($won)) {
             $report['summary'] .= " Analytics, search and CRM totals cover {$start} to {$end} where available.";
@@ -259,7 +291,7 @@ final class ToolReport
     private static function outOfTime(string $role, string $tool, float $elapsed): bool
     {
         $allowance = match ($role) {
-            'ad_creative_producer', 'competitor_analyst' => 41,
+            'ad_creative_producer', 'competitor_analyst', 'social_media_manager', 'content_marketing_manager' => 41,
             'seo_auditor', 'tag_manager' => 50,
             default => 65,
         };
@@ -267,7 +299,8 @@ final class ToolReport
             'google_ads', 'microsoft_ads' => 35,
             'ga4' => 23,
             'google_campaigns' => 15,
-            'hubspot', 'search_console', 'gtm' => 15,
+            'hubspot' => $role === 'crm_lifecycle_manager' ? 35 : 15,
+            'search_console', 'gtm' => 15,
             'clarity' => 10,
             default => 0,
         };

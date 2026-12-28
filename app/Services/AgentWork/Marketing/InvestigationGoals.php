@@ -15,6 +15,9 @@ final readonly class InvestigationGoals
         'seo_auditor' => 'Check whether search visibility or landing page issues limit discovery.',
         'competitor_analyst' => 'Compare the offer and call to action with the selected competitor.',
         'ad_creative_producer' => 'Draft alternatives from the approved brief for a controlled test.',
+        'crm_lifecycle_manager' => 'Check the sales pipeline, missed follow-ups and confirmed revenue.',
+        'social_media_manager' => 'Identify calendar gaps and prepare private social drafts.',
+        'content_marketing_manager' => 'Plan editorial work and draft website improvements.',
     ];
 
     private const QUESTIONS = [
@@ -26,22 +29,22 @@ final readonly class InvestigationGoals
         'conversion' => [
             'Why aren’t visitors converting?',
             'Check measurement, funnel drop-offs and traffic before treating missing events as lost sales.',
-            ['conversion_manager', 'tag_manager', 'reporting_analyst', 'paid_media_manager'],
+            ['conversion_manager', 'tag_manager', 'reporting_analyst', 'paid_media_manager', 'crm_lifecycle_manager'],
         ],
         'acquisition' => [
             'Which channels are bringing results?',
             'Compare paid and organic visibility with traffic and confirmed outcomes.',
-            ['reporting_analyst', 'paid_media_manager', 'conversion_manager', 'seo_auditor'],
+            ['reporting_analyst', 'paid_media_manager', 'conversion_manager', 'seo_auditor', 'crm_lifecycle_manager'],
         ],
         'visibility' => [
             'How can customers find us?',
             'Review search visibility, positioning and traffic together.',
-            ['seo_auditor', 'competitor_analyst', 'reporting_analyst'],
+            ['seo_auditor', 'competitor_analyst', 'reporting_analyst', 'content_marketing_manager'],
         ],
         'creative' => [
             'Which message should we test?',
             'Check the offer against competitor messaging and campaign evidence, then review draft variants.',
-            ['ad_creative_producer', 'competitor_analyst', 'paid_media_manager', 'conversion_manager'],
+            ['ad_creative_producer', 'competitor_analyst', 'paid_media_manager', 'conversion_manager', 'social_media_manager', 'content_marketing_manager'],
         ],
     ];
 
@@ -62,6 +65,15 @@ final readonly class InvestigationGoals
         return self::QUESTIONS[$goal][2] ?? array_keys(self::TASKS);
     }
 
+    /** Preserve the original questions for existing workspaces and scoped AI connections. */
+    public static function teamRoles(string $goal, array $roster): array
+    {
+        $optional = ['crm_lifecycle_manager', 'social_media_manager', 'content_marketing_manager'];
+
+        return array_values(array_filter(self::roles($goal),
+            fn (string $role) => ! in_array($role, $optional, true) || isset($roster[$role])));
+    }
+
     public static function task(string $role): string
     {
         return self::TASKS[$role];
@@ -75,7 +87,7 @@ final readonly class InvestigationGoals
     public function preview(string $goal, array $roster): array
     {
         $specialists = $team = [];
-        foreach (self::roles($goal) as $role) {
+        foreach (self::teamRoles($goal, $roster) as $role) {
             $available = isset($roster[$role]['work']);
             $specialists[] = $this->specialist($role) + ['available' => $available];
             if ($available) {
@@ -105,8 +117,8 @@ final readonly class InvestigationGoals
                 $goal = match (true) {
                     $action['key'] === 'traffic_without_lift' => 'conversion',
                     $role === 'paid_media_manager', $role === 'reporting_analyst' => 'acquisition',
-                    $role === 'conversion_manager', $role === 'tag_manager' => 'conversion',
-                    $role === 'seo_auditor', $role === 'competitor_analyst' => 'visibility',
+                    $role === 'conversion_manager', $role === 'tag_manager', $role === 'crm_lifecycle_manager' => 'conversion',
+                    $role === 'seo_auditor', $role === 'competitor_analyst', $role === 'content_marketing_manager' => 'visibility',
                     default => 'creative',
                 };
                 if (count($this->preview($goal, $roster)['team']) < $minimumTeam) {

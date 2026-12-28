@@ -49,14 +49,14 @@ final class AgentToolsController extends Controller
         return redirect()->route('agents.workspace', $customer)->with('success', 'Website confirmed. Your agents can start as their inputs become available.');
     }
 
-    /** A later SEO or tag assignment can start with the public website alone. */
+    /** A later website-based assignment needs owner confirmation before its first check. */
     public function website(Request $request, Customer $customer, AgentHire $hire, AgentHires $hires): RedirectResponse
     {
         DB::transaction(function () use ($request, $customer, $hire, $hires) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
             $this->tools->requireOwner($request->user(), $business);
             $agent = $business->agentHires()->whereKey($hire->id)->where('status', 'pending')
-                ->whereIn('role', ['seo_auditor', 'tag_manager'])->lockForUpdate()->firstOrFail();
+                ->whereIn('role', ['seo_auditor', 'tag_manager', 'social_media_manager', 'content_marketing_manager'])->lockForUpdate()->firstOrFail();
             abort_unless($business->website && $agent->usesOwnerSetup() && $this->tools->current($agent, $business), 404);
             $request->validate(['consent' => 'required|accepted', 'write' => 'prohibited']);
             if ($request->input('website') !== $business->website) {
@@ -140,6 +140,22 @@ final class AgentToolsController extends Controller
             ? 'Access saved for the listed agents.' : 'Connected to this business. No agents have access yet.');
     }
 
+    public function feeds(Request $request, Customer $customer, \App\Services\AgentWork\Connectors\BusinessFeeds $feeds): RedirectResponse
+    {
+        $this->tools->requireOwner($request->user(), $customer);
+        $data = $request->validate([
+            'version' => 'required|string|max:64',
+            'consent' => 'required|accepted',
+            'feeds' => 'present|array|list|max:22|required_with:agents',
+            'feeds.*' => 'required|uuid|distinct:ignore_case',
+            'agents' => 'present|array|list|max:4',
+            'agents.*' => 'required|uuid|distinct:ignore_case',
+        ]);
+        $feeds->save($customer, $request->user(), $data);
+
+        return back()->with('success', $data['agents'] ? 'Business feeds shared. Active assignments can read these totals.' : 'No agents have access to these feeds.');
+    }
+
     public function authorizeConnection(Request $request, Customer $customer, string $tool): RedirectResponse
     {
         $this->tools->authorizeConnection($request, $customer, $tool);
@@ -149,11 +165,15 @@ final class AgentToolsController extends Controller
 
     public function refresh(Request $request, Customer $customer, string $tool, AgentWork $work): RedirectResponse
     {
-        abort_unless(in_array($tool, ['ga4', 'gtm', 'search_console', 'google_ads', 'microsoft_ads', 'clarity', 'hubspot'], true), 404);
+        abort_unless(\App\Services\AgentWork\Connectors\ConnectorRegistry::refreshable($tool), 404);
         $user = $request->user();
         $count = DB::transaction(function () use ($customer, $tool, $user, $work) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
-            $this->tools->requireTool($user, $business, $tool, true);
+            if ($tool === 'business_feeds') {
+                $this->tools->requireOwner($user, $business);
+            } else {
+                $this->tools->requireTool($user, $business, $tool, true);
+            }
             $started = 0;
             foreach ($this->tools->invitedHires($business)->where('status', 'active')->orderBy('id')->lockForUpdate()->get() as $hire) {
                 $grants = $this->tools->forHire($hire, $business);

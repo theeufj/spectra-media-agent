@@ -53,6 +53,16 @@ afterEach(() => {
 });
 
 describe('Creative Studio', () => {
+    it('inserts an article image brief only on request and waits for a separate generation action', () => {
+        const article = { prompt:'Show a bicycle wheel in morning light.' };
+        render(<CreativeStudio {...studio} article={article} />);
+        expect(screen.getByLabelText('Image prompt')).toHaveValue('');
+        click('Use image brief');
+        expect(screen.getByLabelText('Image prompt')).toHaveValue(article.prompt);
+        expect(button('Generate image')).toBeEnabled();
+        expect(post).not.toHaveBeenCalled();
+    });
+
     it('offers the invited owner studio access from setup and reports without requiring a brief', () => {
         const hire = { uuid: 'hire', name: 'Ad Creative Producer', role: 'ad_creative_producer', status: 'pending', items: [] };
         const workspace = { business, tools: [], hires: [hire], enabled: true, canApprove: true };

@@ -18,12 +18,13 @@ final readonly class FollowUpTasks
 {
     public function __construct(private AgentReader $reader, private ActionPlans $plans, private BusinessKnowledge $knowledge) {}
 
-    /** @return class-string<PageFollowUp|CreativeFollowUp|PerformanceFollowUp>|null */
+    /** @return class-string<PageFollowUp|CreativeFollowUp|PerformanceFollowUp|TeamFollowUp>|null */
     private function specialist(string $role): ?string
     {
         return match ($role) {
             'tag_manager', 'seo_auditor', 'competitor_analyst' => PageFollowUp::class,
             'ad_creative_producer' => CreativeFollowUp::class,
+            'crm_lifecycle_manager', 'social_media_manager', 'content_marketing_manager' => TeamFollowUp::class,
             'conversion_manager', 'reporting_analyst', 'paid_media_manager' => PerformanceFollowUp::class,
             default => null,
         };

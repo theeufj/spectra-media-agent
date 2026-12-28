@@ -16,11 +16,18 @@ final class AgentCatalogue
         'paid_media_manager' => 'Check spend against a daily budget and flag changes in efficiency.',
         'competitor_analyst' => 'Compare two public pages and track changes to the competing offer.',
         'ad_creative_producer' => 'Draft ad copy, create and refine images, and export designs in Creative Studio.',
+        'crm_lifecycle_manager' => 'Find open HubSpot deals without follow-up and compare enquiries, bookings and confirmed revenue.',
+        'social_media_manager' => 'Spot gaps using calendar counts and prepare private captions for Content Studio from your public website.',
+        'content_marketing_manager' => 'Turn your public website and approved business knowledge into content briefs and website drafts.',
     ];
 
     public function name(string $key): string
     {
-        return $key === 'seo_auditor' ? 'SEO Auditor' : ucwords(str_replace('_', ' ', $key));
+        return match ($key) {
+            'seo_auditor' => 'SEO Auditor',
+            'crm_lifecycle_manager' => 'CRM & Lifecycle Manager',
+            default => ucwords(str_replace('_', ' ', $key)),
+        };
     }
 
     public function options(): array

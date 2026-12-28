@@ -88,7 +88,7 @@ function Entry({ item, show, assets, channels }) {
     </button>;
 }
 
-export default function ContentStudio({ business, indexUrl, workspaceUrl, studioUrl, month, today, timezone, channels, posts, focus, assets, copy, publishing, publishingError }) {
+export default function ContentStudio({ business, indexUrl, workspaceUrl, studioUrl, month, today, timezone, channels, posts, focus, assets, copy, socialDrafts = [], showSocialDrafts, publishing, publishingError }) {
     const focused = posts.find(p => p.uuid === focus);
     const [selected, setSelected] = useState(focused?.day || dateFor(today, month, today));
     const [filter, setFilter] = useState('');
@@ -140,6 +140,23 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
                     <button className={PRIMARY} onClick={()=>add(selectedDay)}><PlusIcon className="h-4 w-4" />New post</button>
                 </div>
             </header>
+            {showSocialDrafts && !socialDrafts.length && <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                These suggestions are no longer available. Check the latest Social Media Manager report and source access.
+            </p>}
+            {socialDrafts.length > 0 && <details open={showSocialDrafts} className={panel + ' p-4 sm:p-5'}>
+                <summary className="cursor-pointer font-semibold">Caption ideas from Social Media Manager · {socialDrafts.length}</summary>
+                <p className="mt-2 text-sm text-slate-600">Check the suggested dates against your calendar. Starting a draft leaves the publishing time blank.</p>
+                <div className="mt-4 grid gap-4 md:grid-cols-3">
+                    {socialDrafts.map(draft => <article key={draft.channel} className="flex flex-col gap-3 rounded-xl bg-stone-50 p-4 text-sm">
+                        <h3 className="flex items-center gap-2 font-semibold"><ChannelIcon channel={draft.channel} />{channels[draft.channel].label}</h3>
+                        <p className="leading-6 text-slate-700">{draft.message}</p>
+                        <p className="mt-auto text-slate-600">{draft.day ? 'Consider ' + dayLabel(draft.day, { dateStyle: 'medium' }) : 'Choose a new date'}</p>
+                        <button type="button" className={LINK + ' self-start'} onClick={() => setDialog({ compose:true, draft })}>
+                            Start {channels[draft.channel].label} draft
+                        </button>
+                    </article>)}
+                </div>
+            </details>}
             {!accessing && publishingError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">{publishingError}</p>}
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by channel">
                 <button className={BUTTON + (!filter ? ' ring-2 ring-inset ring-slate-700' : '')} aria-pressed={!filter} onClick={() => setFilter('')}>All channels</button>
@@ -185,7 +202,7 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
             </div>
         </div>
         {accessing ? <PublishingAccess key={publishing.pending?.id || 'manage'} channels={channels} publishing={publishing} error={publishingError} close={close} /> :
-            dialog?.compose ? <PostComposer post={viewing} duplicate={dialog.duplicate} day={dialog.day} defaults={filter}
+            dialog?.compose ? <PostComposer post={viewing} duplicate={dialog.duplicate} day={dialog.day} defaults={dialog.draft?.channel || filter} initialCaption={dialog.draft?.message}
             channels={channels} assets={assets} studioUrl={studioUrl} copy={copy} timezone={timezone} indexUrl={indexUrl} close={close} saved={saved} /> :
             viewing && <PostReview key={viewing.uuid + viewing.status} post={viewing} channels={channels} assets={assets} timezone={timezone}
                 manage={manage} close={close} saved={saved} edit={duplicate => setDialog({uuid:viewing.uuid,compose:true,duplicate})} />}

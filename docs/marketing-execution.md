@@ -2,7 +2,7 @@
 
 ## What the owner can do
 
-The Marketing Manager can recommend work in an MCP investigation or a [recurring marketing plan](marketing-plans.md). The owner can select checks and drafts from a review link. For recurring plans, the owner can also pre-approve [specific follow-ups across all seven agents](marketing-plans.md#what-each-agent-can-do-automatically). These checks and drafts leave external accounts unchanged. An MCP request cannot use the plan’s standing permissions or approve a live action.
+The Marketing Manager can recommend work in an MCP investigation or a [recurring marketing plan](marketing-plans.md). The owner can select checks and drafts from a review link. For recurring plans, the owner can also pre-approve [specific follow-ups for the selected agents](marketing-plans.md#what-each-agent-can-do-automatically). These checks and drafts leave external accounts unchanged. An MCP request cannot use the plan’s standing permissions or approve a live action.
 
 **One optional live change can run automatically.** An owner can allow Paid Media Manager to pause one verified Google Ads campaign above a specified average daily budget setting. All other live changes require individual approval in **Content Studio** or **Live actions**.
 

@@ -25,7 +25,7 @@ class AgentPortalTest extends TestCase
     public function test_portal_cannot_fall_back_to_public_registration_or_campaign_checkout(): void
     {
         $this->assertFalse(config('agent_work.legacy'));
-        $this->assertCount(7, config('agent_work.roles'));
+        $this->assertCount(10, config('agent_work.roles'));
         $this->assertTrue(Route::has('agents.connections.index'));
         $this->assertTrue(Route::has('agents.mcp.authorize'));
         $this->assertTrue(Route::has('agent-sources.days.store'));

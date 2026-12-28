@@ -26,7 +26,7 @@ final readonly class ActionPlan
     public static function hasMissingImports(array $report): bool
     {
         return array_any(array_column($report['findings'] ?? [], 'title'), static fn ($title) => is_string($title)
-            && (str_starts_with($title, 'Could not read ') || str_starts_with($title, 'Import deferred')));
+            && (str_starts_with($title, 'Could not read ') || str_starts_with($title, 'Import deferred') || $title === 'Missing source days'));
     }
 
     public function build(AgentHire $hire, AgentWorkItem $item, array $report, ?array $previous, array $memory): array
@@ -36,8 +36,12 @@ final readonly class ActionPlan
         $proposals = match ($hire->role) {
             'conversion_manager', 'reporting_analyst', 'ad_creative_producer' => $this->performance->investigate($hire->role, $report, $previous),
             'seo_auditor', 'tag_manager', 'competitor_analyst', 'paid_media_manager' => $this->monitoring->investigate($hire->role, $report, $previous),
+            'crm_lifecycle_manager', 'social_media_manager', 'content_marketing_manager' => TeamInvestigations::investigate($hire->role, $metrics),
             default => [],
         };
+        if ($revenue = TeamInvestigations::attribution($hire->role, $metrics, array_column($report['findings'] ?? [], 'title'))) {
+            $proposals[] = $revenue;
+        }
         $partial = self::hasMissingImports($report);
         if ($partial) {
             array_unshift($proposals, new Proposal(

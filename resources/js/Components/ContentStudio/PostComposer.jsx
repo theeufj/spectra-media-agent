@@ -30,12 +30,12 @@ function PhotoPicker({ value, onChange, assets, studioUrl }) {
     </fieldset>;
 }
 
-export default function PostComposer({ post, duplicate, day, defaults, channels, assets, studioUrl, copy, timezone, indexUrl, close, saved }) {
+export default function PostComposer({ post, duplicate, day, defaults, initialCaption, channels, assets, studioUrl, copy, timezone, indexUrl, close, saved }) {
     const editing = post && !duplicate;
     const initial = post?.channel || defaults;
     const [targets, setSelected] = useState(initial ? [initial] : []);
     const selected = targets.filter(key => channels[key]);
-    const [caption, setCaption] = useState(post?.input.message || '');
+    const [caption, setCaption] = useState(post?.input.message || initialCaption || '');
     const [variants, setVariants] = useState({});
     const [custom, setCustom] = useState(false);
     const [asset, setAsset] = useState(post?.input.asset_uuid || '');

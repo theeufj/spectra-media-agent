@@ -19,14 +19,27 @@ final class InvestigationQuestion
 
         // Decline operational instructions instead of starting a report as a side effect.
         $edit = $mentions('(?:change|edit|set|update|adjust|double|raise|lower|increase|decrease|cut|reduce) (?:\w+ ){0,4}(?:bids?|budgets?|spend|ads?|campaigns?)');
-        if ($mentions('publish|launch|deploy|pause|unpause|resume|activate|delete|remove|approve|export')
+        if ($mentions('publish|send|email customers|message customers|launch|deploy|pause|unpause|resume|activate|delete|remove|approve|export')
             || $mentions('(?:create|switch on|switch off|start|stop) (?:\w+ ){0,4}(?:campaigns?|ads?(?! copy| creative| headline))|spend [0-9]+')
             || ($edit && ! $mentions('should|would|why|how|recommend'))) {
             return null;
         }
 
-        if ($mentions('across (?:all |the )?(?:seven |7 )?agents|whole marketing team|all (?:seven |7 )?(?:marketing )?agents')) {
+        if ($mentions('across (?:all |the )?(?:seven |7 |ten |10 )?agents|whole marketing team|all (?:seven |7 |ten |10 )?(?:marketing )?agents')) {
             return 'overview';
+        }
+
+        if ($mentions('revenue attribution|ad costs?|net (?:revenue|sales)|refunds?|return on ad spend|matched sales|ad (?:spend|revenue)')) {
+            return 'acquisition';
+        }
+        if ($mentions('crm|hubspot|pipeline|follow ups?|overdue deals?|lead age|no shows?')) {
+            return 'conversion';
+        }
+        if ($mentions('editorial|blog posts?|content brief|website content')) {
+            return 'visibility';
+        }
+        if ($mentions('social calendar|social posts?|instagram posts?|facebook posts?|social media|content calendar')) {
+            return 'creative';
         }
 
         // Specific diagnostic and copy questions often mention the desired outcome too.

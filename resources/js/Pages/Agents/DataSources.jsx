@@ -10,9 +10,9 @@ const EXAMPLES = {
     performance: { spend_cents: 15000, clicks: 75, conversions: 2.5 },
 };
 const INSTRUCTIONS = {
-    provider: 'Use a unique reference and a status of confirmed, pending or cancelled. Record cumulative refunds in cents on the original sale day.',
-    website: 'Use the same reference as the provider and a distinct event ID. A referral is a link click. Send confirmation only for a completed event.',
-    performance: 'Send one row per account per day with spend in cents, clicks and attributed conversions.',
+    provider: 'Use a unique reference and a status of confirmed, pending or cancelled. Record cumulative refunds in cents on the original sale day. Optional source and campaign_id codes link spend to outcomes.',
+    website: 'Keep the provider reference across referral, enquiry, booking and confirmation events. Use a unique event ID each time. Include source and campaign_id on the first event when known.',
+    performance: 'Send one row per account per day with spend in cents, clicks and attributed conversions. Match source and campaign_id to your booking or sales data. Avoid accounts already covered by a native feed.',
 };
 const ACTION = 'rounded py-2 text-sm font-semibold text-brand-darker hover:underline disabled:opacity-50';
 const CONFIRM = {
@@ -77,6 +77,45 @@ function NewSource({ business }) {
     </form>;
 }
 
+function MetaAds({ business, bound }) {
+    const { configured, currency, account } = business.metaAds;
+    const { data, setData, post, processing, errors } = useForm({
+        meta_account: account || '', meta_goal: bound?.metaGoal || 'lead', meta_confirmed: false,
+    });
+    return <details className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm">
+        <summary className="cursor-pointer font-semibold text-brand-darker">Meta Ads reporting · {bound ? 'Refresh account' : 'Add managed account'}</summary>
+        {!configured ? <p className="mt-2 text-slate-700">Enable Facebook Ads and configure the SiteToSpend Business Manager and system user before importing.</p>
+            : <form className="mt-3 space-y-3" onSubmit={(event) => {
+                event.preventDefault();
+                post(route('admin.agents.sources.meta', business.uuid), {
+                    preserveScroll: true, onSuccess: () => setData('meta_confirmed', false),
+                });
+            }}>
+                <p className="text-slate-700">Import the last 28 complete days for this business in {currency}, {business.timezone || 'UTC'}. We check campaign costs against the account total. Page publishing access is separate.</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <Field id="meta_account" label="Managed ad account ID" value={data.meta_account} required readOnly={!!account}
+                        maxLength={29} placeholder="act_123456789" onChange={(event) => setData('meta_account', event.target.value)} />
+                    <div>
+                        <label className="text-sm font-medium text-slate-700" htmlFor="meta_goal">Website pixel conversion</label>
+                        <select id="meta_goal" className={FIELD + ' mt-1.5'} value={data.meta_goal} disabled={!!bound} onChange={(event) => setData('meta_goal', event.target.value)}>
+                            <option value="lead">Lead</option><option value="signup">Completed registration</option><option value="purchase">Purchase</option>
+                        </select>
+                    </div>
+                </div>
+                <p className="text-slate-700">Daily refresh runs at 6 am when a permitted recurring agent uses this source. The business owner selects agents in Business feeds.</p>
+                <label className="flex items-start gap-2">
+                    <input className="mt-0.5 rounded border-stone-300 text-brand-darker" type="checkbox" checked={data.meta_confirmed} required
+                        onChange={(event) => setData('meta_confirmed', event.target.checked)} />
+                    <span>I verified this ad account belongs to {business.name} and have permission to import it for reporting.</span>
+                </label>
+                {Object.entries(errors).map(([name, error]) => <p key={name} role="alert" className="text-red-800">{error}</p>)}
+                <button className={SUBMIT} type="submit" disabled={processing || !data.meta_confirmed || !data.meta_account}>
+                    {processing ? 'Checking Meta Ads…' : bound ? 'Refresh and enable daily imports' : 'Verify and import Meta Ads'}
+                </button>
+            </form>}
+    </details>;
+}
+
 function Source({ source, business, disabled }) {
     const [confirm, setConfirm] = useState(null);
     const [error, setError] = useState('');
@@ -128,7 +167,7 @@ function Source({ source, business, disabled }) {
             </p>}
             {source.import_issue && <p role="alert" className="mt-2 break-words rounded-lg bg-amber-50 p-3 text-amber-950">{source.import_issue}</p>}
             {confirm && !disabled ? <div className="mt-3 rounded-lg bg-amber-50 p-3">
-                <p>{CONFIRM[confirm].message}</p>
+                <p>{confirm === 'schedule' && source.metaGoal ? 'Existing reports stay available. Resume imports from Meta Ads reporting above.' : CONFIRM[confirm].message}</p>
                 <button type="button" className={ACTION + ' mr-5'} onClick={change} disabled={busy}>{CONFIRM[confirm].action}</button>
                 <button type="button" className={ACTION} onClick={() => setConfirm(null)} disabled={busy}>Cancel</button>
             </div> : <div className="mt-1 flex flex-wrap gap-x-5">
@@ -157,8 +196,9 @@ export default function DataSources({ business, sources, sourceToken }) {
             {!!sources.length && <button className={ACTION} onClick={() => router.reload({ only: ['sources'] })}>Refresh sources</button>}
         </div>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-            Create one source per account. Use its token to send daily data, then select the sources when assigning Reporting Analyst or Conversion Manager.
+            Add one source per account. Use a token to send complete daily records from your system. The owner selects sources and agents in Connect your data → Business feeds.
         </p>
+        {!updated && business.metaAds && <MetaAds business={business} bound={sources.find((source) => source.metaGoal && !source.revoked_at)} />}
         {updated ? <Secret source={updated} token={secret.token} dismiss={() => setSecret(null)} /> : <NewSource business={business} />}
         <ul className="mt-6 divide-y divide-stone-200 border-t border-stone-200">
             {sources.map((source) => <Source key={source.uuid} source={source} business={business} disabled={!!updated} />)}

@@ -387,6 +387,9 @@ final class AgentWork
                 $item->status = 'failed';
                 $evidence = ['code' => $result->code];
             } else {
+                if ($item->needs_refresh && isset($item->source_versions['feeds'])) {
+                    throw new WorkUnavailable('feed_changed', 'A business feed changed during this report. Run again to include the latest figures.');
+                }
                 $evidence = $result($item);
                 $hire = AgentHire::forCustomer($item->customer_id)->findOrFail($item->agent_hire_id);
                 if ($item->period_end) {

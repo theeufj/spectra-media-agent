@@ -26,7 +26,9 @@ final readonly class NativeImports
             $performance = $current->kind === 'performance' && isset($settings['platform'], $settings['campaigns'])
                 && $binding === PerformanceImport::binding($settings['platform'], $settings['campaigns']);
             $hubSpot = $current->kind === 'provider' && str_starts_with($binding ?? '', 'hubspot:') && $settings === [];
-            if (! $performance && ! $hubSpot) {
+            $meta = ($settings['platform'] ?? null) === 'meta_ads' && $settings == $current->import_settings
+                && app(MetaAdsImport::class)->current($customer, $current);
+            if (! $performance && ! $hubSpot && ! $meta) {
                 throw ValidationException::withMessages(['source' => 'Complete a native import for this source before scheduling it.']);
             }
             $current->import_settings = $settings;
@@ -57,12 +59,26 @@ final readonly class NativeImports
             });
     }
 
-    private function inUse(AgentSource $source): bool
+    public function inUse(AgentSource $source): bool
     {
-        return $this->catalogue->enabledFor($source->customer_id)
-            && AgentHire::forCustomer($source->customer_id)->where('operator_managed', true)->where('status', 'active')
-                ->where('recurrence', '!=', 'manual')->whereJsonContains('settings->source_ids', $source->uuid)
-                ->whereHas('rules', fn ($query) => $query->where('mode', '!=', 'blocked'))->exists();
+        if (! $this->catalogue->enabledFor($source->customer_id)) {
+            return false;
+        }
+        $hires = AgentHire::forCustomer($source->customer_id)->where('operator_managed', true)->where('status', 'active')
+            ->where('recurrence', '!=', 'manual')->whereJsonContains('settings->source_ids', $source->uuid)
+            ->whereHas('rules', fn ($query) => $query->where('mode', '!=', 'blocked'))->get();
+        $customer = Customer::agentBusinesses()->find($source->customer_id);
+
+        return $hires->contains(function (AgentHire $hire) use ($customer, $source) {
+            // Legacy operator-bound imports have no owner grant. An invited assignment
+            // must still have the exact live business feed permission at refresh time.
+            if (! $hire->usesOwnerSetup() && ! str_starts_with($source->native_binding ?? '', 'meta_ads:')) {
+                return true;
+            }
+
+            return $customer && isset($hire->settings['tool_ids']['business_feeds'])
+                && app(AgentTools::class)->current($hire, $customer);
+        });
     }
 
     public function run(int $businessId, int $sourceId): void
@@ -79,7 +95,9 @@ final readonly class NativeImports
         $settings = $source->import_settings;
         $issue = null;
         try {
-            if ($source->kind === 'performance') {
+            if ($source->kind === 'performance' && str_starts_with($source->native_binding ?? '', 'meta_ads:')) {
+                app(MetaAdsImport::class)->scheduled($source);
+            } elseif ($source->kind === 'performance') {
                 $result = app(PerformanceImport::class)->sync($source, $settings['platform'], $settings['campaigns'], $from, $to);
                 if ($result['missing']) {
                     $issue = 'Missing campaign snapshots on '.implode(', ', $result['missing']).'. Retrying in one hour.';

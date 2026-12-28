@@ -20,7 +20,7 @@ final class AgentInvestigationController extends Controller
             'goal' => ['required', 'string', Rule::in(InvestigationGoals::keys())],
             'objective' => ['nullable', 'string', 'max:240'],
             'request_id' => ['required', 'uuid'],
-            'team' => ['present', 'array', 'list', 'max:7'],
+            'team' => ['present', 'array', 'list', 'max:10'],
             'team.*' => ['string', 'distinct', 'max:60'],
             'share_with_ai' => ['sometimes', 'boolean'],
         ]);

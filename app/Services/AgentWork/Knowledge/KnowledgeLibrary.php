@@ -26,12 +26,12 @@ final readonly class KnowledgeLibrary
 {
     public const CATEGORIES = [
         'profile' => ['Business overview', null],
-        'brand' => ['Brand guidelines', ['ad_creative_producer', 'seo_auditor']],
-        'products' => ['Products and services', ['ad_creative_producer', 'seo_auditor', 'competitor_analyst', 'paid_media_manager']],
-        'audience' => ['Customers and audiences', ['ad_creative_producer', 'paid_media_manager', 'competitor_analyst', 'seo_auditor']],
-        'positioning' => ['Positioning and competitors', ['competitor_analyst', 'ad_creative_producer', 'seo_auditor']],
+        'brand' => ['Brand guidelines', ['ad_creative_producer', 'seo_auditor', 'social_media_manager', 'content_marketing_manager', 'crm_lifecycle_manager']],
+        'products' => ['Products and services', ['ad_creative_producer', 'seo_auditor', 'competitor_analyst', 'paid_media_manager', 'social_media_manager', 'content_marketing_manager', 'crm_lifecycle_manager']],
+        'audience' => ['Customers and audiences', ['ad_creative_producer', 'paid_media_manager', 'competitor_analyst', 'seo_auditor', 'social_media_manager', 'content_marketing_manager', 'crm_lifecycle_manager']],
+        'positioning' => ['Positioning and competitors', ['competitor_analyst', 'ad_creative_producer', 'seo_auditor', 'social_media_manager', 'content_marketing_manager']],
         'policy' => ['Policies and exclusions', null],
-        'measurement' => ['Events and measurement', ['tag_manager', 'conversion_manager', 'reporting_analyst']],
+        'measurement' => ['Events and measurement', ['tag_manager', 'conversion_manager', 'reporting_analyst', 'crm_lifecycle_manager']],
         'targets' => ['Goals and targets', ['reporting_analyst', 'paid_media_manager', 'conversion_manager']],
         'pricing' => ['Approved rates', ['ad_creative_producer', 'paid_media_manager', 'competitor_analyst']],
     ];

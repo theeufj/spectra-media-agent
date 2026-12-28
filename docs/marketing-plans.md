@@ -1,6 +1,6 @@
 # Recurring marketing plans
 
-A verified owner can give the Marketing Manager permission to run specific follow-ups after each weekly investigation. Each invited business has one plan for up to seven agents. **Automatic follow-ups and live campaign pauses are off by default.** Existing plans keep their current behaviour until the owner reviews and activates new permissions.
+A verified owner can give the Marketing Manager permission to run specific follow-ups after each weekly investigation. Each invited business has one plan for up to ten agents. **Automatic follow-ups and live campaign pauses are off by default.** Existing plans keep their current behaviour until the owner reviews and activates new permissions.
 
 ## Start a plan
 
@@ -26,6 +26,9 @@ Only the selected tasks can run. The agent needs a matching recommendation and c
 | Paid Media Manager | Verify delivery, compare recorded spend against the daily target, check coverage and flag missing Google Ads or Microsoft Advertising dates. These checks leave campaigns unchanged. |
 | Competitor Analyst | Compare approved pages, verify messaging gaps and establish which offer and enquiry signals are comparable. |
 | Ad Creative Producer | Check figures, terms, offer wording and calls to action against the approved brief and public page. Prepare a two-headline comparison with a success metric. |
+| CRM & Lifecycle Manager | Recheck open deals with no owner or next activity in HubSpot. Keep the results in the workspace without contacting leads. |
+| Social Media Manager | Check suggested dates for conflicts with approved Content Studio slots. Flag any blocked phrases or missing required wording. |
+| Content Marketing Manager | Check title and excerpt length, required and blocked phrases, and whether the source page showed a contact path. |
 
 For example, with a limit of two, the manager can assign an approved tag check and a funnel recheck after a drop in enquiries. A third eligible recommendation stays available for owner review. The limit counts automatic follow-ups only. It excludes the original reports, manual selections, private social drafts and the separate Google Ads check.
 

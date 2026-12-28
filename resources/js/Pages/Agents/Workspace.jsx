@@ -20,7 +20,8 @@ import MarketingManager from './MarketingManager';
 const ICONS = {
     seo_auditor: MagnifyingGlassIcon, paid_media_manager: ArrowTrendingUpIcon, tag_manager: TagIcon,
     conversion_manager: CheckCircleIcon, reporting_analyst: ChartBarIcon, competitor_analyst: ScaleIcon,
-    ad_creative_producer: PaintBrushIcon,
+    ad_creative_producer: PaintBrushIcon, crm_lifecycle_manager: UserPlusIcon,
+    social_media_manager: CalendarDaysIcon, content_marketing_manager: BookOpenIcon,
 };
 const BUTTON = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-stone-50 disabled:opacity-50';
 const PRIMARY = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-brand-dark px-4 py-2 text-sm font-semibold text-white hover:bg-brand-darker disabled:opacity-50';
@@ -32,8 +33,8 @@ const periodHint = { daily: 'an earlier day', weekly: 'an earlier Sunday', month
 const version = (item) => [item.period, item.revision ? 'Version ' + item.revision : ''].filter(Boolean).join(' · ');
 const timestamp = (value, timezone, timeStyle = 'short') => value ? new Date(value).toLocaleString('en-AU', { timeZone: timezone || 'UTC', dateStyle: 'medium', timeStyle }) : '';
 const activityTime = (item) => (item.report && item.finished) || item.requested;
-const TITLES = { publish_tag: 'Live GTM change', audit: 'SEO audit', recheck: 'SEO recheck', inspect: 'Tag check', report: 'Performance report', draft: 'Ad draft', compare: 'Competitor comparison', review: 'Budget review', reconcile: 'Conversion check' };
-const RUN = { audit: 'Run audit', recheck: 'Recheck page', inspect: 'Check tags', report: 'Create report', draft: 'Draft ads', compare: 'Compare pages', review: 'Review spend', reconcile: 'Check conversions' };
+const TITLES = { publish_tag: 'Live GTM change', audit: 'SEO audit', recheck: 'SEO recheck', inspect: 'Tag check', report: 'Performance report', draft: 'Ad draft', compare: 'Competitor comparison', review: 'Budget review', reconcile: 'Conversion check', review_pipeline: 'Pipeline review', plan_social: 'Social calendar', plan_content: 'Editorial brief' };
+const RUN = { audit: 'Run audit', recheck: 'Recheck page', inspect: 'Check tags', report: 'Create report', draft: 'Draft ads', compare: 'Compare pages', review: 'Review spend', reconcile: 'Check conversions', review_pipeline: 'Review pipeline', plan_social: 'Draft social posts', plan_content: 'Create editorial brief' };
 
 function ProgressUpdates({ frequency, withManager }) {
     usePoll(frequency, { only: ['hires', 'enabled', 'canApprove', ...(withManager ? ['manager'] : [])] });
@@ -273,7 +274,7 @@ function Request({ item, timezone, canApprove, busy, post, inspecting }) {
     </div>;
 }
 
-function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, requestedWork, sources, ownerWorkspaceUrl, onConnect, investigations, onInvestigation }) {
+function AgentDetails({ business, hire, contentUrl, studioUrl, wordpressUrl, operator, canApprove, enabled, onEdit, requestedWork, sources, ownerWorkspaceUrl, onConnect, investigations, onInvestigation }) {
     const [selected, select] = useState(requestedWork);
     const reportRef = useRef(null);
     const activityRef = useRef(null);
@@ -386,6 +387,19 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
             </ChangeReview>}
             {report && <Report item={report} timezone={hire.timezone} owner={!operator && canApprove}
                 reportRef={reportRef} onBack={() => reveal(activityRef.current)}>
+                {!operator && enabled && canApprove && hire.status === 'active' && report === current && !report.outdated && <>
+                    {hire.role === 'social_media_manager' && contentUrl && <Link className={BUTTON + ' mt-4'} href={contentUrl} data={{ draft: report.uuid }}>
+                        <CalendarDaysIcon className="h-4 w-4" />Review captions in Content Studio
+                    </Link>}
+                    {hire.role === 'content_marketing_manager' && studioUrl && <Link className={BUTTON + ' mt-4 mr-2'} href={studioUrl} data={{ draft: report.uuid }}>
+                        <PaintBrushIcon className="h-4 w-4" />Open image brief in Creative Studio
+                    </Link>}
+                    {hire.role === 'content_marketing_manager' && (wordpressUrl
+                        ? <Link className={BUTTON + ' mt-4'} href={wordpressUrl} data={{ draft: report.uuid }}>
+                            <BookOpenIcon className="h-4 w-4" />Review WordPress title and excerpt
+                        </Link>
+                        : <p className="mt-3 text-sm text-slate-600">You can copy these drafts into your editor. WordPress previews require an active SEO Auditor and a verified page connection.</p>)}
+                </>}
                 <RelatedInvestigations investigations={investigations} hire={hire} item={report} timezone={business.timezone} onOpen={onInvestigation} />
             </Report>}
             {!current && !awaitingOwner && <p className="rounded-xl border border-dashed border-stone-300 p-6 text-sm leading-6 text-slate-600">
@@ -416,16 +430,21 @@ function AgentDetails({ business, hire, operator, canApprove, enabled, onEdit, r
     );
 }
 
-export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], teamMembers, sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, creativeReviewsUrl, pendingCreativeReviews = 0, knowledgeUrl, contentUrl, executionUrl, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
-    const { flash = {}, errors = {} } = usePage().props;
+export default function Workspace({ business, operator, roles = [], hires, enabled, canApprove, canInvite, invitations = [], contacts = [], teamMembers, sources = [], sourceToken, requestedWork, tools, choices, googleGroupAvailable, studioUrl, creativeReviewsUrl, pendingCreativeReviews = 0, knowledgeUrl, contentUrl, executionUrl, wordpressAvailable, connectionsUrl, weeklyReviewUrl, ownerWorkspaceUrl, ownerReviews, manager }) {
+    const { flash = {}, errors = {}, businessFeeds } = usePage().props;
     const showTools = !operator && enabled && canApprove && Array.isArray(tools);
     const [view, setView] = useState(() => {
         if (operator && enabled && sourceToken) return 'sources';
         if (business.website && !choices && !Object.keys(errors).length && hires.some(hire => window.location.hash === '#hire-' + hire.uuid)) return 'work';
-        if (showTools && (!business.website || choices || !tools.some((tool) => tool.current)
+        if (!showTools) return 'work';
+        const hasInput = tools.some((tool) => tool.current) || hires.some((hire) => hire.status === 'active' && (
+            (hire.ownerSetup && ['seo_auditor', 'tag_manager', 'social_media_manager', 'content_marketing_manager'].includes(hire.role))
+            || businessFeeds?.agents?.some((agent) => agent.uuid === hire.uuid && agent.shared)
+        ));
+        if (!business.website || choices || !hasInput
             || !hires.some((hire) => hire.status === 'active') || hires.some((hire) => hire.status === 'pending')
             || errors.google_access || errors.hubspot_access || errors.ads_access || errors.recipientIds || errors.connection || errors.insights
-            || errors.resources || errors.tools || errors.account || errors.selection)) return 'tools';
+            || errors.feeds || errors.agents || errors.resources || errors.tools || errors.account || errors.selection) return 'tools';
         return 'work';
     });
     const [chosen, setChosen] = useState(() => hires.find((hire) =>
@@ -516,7 +535,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     </Link>}
                 </div>}
                 {operator && <div className="flex flex-wrap gap-2">
-                    {enabled && (sources.length > 0 || active.some((hire) => !hire.ownerSetup)) && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
+                    {enabled && <button className={BUTTON} onClick={() => setView('sources')}><CircleStackIcon className="h-4 w-4" /> Data sources</button>}
                     {canInvite && <button className={BUTTON} onClick={() => setView('access')}><UserPlusIcon className="h-4 w-4" /> Business access</button>}
                     {enabled && !!available.length && !showRoles && <button className={PRIMARY} onClick={() => setView('add')}><PlusIcon className="h-4 w-4" /> Assign agent</button>}
                 </div>}
@@ -567,6 +586,7 @@ export default function Workspace({ business, operator, roles = [], hires, enabl
                     {view === 'access' && operator && canInvite && <Access business={business} teamMembers={teamMembers} invitations={invitations} contacts={contacts} enabled={enabled} />}
                     {!showRoles && showingWork && (selected ? <AgentDetails key={selected.uuid} hire={selected} business={business}
                         enabled={enabled} operator={operator} canApprove={canApprove} requestedWork={managerTask ? managerTask.work_uuid : requestedWork}
+                        contentUrl={contentUrl} studioUrl={studioUrl} wordpressUrl={wordpressAvailable ? executionUrl : null}
                         sources={sources} onEdit={() => edit(selected.role)} ownerWorkspaceUrl={ownerWorkspaceUrl}
                         investigations={managerTask ? [] : investigations} onInvestigation={openManager}
                         onConnect={showTools ? () => setView('tools') : null} /> :

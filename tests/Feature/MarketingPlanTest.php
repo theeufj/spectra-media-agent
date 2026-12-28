@@ -33,6 +33,11 @@ final class MarketingPlanTest extends TestCase
 {
     use DatabaseTransactions;
 
+    private const ORIGINAL_TEAM = [
+        'seo_auditor', 'tag_manager', 'conversion_manager', 'reporting_analyst',
+        'paid_media_manager', 'competitor_analyst', 'ad_creative_producer',
+    ];
+
     private Customer $business;
 
     private User $owner;
@@ -49,7 +54,7 @@ final class MarketingPlanTest extends TestCase
         config(['agent_work.enabled' => true, 'services.google.credentials_path' => null, 'services.openrouter.api_key' => null, 'services.xai.api_key' => null]);
         Mail::fake();
         $this->owner = User::factory()->create();
-        $this->business = app(WorkspaceInvitations::class)->create($this->owner->email, array_keys(config('agent_work.roles')));
+        $this->business = app(WorkspaceInvitations::class)->create($this->owner->email, self::ORIGINAL_TEAM);
         $this->business->users()->attach($this->owner, ['role' => 'owner']);
         $this->actingAs($this->owner)->post(route('agents.setup', $this->business), [
             'website' => '1.1.1.1/shop', 'timezone' => 'Australia/Sydney',

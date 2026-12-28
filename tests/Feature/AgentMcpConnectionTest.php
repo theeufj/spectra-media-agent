@@ -149,8 +149,8 @@ final class AgentMcpConnectionTest extends TestCase
             $this->assertFalse($tool['annotations']['destructiveHint']);
         }
         $url = route('agents.connections.test', [$this->business, AgentConnection::sole()]);
-        $this->getJson($url)->assertOk()->assertJsonPath('revision', 0)->assertJsonCount(7, 'agents');
-        $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+        $this->getJson($url)->assertOk()->assertJsonPath('revision', 0)->assertJsonCount(10, 'agents');
+        $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(10, 'result.structuredContent.agents');
         $this->getJson($url)->assertOk()->assertJsonPath('revision', 1);
     }
 
@@ -340,7 +340,7 @@ final class AgentMcpConnectionTest extends TestCase
             $this->get('/mcp/authorize?'.http_build_query(['redirect_uri' => 'https://other.example.org/login'] + $this->params()))
                 ->assertBadRequest();
             $token = $this->exchange($this->code())->assertOk()->json('access_token');
-            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(10, 'result.structuredContent.agents');
             $this->get(route('agents.connections.index', $this->business))
                 ->assertInertia(fn (Assert $page) => $page->where('connections.0.client', $recipient));
         }
@@ -358,7 +358,7 @@ final class AgentMcpConnectionTest extends TestCase
             $this->callback = $uri;
             $this->recipient = $recipient;
             $token = $this->exchange($this->code())->assertOk()->json('access_token');
-            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(7, 'result.structuredContent.agents');
+            $this->tool($token, 'list_agents')->assertOk()->assertJsonCount(10, 'result.structuredContent.agents');
         }
     }
 
@@ -470,7 +470,7 @@ final class AgentMcpConnectionTest extends TestCase
         $this->tool($single, 'search_business_knowledge')->assertJsonPath('error.code', -32602);
         $hires->last()->forceFill(['status' => 'cancelled'])->save();
         $this->tool($single, 'list_agents')->assertJsonCount(0, 'result.structuredContent.agents');
-        $this->assertDatabaseCount('agent_work_items', 7);
+        $this->assertDatabaseCount('agent_work_items', 10);
         Queue::assertNothingPushed();
         Http::assertNothingSent();
     }
@@ -488,7 +488,7 @@ final class AgentMcpConnectionTest extends TestCase
         $grant = AgentConnection::forCustomer($this->business)->sole();
         $this->get(route('agents.connections.index', $this->business))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('Agents/Connections')->where('endpoint', url('/mcp'))
-                ->has('connections', 1)->has('connections.0.agents', 7)->where('connections.0.uuid', $grant->uuid)
+                ->has('connections', 1)->has('connections.0.agents', 10)->where('connections.0.uuid', $grant->uuid)
                 ->whereNot('connections.0.last_used_at', null)->missing('connections.0.client_id'));
         $this->delete(route('agents.connections.destroy', [$other, $grant]))->assertNotFound();
         $this->delete(route('agents.connections.destroy', [$this->business, $grant]))->assertRedirect();

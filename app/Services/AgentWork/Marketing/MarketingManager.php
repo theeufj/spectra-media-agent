@@ -124,7 +124,7 @@ final readonly class MarketingManager
             if (! $grant && $this->goals->preview($goal, $roster)['team'] !== $input['team']) {
                 throw ValidationException::withMessages(['team' => 'Assignments or access changed. Review the team and try again.']);
             }
-            $delegations = $this->gather($owner, $business, $roles, $roster, $requestId, $grant !== null);
+            $delegations = $this->gather($owner, $business, InvestigationGoals::teamRoles($goal, $roster), $roster, $requestId, $grant !== null);
             if (! array_filter(array_column($delegations, 'work_uuid'))) {
                 throw ValidationException::withMessages(['investigation' => 'No specialist is ready. Check the assignments and connected sources.']);
             }

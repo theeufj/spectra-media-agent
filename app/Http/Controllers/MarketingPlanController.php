@@ -39,7 +39,7 @@ final class MarketingPlanController extends Controller
             'budget' => ['nullable', 'regex:/^\d{1,8}(?:\.\d{1,2})?$/D'],
             'weekday' => ['required', 'integer', 'between:1,7'],
             'hour' => ['required', 'integer', 'between:0,23'],
-            'team' => ['required', 'list', 'min:1', 'max:7'],
+            'team' => ['required', 'list', 'min:1', 'max:10'],
             'team.*' => ['required', 'string', 'distinct:strict', 'max:60'],
             'promotions' => ['sometimes', 'array', 'list', 'max:12'],
             'promotions.*' => ['array:date,title'],
