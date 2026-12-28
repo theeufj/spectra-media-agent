@@ -16,6 +16,23 @@ use Illuminate\Support\Str;
 
 final class SeoAuditor implements RunnableAgent
 {
+    private const PAGE_CHECKS = [
+        'indexing_restriction' => 'Indexing restriction found',
+        'page_title' => 'Page title',
+        'search_description' => 'Search description',
+        'canonical' => 'Canonical URL',
+        'mobile_viewport' => 'Mobile viewport',
+        'main_heading' => 'Main heading',
+        'heading_order' => 'Heading order',
+        'image_descriptions' => 'Image descriptions',
+        'internal_navigation' => 'Internal navigation',
+        'https' => 'HTTPS',
+        'page_depth' => 'Page depth',
+        'topic_clarity' => 'Topic clarity',
+        'social_preview' => 'Social preview',
+        'structured_data' => 'Structured data',
+    ];
+
     public function actions(): array
     {
         return ['audit', 'recheck'];
@@ -46,8 +63,11 @@ final class SeoAuditor implements RunnableAgent
         $last = collect($previous['metrics'] ?? [])->firstWhere('label', 'Page score');
         $summary = $last ? "The page score was {$last['value']} on the previous check and is now {$score}." : "This page scored {$score} on the source checks.";
         if ($last) {
-            $prior = array_column($previous['findings'] ?? [], 'title');
-            $current = array_column($findings, 'title');
+            // Stored reports also contain connection and knowledge findings. Only
+            // page checks performed in this audit can establish a change here.
+            $checked = array_intersect_key(self::PAGE_CHECKS, array_flip($assessment['checks']));
+            $prior = array_intersect(array_column($previous['findings'] ?? [], 'title'), $checked);
+            $current = array_intersect(array_column($findings, 'title'), $checked);
             $removed = array_diff($prior, $current);
             $added = array_diff($current, $prior);
             if ($removed) {
@@ -101,7 +121,7 @@ final class SeoAuditor implements RunnableAgent
         if (SeoIndexability::restricted($page, $document)) {
             $findings[] = [
                 'code' => 'indexing_restriction',
-                'title' => 'Indexing restriction found', 'severity' => 'critical',
+                'title' => self::PAGE_CHECKS['indexing_restriction'], 'severity' => 'critical',
                 'detail' => 'A response header or robots meta tag asks crawlers to exclude this page.',
                 'recommendation' => 'If this page should appear in search, remove the exclusion and check the published page again.',
             ];
@@ -110,7 +130,7 @@ final class SeoAuditor implements RunnableAgent
         $titleCount = $monitored ? $document->filter('head > title')->count() : 1;
         if ($titleCount !== 1) {
             $findings[] = [
-                'code' => 'page_title', 'title' => 'Page title', 'severity' => $titleCount ? 'warning' : 'critical',
+                'code' => 'page_title', 'title' => self::PAGE_CHECKS['page_title'], 'severity' => $titleCount ? 'warning' : 'critical',
                 'detail' => $titleCount ? 'The page head contains more than one title.' : 'Missing page title tag',
                 'recommendation' => 'Add one distinctive title to the page head describing the service and business.',
             ];
@@ -129,17 +149,12 @@ final class SeoAuditor implements RunnableAgent
         }
         if (! $details['schema']['has_schema']) {
             $findings[] = [
-                'code' => 'structured_data', 'title' => 'Structured data', 'severity' => 'info',
+                'code' => 'structured_data', 'title' => self::PAGE_CHECKS['structured_data'], 'severity' => 'info',
                 'detail' => 'No JSON-LD type was found in the page source.',
                 'recommendation' => 'Where applicable, add structured data matching the visible business, service or product details.',
             ];
         }
 
-        $checks = [
-            'indexing_restriction', 'page_title', 'search_description', 'canonical', 'mobile_viewport',
-            'main_heading', 'heading_order', 'image_descriptions', 'internal_navigation', 'https',
-            'page_depth', 'topic_clarity', 'social_preview', 'structured_data',
-        ];
         if ($monitored && ($canonical = SeoIndexability::canonicalIssue($page, $document))) {
             $findings[] = $canonical;
         }
@@ -154,7 +169,7 @@ final class SeoAuditor implements RunnableAgent
             'headings' => $details['headings']['h1_count'],
             'missing_alt' => $details['images']['missing_alt_count'],
             'issues' => array_merge($findings, $signals['issues']),
-            'checks' => array_merge($checks, $signals['checks']),
+            'checks' => array_merge(array_keys(self::PAGE_CHECKS), $signals['checks']),
             'indexing' => $signals['indexing'],
             'clicks' => $signals['clicks'],
             'impressions' => $signals['impressions'],
@@ -165,27 +180,28 @@ final class SeoAuditor implements RunnableAgent
     {
         $meta = $details['meta'];
         $message = $issue['message'];
-        [$code, $title, $recommendation] = match ($issue['category']) {
+        [$code, $recommendation] = match ($issue['category']) {
             'meta' => match (true) {
-                str_contains($message, 'canonical') => ['canonical', 'Canonical URL', 'Declare the preferred public URL in one canonical link in the page head.'],
-                str_contains($message, 'description') => ['search_description', 'Search description', 'Write a concise description of the offer and how to take the next step.'],
-                default => ['page_title', 'Page title', 'Write a distinctive page title that names the service and business in roughly 30–60 characters.'],
+                str_contains($message, 'canonical') => ['canonical', 'Declare the preferred public URL in one canonical link in the page head.'],
+                str_contains($message, 'description') => ['search_description', 'Write a concise description of the offer and how to take the next step.'],
+                default => ['page_title', 'Write a distinctive page title that names the service and business in roughly 30–60 characters.'],
             },
-            'mobile' => ['mobile_viewport', 'Mobile viewport', 'Include a viewport declaration with width=device-width and initial-scale=1.'],
+            'mobile' => ['mobile_viewport', 'Include a viewport declaration with width=device-width and initial-scale=1.'],
             'headings' => str_contains($message, 'hierarchy')
-                ? ['heading_order', 'Heading order', 'Use H2 for sections under the main heading, then H3 for subsections.']
-                : ['main_heading', 'Main heading', 'Use one clear H1 that describes what visitors can do here.'],
-            'images' => ['image_descriptions', 'Image descriptions', 'Describe informative images and use an empty alt attribute for decorative images.'],
-            'links' => ['internal_navigation', 'Internal navigation', 'Link to relevant services or the next step using descriptive anchor text.'],
-            'security' => ['https', 'HTTPS', 'Serve this page over HTTPS and update links to use the secure address.'],
+                ? ['heading_order', 'Use H2 for sections under the main heading, then H3 for subsections.']
+                : ['main_heading', 'Use one clear H1 that describes what visitors can do here.'],
+            'images' => ['image_descriptions', 'Describe informative images and use an empty alt attribute for decorative images.'],
+            'links' => ['internal_navigation', 'Link to relevant services or the next step using descriptive anchor text.'],
+            'security' => ['https', 'Serve this page over HTTPS and update links to use the secure address.'],
             'content' => str_contains($message, 'Thin content')
-                ? ['page_depth', 'Page depth', 'Check that the page answers practical questions about the offer, eligibility and next steps.']
-                : ['topic_clarity', 'Topic clarity', 'Name the main service naturally in the title, heading and opening text.'],
-            default => ['social_preview', 'Social preview', 'Add accurate Open Graph title, description and image tags for link previews.'],
+                ? ['page_depth', 'Check that the page answers practical questions about the offer, eligibility and next steps.']
+                : ['topic_clarity', 'Name the main service naturally in the title, heading and opening text.'],
+            default => ['social_preview', 'Add accurate Open Graph title, description and image tags for link previews.'],
         };
-        $detail = match ($title) {
-            'Page title' => ! $monitored && $meta['title'] ? $message.'. Current title is “'.Str::limit($meta['title'], 100).'”.' : $message,
-            'Page depth' => "The source contains {$details['content']['word_count']} words of three or more letters.",
+        $title = self::PAGE_CHECKS[$code];
+        $detail = match ($code) {
+            'page_title' => ! $monitored && $meta['title'] ? $message.'. Current title is “'.Str::limit($meta['title'], 100).'”.' : $message,
+            'page_depth' => "The source contains {$details['content']['word_count']} words of three or more letters.",
             default => $message,
         };
 
