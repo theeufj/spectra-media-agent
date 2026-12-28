@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\MarketingDestination;
 use App\Models\StudioAsset;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\EditorialDrafts;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\MarketingActions;
@@ -36,10 +37,10 @@ final class ContentStudioController extends Controller
         }
     }
 
-    public function index(Request $request, Customer $customer, Destinations $destinations, StudioContext $copy, PublishingAccess $access): Response
+    public function index(Request $request, Customer $customer, Destinations $destinations, StudioContext $copy, PublishingAccess $access, EditorialDrafts $drafts): Response
     {
         $this->owner($request, $customer);
-        $query = $request->validate(['month' => ['sometimes', 'date_format:Y-m', 'regex:/^(19|20|21)[0-9]{2}-[01][0-9]$/D'], 'focus' => 'nullable|uuid']);
+        $query = $request->validate(['month' => ['sometimes', 'date_format:Y-m', 'regex:/^(19|20|21)[0-9]{2}-[01][0-9]$/D'], 'focus' => 'nullable|uuid', 'draft' => 'nullable|uuid']);
         $zone = $customer->timezone ?: 'UTC';
         $today = CarbonImmutable::now($zone);
         $month = $query['month'] ?? $today->format('Y-m');
@@ -76,6 +77,8 @@ final class ContentStudioController extends Controller
             'month' => $month, 'focus' => $query['focus'] ?? null, 'channels' => $channels,
             'indexUrl' => $base, 'workspaceUrl' => route('agents.workspace', $customer),
             'studioUrl' => $hire ? route('agents.studio.index', $customer) : null,
+            'showSocialDrafts' => isset($query['draft']),
+            'socialDrafts' => fn () => $drafts->captions($customer, $query['draft'] ?? null),
             'copy' => fn () => $hire ? array_intersect_key($copy->copy($customer, $hire), ['headlines' => true, 'descriptions' => true]) : [],
             'assets' => fn () => $hire ? StudioAsset::forCustomer($customer)->where('agent_hire_id', $hire->id)
                 ->where('status', 'ready')->whereNotNull('approved_at')->orderByDesc('favourite')->latest('id')->get()

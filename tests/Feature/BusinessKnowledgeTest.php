@@ -55,10 +55,10 @@ class BusinessKnowledgeTest extends TestCase
         ]);
     }
 
-    public function test_all_seven_hires_can_receive_the_same_note_but_prioritise_their_own_work(): void
+    public function test_all_ten_hires_can_receive_the_same_note_but_prioritise_their_own_work(): void
     {
         $hires = $this->business->agentHires;
-        $this->assertCount(7, $hires);
+        $this->assertCount(10, $hires);
         $grants = ['roles' => $hires->pluck('role')->all(), 'hire_ids' => $hires->modelKeys()];
         foreach (['brand', 'measurement', 'policy', 'targets', 'products'] as $category) {
             $this->source($grants + ['category' => $category, 'details' => ['body' => str_pad($category, 1000, '-')]]);

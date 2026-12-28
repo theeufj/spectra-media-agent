@@ -7,6 +7,8 @@ use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Models\User;
+use App\Services\AgentWork\Connectors\BusinessFeeds;
+use App\Services\AgentWork\Connectors\ConnectorRegistry;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -15,23 +17,6 @@ use Illuminate\Validation\ValidationException;
 /** Credentials never live on a hire, the customer, or in a job payload. */
 final class AgentTools
 {
-    private const LIVE = ['ga4', 'search_console', 'gtm', 'clarity', 'hubspot', 'google_ads', 'microsoft_ads'];
-
-    private const TOOLS = [
-        'ga4' => ['Google Analytics', 'Read sessions, users and key events for one GA4 property.', ['seo_auditor', 'tag_manager', 'conversion_manager', 'reporting_analyst', 'paid_media_manager']],
-        'search_console' => ['Google Search Console', 'See clicks, impressions and search position for one site.', ['seo_auditor']],
-        'gtm' => ['Google Tag Manager', 'Inspect the published tags and triggers in one container.', ['tag_manager', 'conversion_manager']],
-        'clarity' => ['Microsoft Clarity', 'Read aggregate session counts from the past 72 hours.', ['conversion_manager']],
-        'google_ads' => ['Google Ads', 'Read daily spend, clicks and conversions from one ad account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
-        'microsoft_ads' => ['Microsoft Advertising', 'Read daily spend, clicks and conversions from one ad account.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
-        'performance' => ['Ad performance export', 'Share a daily report if you prefer to upload your figures.', ['reporting_analyst', 'paid_media_manager', 'ad_creative_producer']],
-        'hubspot' => ['HubSpot', 'Count closed-won deals without exporting contact details.', ['conversion_manager', 'reporting_analyst']],
-        'events' => ['Bookings or CRM export', 'Compare anonymous booking or sale references with website events.', ['conversion_manager']],
-        'competitor' => ['Competitor website', 'Choose a public page to compare with your site.', ['competitor_analyst']],
-        'brief' => ['Creative brief', 'Describe your offer, brand and audience for the first draft.', ['ad_creative_producer']],
-        'budget' => ['Daily budget', 'Set the daily target for spend checks in the same currency as your ad account.', ['paid_media_manager']],
-    ];
-
     public function __construct(private AgentCatalogue $catalogue) {}
 
     public function requireOwner(User $user, Customer $customer): void
@@ -50,14 +35,14 @@ final class AgentTools
 
     public function reviewSharing(User $user, Customer $customer, string $tool, array $permissions, bool $confirmRecipients = false): array
     {
-        $expanded = filter_var($permissions['insights'] ?? false, FILTER_VALIDATE_BOOLEAN) && in_array($tool, self::LIVE, true);
+        $expanded = filter_var($permissions['insights'] ?? false, FILTER_VALIDATE_BOOLEAN) && in_array($tool, ConnectorRegistry::LIVE, true);
         // An explicit empty list saves a business connection. Never infer this
         // intent from a missing field or let it include a later assignment.
         $unshared = ! $expanded && ($permissions['recipientIds'] ?? null) === [];
         $this->requireTool($user, $customer, $tool, $expanded, $unshared);
         $input = Validator::make($permissions, [
-            'insights' => in_array($tool, self::LIVE, true) ? 'sometimes|boolean' : 'prohibited',
-            'insightIds' => $expanded ? 'required|array|list|max:7' : 'prohibited',
+            'insights' => in_array($tool, ConnectorRegistry::LIVE, true) ? 'sometimes|boolean' : 'prohibited',
+            'insightIds' => $expanded ? 'required|array|list|max:10' : 'prohibited',
             'insightIds.*' => 'uuid|distinct',
             'funnel' => $expanded && $tool === 'ga4' ? 'nullable|string|in:lead,shop,signup' : 'prohibited',
             'write' => 'prohibited',
@@ -81,11 +66,11 @@ final class AgentTools
     {
         $this->requireOwner($user, $customer);
         if ($unshared) {
-            abort_unless(! $expanded && $customer->website && in_array($tool, self::LIVE, true), 404);
+            abort_unless(! $expanded && $customer->website && in_array($tool, ConnectorRegistry::LIVE, true), 404);
 
             return;
         }
-        abort_unless(isset(self::TOOLS[$tool]) && $this->assignments($customer, $tool, $expanded)->exists(), 404);
+        abort_unless(isset(ConnectorRegistry::TOOLS[$tool]) && $this->assignments($customer, $tool, $expanded)->exists(), 404);
     }
 
     public function assignmentIds(Customer $customer, string $tool, bool $expanded = false): array
@@ -109,7 +94,7 @@ final class AgentTools
     private function validatedRecipients(array $permissions, Customer $customer, string $tool): array
     {
         $input = Validator::make($permissions, [
-            'recipientIds' => 'present|array|list|max:7',
+            'recipientIds' => 'present|array|list|max:10',
             'recipientIds.*' => 'uuid|distinct',
         ], ['recipientIds.present' => 'Reload the workspace and review which agents will have access.'])->validate();
         $this->checkRecipients($customer, $tool, $input['recipientIds']);
@@ -134,9 +119,9 @@ final class AgentTools
     {
         $hires = $this->invitedHires($customer);
 
-        return $expanded && in_array($tool, self::LIVE, true)
+        return $expanded && in_array($tool, ConnectorRegistry::LIVE, true)
             ? $hires
-            : $hires->whereIn('role', self::TOOLS[$tool][2]);
+            : $hires->whereIn('role', ConnectorRegistry::TOOLS[$tool][2]);
     }
 
     public function checklist(Customer $customer, ?User $viewer = null): array
@@ -146,10 +131,10 @@ final class AgentTools
         $assigned = $hires->concat($customer->agentHires()->where('status', 'paused')
             ->where('operator_managed', true)->where('settings->invited', true)->get());
         $tools = $extra = [];
-        foreach (self::TOOLS as $key => [$name, $reason, $roles]) {
+        foreach (ConnectorRegistry::TOOLS as $key => [$name, $reason, $roles]) {
             $matching = $hires->whereIn('role', $roles);
             $grant = $grants->get($key);
-            $live = in_array($key, self::LIVE, true);
+            $live = in_array($key, ConnectorRegistry::LIVE, true);
             if ($matching->isEmpty() && ! $grant && (! $live || ! $customer->website)) {
                 continue;
             }
@@ -165,6 +150,7 @@ final class AgentTools
                     'campaignReview' => DirectAdAccess::canReviewCampaigns($reviewer, $grant),
                 ] : []),
                 ...($live ? [
+                    'health' => ConnectorRegistry::status($grant),
                     'connected' => $connected,
                     'connection' => $connected && $viewer?->id === $grant->user_id ? $this->connectionKey($grant) : null,
                     'hasRecipients' => $shared->isNotEmpty(),
@@ -233,6 +219,7 @@ final class AgentTools
             'google_ads' => $grant->resource_id === self::managedAccount($business),
             'microsoft_ads' => $grant->resource_id === self::managedMicrosoftAccount($business),
             'hubspot' => HubSpotAccess::currentClient($grant),
+            ConnectorRegistry::FEEDS => BusinessFeeds::valid($business, $grant),
             default => true,
         };
     }
@@ -251,7 +238,7 @@ final class AgentTools
     /** Reuse the original owner's connection only for the recipients they just confirmed. */
     public function authorizeConnection(Request $request, Customer $customer, string $tool): void
     {
-        abort_unless(in_array($tool, self::LIVE, true), 404);
+        abort_unless(in_array($tool, ConnectorRegistry::LIVE, true), 404);
         $user = $request->user();
         $this->requireOwner($user, $customer);
         $input = $request->validate([
@@ -329,7 +316,7 @@ final class AgentTools
     private function saveGrant(User $user, Customer $business, string $tool, string $resourceId, string $name, #[\SensitiveParameter] array $credentials,
         ?array $expectedIds, ?int $expectedGrantId, ?int $googleAuthorizationId): array
     {
-        $expanded = ($credentials['insights'] ?? false) === true && in_array($tool, self::LIVE, true);
+        $expanded = ($credentials['insights'] ?? false) === true && in_array($tool, ConnectorRegistry::LIVE, true);
         $this->requireTool($user, $business, $tool, $expanded, ($credentials['recipientIds'] ?? null) === []);
         // Derive both the consent check and the stored IDs from one snapshot.
         // A concurrent resume must never turn an empty approval into a grant.
@@ -416,8 +403,10 @@ final class AgentTools
             return [];
         }
         foreach (AgentToolGrant::forCustomer($business)->whereJsonContains('hire_ids', $hire->id)->get() as $grant) {
-            $expanded = in_array($grant->tool, self::LIVE, true) && ($grant->credentials['insights'] ?? false) === true;
-            if (($expanded || in_array($hire->role, self::TOOLS[$grant->tool][2] ?? [], true)) && $this->validOwner($grant, $business)
+            $expanded = in_array($grant->tool, ConnectorRegistry::LIVE, true) && ($grant->credentials['insights'] ?? false) === true;
+            $roles = $grant->tool === ConnectorRegistry::FEEDS
+                ? ConnectorRegistry::FEED_ROLES : (ConnectorRegistry::TOOLS[$grant->tool][2] ?? []);
+            if (($expanded || in_array($hire->role, $roles, true)) && $this->validOwner($grant, $business)
                 && self::matchesResource($grant, $business)) {
                 $result[$grant->tool] = $grant;
             }
@@ -435,7 +424,8 @@ final class AgentTools
         }
         $grants = $this->forHire($hire, $business);
 
-        return $hire->settings['tool_ids'] == array_map(fn ($grant) => $grant->id, $grants)
+        return ($hire->settings['source_ids'] ?? []) === ($grants[ConnectorRegistry::FEEDS]->credentials['source_uuids'] ?? [])
+            && $hire->settings['tool_ids'] == array_map(fn ($grant) => $grant->id, $grants)
             && (! $checkClients || array_all($grants, GoogleToolReader::currentClient(...)));
     }
 
@@ -447,9 +437,13 @@ final class AgentTools
     {
         $connectedAds = isset($toolIds['google_ads']) || isset($toolIds['microsoft_ads']);
         $ads = $connectedAds || isset($toolIds['performance']);
+        if (isset($toolIds[ConnectorRegistry::FEEDS]) && in_array($role, ConnectorRegistry::FEED_ROLES, true)) {
+            return true;
+        }
 
         return match ($role) {
-            'seo_auditor', 'tag_manager' => true,
+            'seo_auditor', 'tag_manager', 'social_media_manager', 'content_marketing_manager' => true,
+            'crm_lifecycle_manager' => isset($toolIds['hubspot']),
             'conversion_manager' => $connectedAds || isset($toolIds['ga4']) || isset($toolIds['events']) || isset($toolIds['hubspot']) || isset($toolIds['clarity']),
             'reporting_analyst' => $ads || isset($toolIds['clarity']) || isset($toolIds['ga4']) || isset($toolIds['hubspot']),
             'paid_media_manager' => $connectedAds || ($ads && isset($toolIds['budget'])),
@@ -476,13 +470,17 @@ final class AgentTools
                 'tool_ids' => array_map(fn ($grant) => $grant->id, $grants)];
             $connectedAds = isset($grants['google_ads']) || isset($grants['microsoft_ads']);
             $ready = self::readyFor($hire->role, $settings['tool_ids']);
+            if (isset($grants[ConnectorRegistry::FEEDS])) {
+                $settings['source_ids'] = $grants[ConnectorRegistry::FEEDS]->credentials['source_uuids'];
+            }
             if (isset($grants['competitor'])) {
                 $settings['competitor_url'] = $grants['competitor']->resource_id;
             }
             if ($hire->settings == $settings) {
                 continue;
             }
-            $weekly = match ($hire->role) {
+            $weekly = isset($grants[ConnectorRegistry::FEEDS]) || match ($hire->role) {
+                'crm_lifecycle_manager', 'social_media_manager', 'content_marketing_manager' => true,
                 'seo_auditor', 'tag_manager', 'competitor_analyst' => true,
                 'conversion_manager' => $connectedAds || isset($grants['ga4']) || isset($grants['hubspot']) || isset($grants['clarity']),
                 'paid_media_manager' => $connectedAds,

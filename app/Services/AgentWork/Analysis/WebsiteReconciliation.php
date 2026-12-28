@@ -16,6 +16,9 @@ final class WebsiteReconciliation
             $reference = $row['reference'];
             if ($row['kind'] === 'referral') {
                 $referrals++;
+            } elseif ($row['kind'] !== 'confirmation') {
+                // An enquiry or booking is a funnel stage, never an order confirmation.
+                continue;
             } elseif (isset($events[$reference])) {
                 $duplicates[] = $index + 1;
             } else {

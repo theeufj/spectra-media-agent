@@ -83,7 +83,7 @@ function Composer({ form, submit, reference, formats, brand, modelLabel, quota, 
     </form>;
 }
 
-export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, contentUrl, brand, suggestions, formats, assets, quota, copy, urls, modelLabel }) {
+export default function CreativeStudio({ business, article, workspaceUrl, knowledgeUrl, contentUrl, brand, suggestions, formats, assets, quota, copy, urls, modelLabel }) {
     const { flash = {}, errors = {} } = usePage().props;
     const [dialog, setDialog] = useState(null);
     const [selectedId, setSelected] = useState(assets[0]?.uuid);
@@ -152,6 +152,13 @@ export default function CreativeStudio({ business, workspaceUrl, knowledgeUrl, c
                     </button>
                 </div>
             </header>
+            {article && <aside className="mb-4 space-y-2 rounded-xl border border-stone-200 bg-white p-4 text-sm">
+                <h2 className="font-semibold">Image brief from Content Marketing Manager</h2>
+                {article.prompt ? <>
+                    <p className="leading-6 text-slate-700">{article.prompt}</p>
+                    {!reference && !form.data.prompt && <button type="button" className={LINK} onClick={() => applyDirection(article.prompt)}>Use image brief</button>}
+                </> : <p role="status">This brief is unavailable. Check the latest article report and source access.</p>}
+            </aside>}
             {flash.success && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{flash.success}</p>}
             {errors.studio && !dialog && !form.errors.studio && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{errors.studio}</p>}
             <div className="grid min-w-0 divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm md:grid-cols-[22rem_minmax(0,1fr)] md:divide-x md:divide-y-0 lg:grid-cols-[25rem_minmax(0,1fr)]">

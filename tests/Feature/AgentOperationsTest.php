@@ -108,7 +108,7 @@ class AgentOperationsTest extends TestCase
             )));
         $this->get(route('admin.agents.show', $business))->assertInertia(fn (Assert $page) => $page
             ->component('Agents/Workspace')->where('operator', true)->where('canApprove', false)
-            ->has('roles', 7)->has('hires', 7)->has('hires.0.settings.brief')->where('hires.0.modes.draft', 'automatic'));
+            ->has('roles', 10)->has('hires', 7)->has('hires.0.settings.brief')->where('hires.0.modes.draft', 'automatic'));
         $logs = ActivityLog::where('user_id', $this->admin->id)->where('action', 'like', '%agents.assign')->get();
         $this->assertCount(7, $logs);
         foreach ($logs as $log) {

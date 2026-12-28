@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\AgentSource;
 use App\Models\Customer;
 use App\Services\AgentWork\AgentCatalogue;
+use App\Services\AgentWork\ConnectedInputs;
+use App\Services\AgentWork\MetaAdsImport;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +43,20 @@ final class AgentSourceController extends Controller
         });
     }
 
+    public function meta(Request $request, Customer $customer, MetaAdsImport $reader): RedirectResponse
+    {
+        $this->authorize('create', AgentSource::class);
+        $data = $request->validate([
+            'meta_account' => ['required', 'string', 'regex:/^(?:act_)?[1-9][0-9]{0,24}$/D'],
+            'meta_goal' => ['required', Rule::in(['lead', 'signup', 'purchase'])],
+            'meta_confirmed' => ['accepted'],
+        ]);
+        $reader->connect($customer, $data['meta_account'], $data['meta_goal']);
+
+        return redirect()->route('admin.agents.show', $customer)
+            ->with('success', 'Meta Ads verified. Imported 28 complete days. The owner chooses which agents can read them in Business feeds.');
+    }
+
     public function rotate(Customer $customer, AgentSource $source): RedirectResponse
     {
         return DB::transaction(fn () => $this->issue($customer, $this->lockSource($customer, $source)));
@@ -65,9 +81,9 @@ final class AgentSourceController extends Controller
             $current->revoked_at = now()->toImmutable();
             $current->token_hash = null;
             $current->import_settings = $current->import_issue = $current->next_import_at = null;
-            // In-flight reports recheck access before publishing. Revocation
-            // leaves the previously published figures intact.
+            // Keep published figures for history and flag affected feed reports for review.
             $current->save();
+            app(ConnectedInputs::class)->invalidateWindow($current);
         });
 
         return redirect()->route('admin.agents.show', $customer)->with('success', 'Source revoked.');

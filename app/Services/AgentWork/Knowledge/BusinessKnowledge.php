@@ -23,6 +23,9 @@ use Throwable;
 final class BusinessKnowledge
 {
     private const PRIORITIES = [
+        'social_media_manager' => ['brand', 'audience', 'products', 'positioning'],
+        'content_marketing_manager' => ['products', 'brand', 'positioning', 'audience'],
+        'crm_lifecycle_manager' => ['products', 'brand', 'audience', 'measurement'],
         'ad_creative_producer' => ['brand', 'products', 'audience', 'positioning'],
         'competitor_analyst' => ['positioning', 'products', 'audience'],
         'conversion_manager' => ['measurement', 'targets', 'products'],

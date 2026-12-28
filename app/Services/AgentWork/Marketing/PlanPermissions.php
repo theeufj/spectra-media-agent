@@ -25,6 +25,7 @@ final readonly class PlanPermissions
             'reporting_analyst' => ['traffic_without_lift', 'compare_traffic', 'report_ad_coverage'],
             'paid_media_manager' => ['verify_delivery', 'budget_overrun', 'refresh_spend', 'google_dates', 'microsoft_dates'],
             'ad_creative_producer' => ['review_draft', 'test_headlines'],
+            'crm_lifecycle_manager', 'social_media_manager', 'content_marketing_manager' => TeamFollowUp::keys($hire->role),
             default => PageFollowUp::keys($hire->role),
         };
         // Several report formats describe the same task. Pin the whole set, including the

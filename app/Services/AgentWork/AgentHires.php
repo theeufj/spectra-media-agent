@@ -309,7 +309,7 @@ final class AgentHires
     private function invalidate(AgentHire $hire, User $owner, string $reason): void
     {
         $hire->scope_version++;
-        $hire->workItems()->where('needs_refresh', true)->update(['needs_refresh' => false]);
+        $hire->workItems()->whereNotNull('period_end')->where('needs_refresh', true)->update(['needs_refresh' => false]);
         $items = $hire->workItems()->whereIn('status', AgentWorkItem::OPEN_STATUSES)->lockForUpdate()->get();
         foreach ($items as $item) {
             $item->status = 'cancelled';

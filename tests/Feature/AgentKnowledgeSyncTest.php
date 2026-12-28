@@ -133,15 +133,17 @@ final class AgentKnowledgeSyncTest extends TestCase
         Http::assertNotSent(fn ($r) => $r->method() !== 'GET');
     }
 
-    public function test_all_seven_queued_agents_use_both_current_drive_documents(): void
+    public function test_manager_delegates_to_ten_agents_using_both_current_drive_documents(): void
     {
         $site = 'https://1.1.1.1/shop';
         $rival = 'https://8.8.8.8/shop';
+        config(['services.xai.api_key' => null, 'services.openrouter.api_key' => null]);
         $this->business->forceFill(['website' => $site])->saveQuietly();
         $day = now('UTC')->subDay()->toDateString();
         $tools = app(AgentTools::class);
         foreach ([
             'competitor' => [$rival, []],
+            'hubspot' => ['deals', ['token' => 'test-read-only']],
             'events' => ['events', ['events_csv' => "source,reference\nprovider,a\nwebsite,a"]],
             'budget' => ['budget', ['daily_budget' => '25.00']],
             'performance' => ['export', ['performance_csv' => "date,spend,clicks,conversions\n{$day},15.00,20,2"]],
@@ -154,11 +156,12 @@ final class AgentKnowledgeSyncTest extends TestCase
         app(CloudConnections::class)->connect($this->owner, $this->business, 'onedrive', [
             'client_id' => 'test-client', 'access_token' => 'test-token', 'expires_at' => time() + 3600,
         ]);
-        $profile = 'Quartz search positioning and services. Check GA4 consent, phone bookings, qualified leads, audience and weekly spend.';
-        $policy = 'Topaz search policy for services and positioning. Confirm GA4 purchase events and refunds before reporting weekly conversions and spend.';
+        $profile = 'Quartz search positioning and services. Check GA4 cookies, phone bookings, qualified leads, audience and weekly spend.';
+        $policy = 'Topaz search policy for services and positioning. Confirm GA4 purchase events, sales and refunds before reporting weekly conversions and spend.';
         $graph = 'https://graph.microsoft.com/v1.0/me/drive/';
         $file = ['id' => 'ms-item', 'name' => 'Policy.txt', 'file' => ['mimeType' => 'text/plain']];
         Http::fake([
+            'https://api.hubapi.com/crm/v3/objects/deals/search' => Http::response(['total' => 4]),
             $site => Http::response('<html><body><h1>Search services</h1></body></html>'),
             $rival => Http::response('<html><body><h1>Compare positioning</h1></body></html>'),
             'https://www.googleapis.com/drive/v3/files*' => Http::sequence()->push(['files' => [self::ITEM]])->push(self::ITEM)->push($profile),
@@ -183,7 +186,7 @@ final class AgentKnowledgeSyncTest extends TestCase
         $this->instance(GeminiService::class, $writer);
 
         $hires = $this->business->agentHires()->get();
-        $this->assertCount(7, $hires);
+        $this->assertCount(10, $hires);
         $expected = [];
         foreach (['google' => 'profile', 'onedrive' => 'policy'] as $provider => $category) {
             $connection = Connection::forCustomer($this->business)->where('provider', $provider)->sole();
@@ -198,8 +201,22 @@ final class AgentKnowledgeSyncTest extends TestCase
             $expected[] = ['uuid' => $source->uuid, 'version' => $source->version, 'method' => 'text', 'position' => 1];
         }
 
+        $url = route('agents.workspace', $this->business);
+        $manager = fn () => $this->actingAs($this->owner)->get($url)->assertOk()->viewData('page')['props']['manager'];
+        $overview = collect($manager()['goals'])->sole('key', 'overview');
+        $this->assertCount(10, $overview['team']);
+        $this->post(route('agents.investigations.store', $this->business), [
+            'goal' => 'overview', 'team' => $overview['team'], 'request_id' => (string) Str::uuid(),
+        ])->assertSessionHasNoErrors();
         auth()->logout();
         foreach ($hires as $hire) {
+            if (in_array($hire->role, ['social_media_manager', 'content_marketing_manager'], true)) {
+                $localWriter = $this->createMock(GeminiService::class);
+                $localWriter->method('isVertexConfigured')->willReturn(false);
+                $this->instance(GeminiService::class, $localWriter);
+            } else {
+                $this->instance(GeminiService::class, $writer);
+            }
             $item = $hire->workItems()->where('status', 'queued')->sole();
             app()->call([new RunAgentWork($this->business->id, $hire->id, $item->id), 'handle']);
             $this->assertSame('completed', $item->refresh()->status, $hire->role);
@@ -210,6 +227,12 @@ final class AgentKnowledgeSyncTest extends TestCase
                 $sources = collect($visible['knowledge']['guidance'])->pluck('sources')->collapse();
                 $this->assertEqualsCanonicalizing(['google', 'onedrive'], $sources->pluck('title')->all(), $hire->role);
             }
+        }
+        $completed = $manager()['investigations'][0];
+        $this->assertCount(10, $completed['tasks']);
+        $this->assertStringContainsString('10 of 10', $completed['summary']);
+        foreach (['crm_lifecycle_manager', 'social_media_manager', 'content_marketing_manager'] as $role) {
+            $this->assertContains($role, array_column($completed['priorities'], 'role'));
         }
     }
 
@@ -332,11 +355,11 @@ final class AgentKnowledgeSyncTest extends TestCase
         Http::assertSentCount(3);
     }
 
-    public function test_a_document_shared_with_all_seven_hires_is_searchable_only_while_the_original_owner_has_access(): void
+    public function test_a_document_shared_with_all_ten_hires_is_searchable_only_while_the_original_owner_has_access(): void
     {
         Http::fake(['*' => Http::sequence()->push(['files' => [self::ITEM]])->push(self::ITEM)->push('Use orange for your brand.')]);
         $hires = $this->business->agentHires()->get();
-        $this->assertCount(7, $hires);
+        $this->assertCount(10, $hires);
         $this->post($this->url('import'), [
             'selection' => $this->select(), 'roles' => $hires->pluck('role')->all(), 'assignments' => $hires->pluck('uuid')->all(),
         ] + $this->form())->assertSessionHasNoErrors();

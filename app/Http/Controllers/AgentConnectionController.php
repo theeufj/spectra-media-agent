@@ -48,7 +48,7 @@ final class AgentConnectionController extends Controller
         $input = $request->validate([
             'name' => ['required', 'string', 'max:80', 'not_regex:/[[:cntrl:]]/'],
             'days' => 'required|integer|in:7,30,90',
-            'agents' => 'required|array|list|min:1|max:7',
+            'agents' => 'required|array|list|min:1|max:10',
             'agents.*' => 'required|uuid|distinct:strict',
             'scope' => 'prohibited',
             'can_investigate' => 'sometimes|boolean',

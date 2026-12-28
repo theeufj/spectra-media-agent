@@ -24,6 +24,8 @@ final class ReportAdvice
                 'tag_manager' => $this->tags($text, $observations['scripts']),
                 'conversion_manager' => $this->conversions($text, $metrics),
                 'reporting_analyst' => $this->reporting($text, $metrics),
+                'social_media_manager', 'content_marketing_manager' => $this->editorial($source, $report['findings']),
+                'crm_lifecycle_manager' => $this->lifecycle($source, $metrics),
                 'paid_media_manager' => $this->budget($source, $metrics),
                 default => null,
             };
@@ -84,6 +86,47 @@ final class ReportAdvice
             'more', 'their', 'which', 'into', 'also', 'only', 'through', 'should', 'must', 'using', 'include',
             'make', 'avoid', 'always', 'never', 'offer', 'customers', 'business', 'website', 'page', 'brand',
         ]);
+    }
+
+    private function editorial(#[\SensitiveParameter] array $source, array $findings): array
+    {
+        $terms = $this->words($source['excerpt']);
+        $matches = [];
+        foreach ($findings as $row) {
+            if (isset($row['draft_for']) && array_intersect_key($this->words($row['detail']), $terms)) {
+                $matches[] = $row['title'];
+            }
+        }
+        $detail = $matches ? 'Drafts sharing distinctive terms with this reference — '.implode(', ', $matches).'.'
+            : 'The proposed copy has no distinctive terms in common with this reference.';
+        if ($source['category'] === 'policy') {
+            return [3, 'Review exclusions before publication', $detail,
+                'Check each claim and any terms that need a disclaimer. A wording check alone cannot verify compliance.'];
+        }
+        $check = match ($source['category']) {
+            'brand' => 'Check the voice, spelling and product names before sending the copy for review.',
+            'audience' => 'Check whether the opening addresses the intended customer and uses language they recognise.',
+            default => 'Name the approved offer clearly and check the inclusions against this reference.',
+        };
+
+        return [$matches ? 2 : 1, 'Drafts and '.strtolower(KnowledgeLibrary::CATEGORIES[$source['category']][0]), $detail, $check];
+    }
+
+    private function lifecycle(#[\SensitiveParameter] array $source, array $metrics): array
+    {
+        $detail = isset($metrics['Open deals']) ? 'HubSpot reported '.$metrics['Open deals'].' open deals.'
+            : 'The pipeline summary does not establish who can be contacted.';
+        if ($source['category'] === 'policy' || preg_match('/\b(consent|unsubscribe|opt[- ]?out|suppression)\b/i', $source['excerpt'])) {
+            return [3, 'Follow-up permissions', $detail,
+                'Check consent, exclusions and unsubscribe status in the CRM before contacting anyone.'];
+        }
+        if (in_array($source['category'], ['products', 'brand', 'audience'], true)) {
+            return [2, 'Offer and audience fit', $detail,
+                'Segment follow-ups by the requested service. Check eligibility, terms and tone against the reference before preparing a message.'];
+        }
+
+        return [1, 'Pipeline definitions', $detail,
+            'Check the stage definitions and remove duplicate or cancelled enquiries before assigning a next step.'];
     }
 
     private function tags(#[\SensitiveParameter] string $text, array $scripts): array

@@ -7,10 +7,12 @@ use Illuminate\Validation\ValidationException;
 /** Validate only anonymous identifiers and the fields needed to close the day. */
 final class SourceRows
 {
+    private const COST = ['spend_cents', 'clicks', 'conversions', 'impressions'];
+
     private const FIELDS = [
         'provider' => ['reference', 'status', 'amount_cents', 'refunded_cents'],
         'website' => ['event_id', 'reference', 'kind'],
-        'performance' => ['spend_cents', 'clicks', 'conversions'],
+        'performance' => [...self::COST, 'campaigns'],
     ];
 
     public static function validate(string $kind, array $rows): array
@@ -20,10 +22,11 @@ final class SourceRows
             throw ValidationException::withMessages(['rows' => "Send a list of up to {$limit} rows."]);
         }
 
+        $allowed = [...self::FIELDS[$kind], 'source', 'campaign_id'];
         $seen = [];
         foreach ($rows as $index => $row) {
             $number = $index + 1;
-            if (! is_array($row) || array_diff(array_keys($row), self::FIELDS[$kind])) {
+            if (! is_array($row) || array_diff(array_keys($row), $allowed)) {
                 throw ValidationException::withMessages(['rows' => "Check the fields on row {$number}. Send anonymous records only."]);
             }
 
@@ -32,7 +35,7 @@ final class SourceRows
                 'website' => self::website($row, $number),
                 'performance' => self::performance($row),
                 default => throw new \InvalidArgumentException('Unknown source kind.'),
-            };
+            } + self::tags($row, $number);
 
             // Multiple distinct website events may share a transaction reference.
             $id = $row['event_id'] ?? $row['reference'] ?? null;
@@ -67,26 +70,85 @@ final class SourceRows
     {
         $row += ['kind' => 'confirmation'];
         if (! self::identifier($row['reference'] ?? null) || ! self::identifier($row['event_id'] ?? null)
-            || ! in_array($row['kind'], ['confirmation', 'referral'], true)) {
+            || ! in_array($row['kind'], ['confirmation', 'referral', 'enquiry', 'booking'], true)) {
             throw ValidationException::withMessages(['rows' => "Check the anonymous reference, event ID and event kind on website row {$number}."]);
         }
 
         return ['reference' => $row['reference'], 'event_id' => $row['event_id'], 'kind' => $row['kind']];
     }
 
+    private static function tags(array $row, int $number): array
+    {
+        if (! array_key_exists('source', $row) && ! array_key_exists('campaign_id', $row)) {
+            return [];
+        }
+        // Attribution keys are machine codes, never free-form names, URLs or click identifiers.
+        if (! is_string($row['source'] ?? null) || ! preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $row['source'])
+            || $row['source'] === 'unattributed'
+            || (array_key_exists('campaign_id', $row) && ! self::campaignId($row['campaign_id']))) {
+            throw ValidationException::withMessages(['rows' => "Check the anonymous source and campaign code on row {$number}."]);
+        }
+
+        return ['source' => $row['source']] + (isset($row['campaign_id']) ? ['campaign_id' => $row['campaign_id']] : []);
+    }
+
+    private static function campaignId(mixed $id): bool
+    {
+        return is_string($id) && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $id) === 1;
+    }
+
     private static function performance(array $row): array
+    {
+        $total = self::cost($row);
+        if (! array_key_exists('campaigns', $row)) {
+            return $total;
+        }
+
+        // The breakdown partitions a single account total. Legacy readers still see exactly one row.
+        $campaigns = $row['campaigns'];
+        if (! isset($row['source']) || array_key_exists('campaign_id', $row) || ! is_array($campaigns)
+            || ! array_is_list($campaigns) || ! $campaigns || count($campaigns) > 500) {
+            throw ValidationException::withMessages(['rows' => 'Send a source and a breakdown of 1–500 campaigns with the account totals.']);
+        }
+
+        $seen = [];
+        $remaining = $total;
+        $remaining['conversions'] = (int) round($total['conversions'] * 1000000);
+        foreach ($campaigns as $i => $campaign) {
+            if (! is_array($campaign) || array_diff(array_keys($campaign), [...self::COST, 'campaign_id'])
+                || ! self::campaignId($campaign['campaign_id'] ?? null) || isset($seen[$campaign['campaign_id']])
+                || array_key_exists('impressions', $campaign) !== isset($total['impressions'])) {
+                throw ValidationException::withMessages(['rows' => 'Use unique campaign codes and the same measures as the account total.']);
+            }
+            $seen[$campaign['campaign_id']] = true;
+            $cost = self::cost($campaign);
+            foreach ($cost as $key => $value) {
+                $remaining[$key] -= $key === 'conversions' ? (int) round($value * 1000000) : $value;
+            }
+            $campaigns[$i] = ['campaign_id' => $campaign['campaign_id']] + $cost;
+        }
+        if (array_filter($remaining)) {
+            throw ValidationException::withMessages(['rows' => 'Campaign figures must add up to the supplied account figures.']);
+        }
+
+        return $total + ['campaigns' => $campaigns];
+    }
+
+    private static function cost(array $row): array
     {
         $clicks = $row['clicks'] ?? null;
         $conversions = $row['conversions'] ?? null;
         if (! self::cents($row['spend_cents'] ?? null)
             || ! is_int($clicks) || $clicks < 0 || $clicks > 2147483647
+            || (array_key_exists('impressions', $row) && (! is_int($row['impressions']) || $row['impressions'] < 0 || $row['impressions'] > 2147483647))
             || (! is_int($conversions) && ! is_float($conversions))
             || ! is_finite($conversions) || $conversions < 0 || $conversions > 2147483647
             || round($conversions, 6) != $conversions) {
             throw ValidationException::withMessages(['rows' => 'Use nonnegative integer cents and clicks, with up to six decimal places for conversions.']);
         }
 
-        return ['spend_cents' => $row['spend_cents'], 'clicks' => $clicks, 'conversions' => (float) $conversions];
+        return ['spend_cents' => $row['spend_cents'], 'clicks' => $clicks, 'conversions' => (float) $conversions]
+            + (isset($row['impressions']) ? ['impressions' => $row['impressions']] : []);
     }
 
     private static function cents(mixed $value): bool

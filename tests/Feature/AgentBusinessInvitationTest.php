@@ -44,7 +44,7 @@ class AgentBusinessInvitationTest extends TestCase
     {
         $roles = app(AgentCatalogue::class)->options();
         $this->get(route('admin.agents.index'))->assertInertia(fn (Assert $page) => $page
-            ->component('Agents/Operations')->has('roles', 7)->where('roles', $roles));
+            ->component('Agents/Operations')->has('roles', 10)->where('roles', $roles));
         $response = $this->post(route('admin.agents.invitations.store'), [
             'email' => strtoupper(self::EMAIL), 'agents' => array_column($roles, 'key'),
             'advertising_enabled' => true, 'website' => 'https://example.org', 'google_ads_customer_id' => '1234567890',
@@ -136,7 +136,7 @@ class AgentBusinessInvitationTest extends TestCase
         $this->postJson($assign, ['role' => 'unknown'])->assertJsonValidationErrors('role');
         $this->postJson($assign, ['role' => 'conversion_manager'])->assertJsonValidationErrors('role');
         $this->get(route('admin.agents.show', $business))->assertInertia(fn (Assert $page) => $page
-            ->has('hires', 7)->where('hires.0.ownerSetup', true)->where('ownerWorkspaceUrl', null)->missing('tools'));
+            ->has('hires', 10)->where('hires.0.ownerSetup', true)->where('ownerWorkspaceUrl', null)->missing('tools'));
         $this->actingAs($owner)->post($assign, ['role' => 'conversion_manager'])->assertForbidden();
         $this->get(route('agents.workspace', $business))->assertInertia(fn (Assert $page) => $page
             ->has('tools')->where('studioUrl', route('agents.studio.index', $business))->missing('hires.0.settings'));

@@ -31,6 +31,16 @@ afterEach(() => {
 });
 
 describe('Publishing calendar', () => {
+    it('starts one editable caption without setting a publication time or saving it', () => {
+        render(page({socialDrafts: [{channel:'facebook', message:'Which bicycle repairs do you need?', day:'2026-12-04'}]}));
+        fireEvent.click(screen.getByText(/Caption ideas from Social Media Manager/));
+        fireEvent.click(button('Start Facebook draft'));
+        expect(screen.getByRole('textbox', {name:'Caption'})).toHaveValue('Which bicycle repairs do you need?');
+        expect(screen.getByLabelText('Plan a publication time')).not.toBeChecked();
+        expect(button('Save draft')).toBeEnabled();
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
     it('navigates across year boundaries, filters channels and offers a list view', () => {
         render(page());
         fireEvent.click(button('Next month'));

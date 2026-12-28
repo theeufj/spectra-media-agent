@@ -118,6 +118,7 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/import/competitors', [AgentSuggestionsController::class, 'competitors'])->middleware('throttle:4,1,agent-search')->name('import.competitors');
         Route::post('/import/brief', [AgentSuggestionsController::class, 'brief'])->middleware('throttle:6,1,agent-brief')->name('import.brief');
         Route::post('/hubspot/start', [AgentHubSpotController::class, 'start'])->name('hubspot.start');
+        Route::post('/business-feeds', [AgentToolsController::class, 'feeds'])->name('feeds.save');
         Route::post('/tools/{tool}/refresh', [AgentToolsController::class, 'refresh'])->middleware('throttle:6,1,agent-refresh')->name('tools.refresh');
         Route::post('/tools/{tool}/authorize', [AgentToolsController::class, 'authorizeConnection'])->name('tools.authorize');
         Route::post('/google/group/start', [AgentToolAccessController::class, 'startGroup'])->name('google.group.start');
@@ -195,6 +196,7 @@ Route::middleware(['auth', 'verified', 'admin', \App\Http\Middleware\EnsureAgent
     Route::post('/{customer}/requests/{item}/minutes', [AgentOperationsController::class, 'minutes'])->name('minutes');
     Route::post('/{customer}/assign', [AgentOperationsController::class, 'assign'])->name('assign');
     Route::post('/{customer}/sources', [AgentSourceController::class, 'store'])->name('sources.store');
+    Route::post('/{customer}/sources/meta', [AgentSourceController::class, 'meta'])->middleware('throttle:5,1,agent-meta-import')->name('sources.meta');
     Route::post('/{customer}/sources/{source}/rotate', [AgentSourceController::class, 'rotate'])->whereUuid('source')->name('sources.rotate');
     Route::delete('/{customer}/sources/{source}/schedule', [AgentSourceController::class, 'stopSchedule'])->whereUuid('source')->name('sources.schedule');
     Route::delete('/{customer}/sources/{source}', [AgentSourceController::class, 'revoke'])->whereUuid('source')->name('sources.revoke');

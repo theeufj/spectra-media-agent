@@ -109,11 +109,26 @@ final class InvestigationBrief
         $message = $this->positioning($values, $checks);
         $search = $this->visibility($analytics, $values, $checks);
 
+        $followUp = $editorial = null;
+        $unplanned = $this->count($values['crm_lifecycle_manager']['Deals without a next activity'] ?? null);
+        $enquiries = $this->count($values['conversion_manager']['Enquiries'] ?? null);
+        if ($unplanned > 0 && $enquiries > 0) {
+            $followUp = $this->finding('Check follow-up before increasing lead volume',
+                "The website recorded {$enquiries} enquiries in this window. HubSpot currently has {$unplanned} open deals without a next activity. These groups may differ. Check the handoff and deal owners before attributing a loss to advertising.",
+                ['conversion_manager', 'crm_lifecycle_manager']);
+        }
+        if (($values['content_marketing_manager']['Contact path detected'] ?? null) === 'No'
+            && $this->count($values['social_media_manager']['Channels with open days'] ?? null) > 0) {
+            $editorial = $this->finding('Verify the destination before filling calendar gaps',
+                'The site check did not detect a contact path. Test the destination and decide how to measure enquiries before scheduling a draft.',
+                ['social_media_manager', 'content_marketing_manager']);
+        }
+
         return array_values(array_filter(match ($goal) {
-            'creative' => [$message, $tracking, $ads],
+            'creative' => [$editorial, $message, $tracking, $ads],
             'visibility' => [$search, $message, $tracking],
-            'acquisition' => [$ads, $tracking, $search],
-            default => [$tracking, $ads, $message, $search],
+            'acquisition' => [$ads, $tracking, $followUp, $search],
+            default => [$tracking, $followUp, $ads, $editorial, $message, $search],
         }));
     }
 

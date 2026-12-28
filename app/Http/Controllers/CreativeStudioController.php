@@ -6,6 +6,7 @@ use App\Models\AgentHire;
 use App\Models\Customer;
 use App\Models\StudioAsset;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\EditorialDrafts;
 use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\WorkUnavailable;
 use App\Services\Creative\StudioContext;
@@ -33,9 +34,10 @@ final class CreativeStudioController extends Controller
         private readonly StudioFiles $files,
     ) {}
 
-    public function index(Request $request, Customer $customer, BusinessKnowledge $knowledge): \Inertia\Response
+    public function index(Request $request, Customer $customer, BusinessKnowledge $knowledge, EditorialDrafts $drafts): \Inertia\Response
     {
         $hire = $this->studio->access($request->user(), $customer);
+        $data = $request->validate(['draft' => 'nullable|uuid']);
         $titles = $knowledge->titles($hire);
         $brand = $this->studio->brand($customer);
         $brand['logoUrl'] = $brand['logo_ref'] ? route('agents.studio.logo', [$customer, 'v' => substr(hash('sha256', $brand['logo_ref']), 0, 12)]) : null;
@@ -48,6 +50,7 @@ final class CreativeStudioController extends Controller
         return Inertia::render('Agents/CreativeStudio', [
             'business' => $customer->only('name', 'uuid', 'website'),
             'contentUrl' => route('agents.content.index', $customer),
+            'article' => fn () => isset($data['draft']) ? ['prompt' => $drafts->image($customer, $data['draft'])] : null,
             'workspaceUrl' => route('agents.workspace', $customer),
             'knowledgeUrl' => route('agents.knowledge.index', $customer),
             'modelLabel' => Str::headline(Str::after((string) config('ai.models.studio_image'), 'gemini-')),

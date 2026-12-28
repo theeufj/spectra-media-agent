@@ -21,5 +21,8 @@ return [
         'paid_media_manager' => PaidMediaManager::class,
         'competitor_analyst' => CompetitorAnalyst::class,
         'ad_creative_producer' => AdCreativeProducer::class,
+        'crm_lifecycle_manager' => \App\Services\AgentWork\CrmLifecycleManager::class,
+        'social_media_manager' => \App\Services\AgentWork\SocialMediaManager::class,
+        'content_marketing_manager' => \App\Services\AgentWork\ContentMarketingManager::class,
     ],
 ];

@@ -30,7 +30,16 @@ final class AgentSourceDayController extends Controller
             throw ValidationException::withMessages(['snapshot' => 'Send a business day, integer revision and complete list of rows.']);
         }
 
-        $rows = array_map(static fn ($row) => is_object($row) ? (array) $row : null, $body->rows);
+        $rows = array_map(static function ($row) {
+            if (! is_object($row)) {
+                return null;
+            }
+            if (is_array($row->campaigns ?? null)) {
+                $row->campaigns = array_map(static fn ($part) => is_object($part) ? (array) $part : null, $row->campaigns);
+            }
+
+            return (array) $row;
+        }, $body->rows);
         $snapshot = $ledger->ingest($source, $body->day, $body->revision, $rows);
 
         return response()->json($snapshot->only(['day', 'revision']), $snapshot->wasRecentlyCreated ? 201 : 200);

@@ -68,6 +68,9 @@ final class PerformanceImport
                 $others = AgentSource::forCustomer($customer)->whereNull('revoked_at')->whereNotNull('import_settings')
                     ->where('kind', 'performance')->where('id', '!=', $current->id)->get();
                 foreach ($others as $other) {
+                    if ($platform === 'facebook' && str_starts_with($other->native_binding ?? '', 'meta_ads:')) {
+                        throw ValidationException::withMessages(['campaign' => 'An active Meta Ads source already covers this account.']);
+                    }
                     if ($other->import_settings['platform'] === $platform
                         && array_intersect($normalised, $other->import_settings['campaigns'])) {
                         throw ValidationException::withMessages(['campaign' => 'A source already covers one of these campaigns on this platform.']);

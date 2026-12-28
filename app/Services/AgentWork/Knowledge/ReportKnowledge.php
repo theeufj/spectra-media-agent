@@ -9,12 +9,15 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 
 /**
- * The six reporting roles use the same library as Creative Studio. Only fixed
+ * Reporting roles use the same library as Creative Studio. Only fixed
  * search terms may go to an embedding provider. Analyse observed data locally.
  */
 final readonly class ReportKnowledge
 {
     private const TASKS = [
+        'social_media_manager' => 'Social post captions audience tone brand products positioning exclusions Facebook Instagram Google Business Profile',
+        'content_marketing_manager' => 'Editorial article page headline excerpt newsletter audience positioning products brand terms exclusions',
+        'crm_lifecycle_manager' => 'HubSpot pipeline customer stages lead follow up consent audience exclusions offers products terms brand bookings sales deals',
         'seo_auditor' => 'SEO page title heading search description primary services products audience brand positioning keywords locations',
         'competitor_analyst' => 'Competitor positioning differentiators customers audience products services offer headline benefits messaging',
         'tag_manager' => 'GTM GA4 GT AW Google Analytics Ads container tag manager consent tracking measurement dataLayer events trigger confirmation purchase booking lead',
@@ -25,6 +28,9 @@ final readonly class ReportKnowledge
 
     // Only search material that a check for this role can actually use.
     private const TOPICS = [
+        'social_media_manager' => ['profile', 'brand', 'products', 'audience', 'positioning', 'policy'],
+        'content_marketing_manager' => ['profile', 'brand', 'products', 'audience', 'positioning', 'policy'],
+        'crm_lifecycle_manager' => ['profile', 'brand', 'products', 'audience', 'policy', 'measurement'],
         'seo_auditor' => ['profile', 'brand', 'products', 'audience', 'positioning', 'policy'],
         'competitor_analyst' => ['profile', 'brand', 'products', 'audience', 'positioning', 'policy'],
         'tag_manager' => ['profile', 'measurement', 'policy'],

@@ -53,6 +53,9 @@ final readonly class InvestigationReports
             $direct = $run->agent_connection_id !== null || $run->marketing_plan_id !== null;
             // PostgreSQL JSONB does not preserve the order shown in the team preview.
             foreach (InvestigationGoals::roles($run->goal) as $role) {
+                if (! isset($run->delegations[$role])) {
+                    continue; // An earlier investigation only covers the team at the time.
+                }
                 $ref = $run->delegations[$role];
                 if ($run->marketing_plan_id !== null && $ref['status'] === 'excluded') {
                     continue;

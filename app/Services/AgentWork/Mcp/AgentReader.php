@@ -152,7 +152,7 @@ final readonly class AgentReader
             'trigger' => $item->trigger, 'requested_at' => $item->created_at?->toIso8601ZuluString(),
             'finished_at' => $item->getAttribute('finished_at')?->toIso8601ZuluString(),
             'period' => $item->periodLabel(), 'revision' => $item->revision,
-            'outdated' => $newerFailure || ($item->revision && (! $item->is_current || $item->needs_refresh)),
+            'outdated' => $newerFailure || $item->needs_refresh || ($item->revision && ! $item->is_current),
             ...($newerFailure ? [
                 'outdated_reason' => 'newer_run_failed',
                 'failed_work_uuid' => $failure->uuid,

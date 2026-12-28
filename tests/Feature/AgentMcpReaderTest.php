@@ -36,11 +36,11 @@ class AgentMcpReaderTest extends TestCase
         $this->reader = app(AgentReader::class);
     }
 
-    public function test_all_seven_hires_have_read_only_capabilities_and_their_own_completed_report(): void
+    public function test_all_ten_hires_have_read_only_capabilities_and_their_own_completed_report(): void
     {
         $hires = app(Connections::class)->hires($this->business);
         $agents = $this->reader->agents($hires)['agents'];
-        $this->assertCount(7, $agents);
+        $this->assertCount(10, $agents);
         $this->assertSame(array_keys(config('agent_work.roles')), array_column($agents, 'role'));
 
         foreach ($hires->values() as $index => $hire) {

@@ -30,10 +30,10 @@ function Updates() {
 }
 
 // Suggestions are editable starting points. Never fill a recipient, budget or activation choice.
-function DraftOptions({ context, channel, input, choose }) {
-    if (context?.status !== 'completed') return null;
-    const options = [];
-    for (const line of context.result?.evidence || []) {
+function DraftOptions({ context, pageDraft, channel, input, choose }) {
+    if (context && context.status !== 'completed') return null;
+    const options = !context && channel === 'wordpress' ? Object.entries(pageDraft || {}) : [];
+    for (const line of context?.result?.evidence || []) {
         if (channel === 'wordpress' && context.step === 'search_snippet') {
             const copy = line.match(/^Draft (title|description) — (.+)$/u);
             if (copy) options.push([copy[1] === 'title' ? 'title' : 'excerpt', copy[2]]);
@@ -45,7 +45,7 @@ function DraftOptions({ context, channel, input, choose }) {
     }
     if (!options.length) return null;
     return <div className="space-y-3 rounded-xl bg-stone-50 p-4">
-        <h3 className="font-semibold">Start with your agent’s draft</h3>
+        <h3 className="font-semibold">{context ? 'Start with your agent’s draft' : 'Drafts from Content Marketing Manager'}</h3>
         {options.map(([key, text], index) => <div key={index} className="space-y-1">
             <p>{text}</p>
             <button className={LINK} type="button" disabled={input[key] === text} onClick={() => choose(key, text)}>
@@ -137,8 +137,8 @@ function MailchimpResults({ url }) {
     </section>;
 }
 
-function Preview({ channels, previewUrl, draftsUrl, context }) {
-    const [channel, select] = useState(Object.keys(channels)[0]);
+function Preview({ channels, previewUrl, draftsUrl, context, pageDraft, showPageDraft }) {
+    const [channel, select] = useState(showPageDraft && channels.wordpress ? 'wordpress' : Object.keys(channels)[0]);
     const form = useForm({ input: {} });
     const { input } = form.data;
     const field = key => ({
@@ -173,7 +173,7 @@ function Preview({ channels, previewUrl, draftsUrl, context }) {
                 }}>{Object.entries(channels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select>
             </label>
             <p className="leading-6 text-slate-600">{PROMPTS[channel]}</p>
-            <DraftOptions context={context} channel={channel} input={input} choose={(key, value) => form.setData('input', { ...input, [key]: value })} />
+            <DraftOptions context={context} pageDraft={pageDraft} channel={channel} input={input} choose={(key, value) => form.setData('input', { ...input, [key]: value })} />
             {channel === 'google_ads' && <>
                 <label className={LABEL}>Campaign change
                     <select className={FIELD} required value={input.status || ''} onChange={event => form.setData('input', { status: event.target.value })}>
@@ -249,7 +249,7 @@ function Operation({ item }) {
     </article>;
 }
 
-export default function Execution({ business, channels, context, previewUrl, draftsUrl, workspaceUrl, history }) {
+export default function Execution({ business, channels, context, pageDraft, showPageDraft, previewUrl, draftsUrl, workspaceUrl, history }) {
     return <AgentLayout businessUuid={business.uuid}>
         <Head title={'Live actions · ' + business.name} />
         <div className="mx-auto max-w-3xl space-y-6 break-words">
@@ -257,6 +257,9 @@ export default function Execution({ business, channels, context, previewUrl, dra
             <h1 className="text-4xl font-bold tracking-tight">Live actions</h1>
             <p className="flex items-start gap-3 leading-7 text-slate-600"><ShieldCheckIcon className="mt-1 h-5 w-5 shrink-0" />
                 Preview changes for {business.name}. Only your separate approval here can send, publish or change a live account.</p>
+            {showPageDraft && !Object.keys(pageDraft || {}).length && <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                These suggestions are no longer available. Check the latest Content Marketing Manager report and your WordPress connection.
+            </p>}
             {context && <div className={BOX}>
                 <h2 className="font-semibold">{context.title}</h2>
                 {context.result && <div className="mt-2 space-y-2 leading-6 text-slate-700">
@@ -269,7 +272,7 @@ export default function Execution({ business, channels, context, previewUrl, dra
                     : 'After approval, the original AI connection can read this action’s channel and status.'}</p>
             </div>}
             {history.some(item => ['running','queued'].includes(item.status)) && <Updates />}
-            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid])} channels={channels} previewUrl={previewUrl} draftsUrl={draftsUrl} context={context} />
+            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid, showPageDraft])} showPageDraft={showPageDraft} channels={channels} previewUrl={previewUrl} draftsUrl={draftsUrl} context={context} pageDraft={pageDraft} />
                 : <p>No eligible destination is connected. Contact SiteToSpend to set up a verified destination.</p>}
             <h2 className="text-2xl font-semibold">Your reviews and results</h2>
             {!history.length && <p className="text-slate-600">Preview a change to see its full details here.</p>}

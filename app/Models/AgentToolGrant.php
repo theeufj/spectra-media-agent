@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Model;
  * Only the selected resource is in scope. The granting owner and exact
  * assignments are rechecked before each use, including in queue workers.
  *
+ * @property \Carbon\CarbonImmutable|null $checked_at
+ * @property \Carbon\CarbonImmutable|null $last_read_at
  * @property int|null $google_authorization_id
  * @property array $credentials
  * @property list<int> $hire_ids
@@ -21,6 +23,6 @@ final class AgentToolGrant extends Model
 
     protected function casts(): array
     {
-        return ['credentials' => 'encrypted:array', 'hire_ids' => 'array'];
+        return ['checked_at' => 'immutable_datetime', 'last_read_at' => 'immutable_datetime', 'credentials' => 'encrypted:array', 'hire_ids' => 'array'];
     }
 }

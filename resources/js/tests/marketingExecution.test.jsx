@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { router, usePoll } from '@inertiajs/react';
+import { router, usePage, usePoll } from '@inertiajs/react';
 import Execution from '@/Pages/Agents/Execution';
 import Workspace from '@/Pages/Agents/Workspace';
 
 vi.mock('@/Layouts/AgentLayout', () => ({ default: ({ children }) => <main>{children}</main> }));
 vi.mock('@inertiajs/react', async (original) => ({
-    ...await original(), Head: () => null, usePage: () => ({ props: {} }), usePoll: vi.fn(),
+    ...await original(), Head: () => null, usePage: vi.fn(() => ({ props: {} })), usePoll: vi.fn(),
 }));
 
 const business = { uuid: 'cycles', name: 'City Cycles', website: 'https://example.org' };
@@ -31,6 +31,48 @@ afterEach(() => {
 });
 
 describe('Owner live actions', () => {
+    it('opens reports when an active agent runs from shared business feeds alone', () => {
+        usePage.mockReturnValueOnce({props:{businessFeeds:{agents:[{uuid:'crm', shared:true}]}}});
+        const hire = {uuid:'crm', role:'crm_lifecycle_manager', name:'CRM & Lifecycle Manager', status:'active', items:[]};
+        render(<Workspace business={business} hires={[hire]} enabled canApprove tools={[]} />);
+        expect(button('Manage tool access')).toBeVisible();
+        expect(screen.getByRole('heading', {name:hire.name})).toBeVisible();
+    });
+
+    it('links the latest website-based brief directly to WordPress only when available', () => {
+        const hire = {uuid:'assignment', role:'content_marketing_manager', ownerSetup:true, name:'Content Marketing Manager',
+            status:'active', items:[{uuid:'work', status:'completed', action:'plan_content', report:{title:'Article brief'}}]};
+        const workspace = props => <Workspace business={business} hires={[hire]} enabled canApprove tools={[]} executionUrl="/actions" {...props} />;
+        const { rerender } = render(workspace());
+        const link = () => screen.queryByRole('link', { name:'Review WordPress title and excerpt' });
+        expect(screen.getByText(/WordPress previews require/)).toBeVisible();
+        expect(link()).toBeNull();
+        rerender(workspace({wordpressAvailable:true}));
+        expect(link()).toHaveAttribute('href', '/actions?draft=work');
+        rerender(workspace({wordpressAvailable:true, hires:[{...hire, items:[{uuid:'failed', status:'failed'}, ...hire.items]}]}));
+        expect(link()).toBeNull();
+    });
+
+    it('selects WordPress without submitting or prefilling anything on a handoff', () => {
+        render(page({pageDraft:{title:'Bicycle repairs'}, showPageDraft:true}));
+        expect(screen.getByLabelText(/^Destination/)).toHaveValue('wordpress');
+        expect(screen.getByLabelText('New page title')).toHaveValue('');
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
+    it('prepares only the page fields explicitly picked from Content Marketing Manager', () => {
+        const pageDraft = { title: 'Bicycle repairs', excerpt: 'Ask a mechanic about repairs.' };
+        render(page({ pageDraft }));
+        expect(screen.queryByText(pageDraft.excerpt)).toBeNull();
+        select('wordpress');
+        fireEvent.click(button('Use as page title'));
+        expect(screen.getByLabelText('New page title')).toHaveValue(pageDraft.title);
+        expect(screen.getByLabelText('New excerpt')).toHaveValue('');
+        fireEvent.click(button('Use as excerpt'));
+        expect(screen.getByLabelText('New excerpt')).toHaveValue(pageDraft.excerpt);
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
     it('exposes the workspace link only in an enabled owner view with an eligible destination', () => {
         const workspace = (props = {}) => <Workspace business={business} hires={[]} enabled canApprove executionUrl="/actions" {...props} />;
         const { rerender } = render(workspace());

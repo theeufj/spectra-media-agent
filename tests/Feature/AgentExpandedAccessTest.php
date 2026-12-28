@@ -27,6 +27,11 @@ final class AgentExpandedAccessTest extends TestCase
 {
     use DatabaseTransactions;
 
+    private const ORIGINAL_TEAM = [
+        'seo_auditor', 'tag_manager', 'conversion_manager', 'reporting_analyst',
+        'paid_media_manager', 'competitor_analyst', 'ad_creative_producer',
+    ];
+
     private const CLARITY = 'https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=3';
 
     private const DASHBOARD = [
@@ -89,7 +94,7 @@ final class AgentExpandedAccessTest extends TestCase
 
     private function setupAllSeven(): void
     {
-        $this->workspace(array_keys(config('agent_work.roles')));
+        $this->workspace(self::ORIGINAL_TEAM);
         Http::fake([
             self::CLARITY => Http::response(self::DASHBOARD),
             'https://1.1.1.1/shop' => Http::response('<html><head><title>Cycles</title></head><body><h1>Repairs</h1></body></html>'),
@@ -255,7 +260,7 @@ final class AgentExpandedAccessTest extends TestCase
         ] as $prompt => $goal) {
             $reply = $call('ask_marketing_manager', ['question' => $prompt]);
             $this->assertSame($goal, $reply['goal']);
-            $this->assertSame(InvestigationGoals::roles($goal), array_column($reply['tasks'], 'role'));
+            $this->assertSame(array_values(array_intersect(InvestigationGoals::roles($goal), self::ORIGINAL_TEAM)), array_column($reply['tasks'], 'role'));
             $this->assertSame('completed', $reply['status']);
             $this->assertNotEmpty($reply['recommendations']);
             $this->assertSame([true], array_unique(array_column($reply['tasks'], 'reused')));

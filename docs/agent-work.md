@@ -16,13 +16,13 @@ After website setup, open **View reports → Marketing Manager** as a verified b
 
 | Question | Assignments the manager checks |
 | --- | --- |
-| What should we work on first? | All seven agents |
-| Why aren’t visitors converting? | Conversion Manager, Tag Manager, Reporting Analyst, Paid Media Manager |
-| Which channels are bringing results? | Reporting Analyst, Paid Media Manager, Conversion Manager, SEO Auditor |
-| How can customers find us? | SEO Auditor, Competitor Analyst, Reporting Analyst |
-| Which message should we test? | Ad Creative Producer, Competitor Analyst, Paid Media Manager, Conversion Manager |
+| What should we work on first? | All assigned specialists, up to ten |
+| Why aren’t visitors converting? | Conversion Manager, Tag Manager, Reporting Analyst, Paid Media Manager, CRM & Lifecycle Manager |
+| Which channels are bringing results? | Reporting Analyst, Paid Media Manager, Conversion Manager, SEO Auditor, CRM & Lifecycle Manager |
+| How can customers find us? | SEO Auditor, Competitor Analyst, Reporting Analyst, Content Marketing Manager |
+| Which message should we test? | Ad Creative Producer, Competitor Analyst, Paid Media Manager, Conversion Manager, Social Media Manager, Content Marketing Manager |
 
-For a one-off question, the manager can request a report or draft only from an active assignment set up through the owner’s connected sources. A changed team or scope requires a new preview. Paused, unassigned and unavailable roles appear as gaps. Approvals still go through the individual agent. No assignment, permission, schedule, live tag or campaign changes as a result.
+For a one-off question, the manager can request a report or draft only from an active assignment set up through the owner’s connected sources. A changed team or scope requires a new preview. Inactive or unavailable specialists can appear as gaps. The three additional roles appear only when assigned and within the connection’s scope. Older investigations retain their original team. Approvals still go through the individual agent. No assignment, permission, schedule, live tag or campaign changes as a result.
 
 Matching work already in progress, awaiting approval or completed successfully in the last five minutes can serve multiple questions. The existing queue runs fresh work. The five most recent investigations show progress and link to the original checks. A failed, expired or incomplete result supplies no joint evidence. A report drops out when access changes, a newer check succeeds or fails, or the check is more than a week old.
 
@@ -122,11 +122,30 @@ Assignment sends no new invitation, starts no work and grants no access to exist
 | --- | --- | --- |
 | SEO Auditor | Website | Search Console and GA4 totals |
 | Tag Manager | Website | Selected live GTM container and GA4 totals |
-| Reporting Analyst | GA4, HubSpot or ad performance | Other connected totals |
-| Conversion Manager | GA4, HubSpot, Microsoft Clarity or anonymous event references | Live tag inventory. Sessions alone cannot confirm a conversion. |
-| Paid Media Manager | A connected Google Ads or Microsoft Advertising account, or a manual performance export with a budget | Optional daily target for live account pacing, GA4 totals |
+| Reporting Analyst | GA4, HubSpot, ad performance or business feeds | Other connected totals |
+| Conversion Manager | GA4, HubSpot, Microsoft Clarity, business feeds or anonymous event references | Live tag inventory. Sessions alone cannot confirm a conversion. |
+| Paid Media Manager | A Google Ads or Microsoft Advertising account, an approved ad cost feed (including managed Meta Ads), or a manual performance export with a budget | Optional daily target for live account pacing, GA4 totals |
 | Competitor Analyst | Choose a suggested website or enter a public competitor page | Public page comparison |
 | Ad Creative Producer | Image prompt in Creative Studio or approved brief for ad copy | Brand kit, reference image and ad performance context |
+| CRM & Lifecycle Manager | HubSpot, a sales feed or a website feed | Open deals without an owner or a recorded next activity. Anonymous feeds can match sales with earlier enquiries. |
+| Social Media Manager | Confirm the public website | Approved publishing dates and counts in Content Studio. Drafts cover Facebook, Instagram and Google Business Profile. |
+| Content Marketing Manager | Confirm the public website | Website topics, article brief, title, excerpt, opening, newsletter adaptation and image brief. |
+
+### Source access and freshness
+
+Use **Connect your data** to review the selected account, recipients and latest read. The shared reporting registry uses the existing provider logins and encrypted resource permissions. A business can save a connection privately. Assigning another specialist does not grant it the existing connection. Owners must approve changes. Existing MCP clients also require an explicit selection to read new agents.
+
+The latest read can come from the short-lived reporting cache. Its timestamp describes the check, not the date of the underlying activity. A new grant waits for its first read. After eight days without a successful read it shows as overdue. Errors, incomplete data and deferred requests have separate states. Reconnect a failed source or request a new report as appropriate.
+
+**Business feeds** appears when an administrator has provisioned a source. Owners select the exact feeds and agent assignments, or save a private selection. Each selected agent can read the whole selection. Use **Clear selection and access** to withdraw that permission. **Refresh reports** reads the latest saved days. It does not request new data from a custom system. Check how many of the seven closed business days are available. Multiple revisions of one day count once. See [Daily sources and revenue attribution](agent-sources.md#connect-business-feeds-and-attribute-revenue) and [Managed Meta Ads](agent-meta-ads.md).
+
+### Working with the new specialists
+
+- **CRM & Lifecycle Manager** uses the existing read-only HubSpot deal connection. It compares current open deals with the subset missing owners, missing next activities and older enquiries without a next activity. These counts overlap. The older group uses the deal creation date, which does not tell you when the last conversation took place. Only aggregate counts enter reports. The private follow-up template sends no email. An anonymous feed alone cannot identify open HubSpot deals.
+- **Social Media Manager** checks the prior week’s publishing counts and proposes dates for the next seven days. These checks cover approved SiteToSpend calendar entries only. The owner can open a suggestion in Content Studio to prepare a private post. Check other calendars, account eligibility and the destination before separate approval.
+- **Content Marketing Manager** prepares a brief and starter copy using the confirmed public website. The latest valid report can prefill a WordPress title or excerpt when a destination is already available, and can supply an image brief to Creative Studio when the business has access. The owner still chooses whether to generate an image, save a preview or approve a change. No post or website update occurs when an agent runs.
+
+Existing publishing assignments still apply. Facebook, Instagram and Creative Studio images use Ad Creative Producer. Google Business Profile and WordPress require SEO Auditor. Adding a new planning specialist does not transfer an existing destination or its publishing rights.
 
 ### Importing data
 
@@ -171,6 +190,8 @@ Open the latest report in the business workspace. **Recommendations from Busines
 | Conversion Manager | Uses booking, cancellation and measurement definitions to interpret mismatches. Checks explicit limits on missing and duplicate rows when an export is available. |
 | Reporting Analyst | Compares eligible totals with their own targets. Keeps ad conversions, GA4 events and won deals separate. |
 | Paid Media Manager | Checks spend against the specified percentage of the weekly budget and flags audience and placement reviews. The approved budget remains the source of truth. |
+| CRM & Lifecycle Manager | Uses approved guidance on the offer, sales stages and contact permissions to flag checks for the owner. |
+| Social Media Manager and Content Marketing Manager | Check draft wording against approved business references locally. The writer receives public topics. Private guidance stays out of shared reports. |
 
 For numeric comparisons, write a **Goals and targets** note using just the applicable lines below. Replace the whole numbers and keep the percent sign for budget use. Put qualifications in a separate note and leave out any target that cannot be expressed unconditionally.
 

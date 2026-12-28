@@ -142,7 +142,7 @@ final class AgentMcpOAuthController extends Controller
         $creativeRequested = in_array(Connections::CREATIVE_SCOPE, $requested, true);
         $input = $request->validate([
             'decision' => 'required|in:allow', 'business' => 'required|uuid',
-            'agents' => 'required|array|list|min:1|max:7', 'agents.*' => 'required|uuid|distinct:strict',
+            'agents' => 'required|array|list|min:1|max:10', 'agents.*' => 'required|uuid|distinct:strict',
             'can_investigate' => $investigationRequested ? 'sometimes|boolean' : 'prohibited',
             'can_create' => $creativeRequested ? 'sometimes|boolean' : 'prohibited',
         ]);

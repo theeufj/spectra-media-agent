@@ -50,6 +50,7 @@ final class AgentOnboardingController extends Controller
                 ...$source->only(['uuid', 'name', 'kind', 'currency', 'revoked_at']),
                 'last_day' => $source->getAttribute('days_max_day'), 'native' => $source->native_binding !== null,
                 'next_import' => $source->next_import_at, 'import_issue' => $source->import_issue,
+                'metaGoal' => str_starts_with($source->native_binding ?? '', 'meta_ads:') ? ($source->import_settings['goal'] ?? null) : null,
             ]) : collect();
         $requested = $operator ? $request->session()->pull('requested_work') : null;
         $secret = $operator && $enabled ? $request->session()->pull('agent_source_token') : null;
@@ -64,15 +65,17 @@ final class AgentOnboardingController extends Controller
             && $user->hasVerifiedEmail() && ! $user->banned_at ? app(StudioWorkspace::class)->hire($customer) : null;
         $access = [];
         if ($owner && $customer->agent_invite_only && ! $customer->hasAdvertising()) {
+            $destinations = app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer);
             $access = [
                 'connectionsUrl' => \App\Http\Middleware\RequireAgentMcp::available($request) && ! $user->banned_at
                     ? route('agents.connections.index', $customer) : null,
                 'contentUrl' => route('agents.content.index', $customer),
-                'executionUrl' => app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer)
-                    ? route('agents.execution.index', $customer) : null,
+                'executionUrl' => $destinations ? route('agents.execution.index', $customer) : null,
+                'wordpressAvailable' => isset($destinations['wordpress']),
                 'knowledgeUrl' => route('agents.knowledge.index', $customer),
                 'studioUrl' => $creativeHire ? route('agents.studio.index', $customer) : null,
                 'tools' => app(AgentTools::class)->checklist($customer, $user),
+                'businessFeeds' => app(\App\Services\AgentWork\Connectors\BusinessFeeds::class)->options($customer),
                 'googleGroupAvailable' => \App\Services\AgentWork\GoogleReportingAccess::enabled(),
                 'choices' => app(AgentToolAccessController::class)->choices($request, $customer),
             ];
@@ -99,7 +102,13 @@ final class AgentOnboardingController extends Controller
                 'ownerWorkspaceUrl' => $enabled && $customer->agent_invite_only && $user->isOwnerOf($customer)
                     ? route('agents.workspace', $customer) : null,
             ] : []),
-            'business' => $customer->only(['uuid', 'name', 'website', 'timezone']),
+            'business' => $customer->only(['uuid', 'name', 'website', 'timezone']) + ($operator && $enabled && $customer->agent_invite_only ? [
+                'metaAds' => [
+                    'configured' => \App\Services\FacebookAds\AgentAdPerformance::configured(),
+                    'currency' => $customer->billingCurrency(),
+                    'account' => $customer->facebook_ads_account_id,
+                ],
+            ] : []),
             'weeklyReviewUrl' => $enabled && $customer->website && $customer->agent_invite_only && ! $customer->hasAdvertising()
                 && ($operator || $owner) && ! $request->session()->has('impersonate_user_id') && ! $user->banned_at
                 ? route($operator ? 'admin.agents.weekly-review' : 'agents.weekly-review.show', $customer) : null,
@@ -219,7 +228,7 @@ final class AgentOnboardingController extends Controller
                 'deadline' => $item->deadline_at, 'failure' => $item->failure['message'] ?? null,
                 'period' => $item->periodLabel(), 'revision' => $item->revision,
                 'replaced' => $item->status === 'awaiting_approval' && str_starts_with($item->request_key, 'replace:'),
-                'outdated' => $item->revision && (! $item->is_current || $item->needs_refresh),
+                'outdated' => $item->needs_refresh || ($item->revision && ! $item->is_current),
                 'scan' => isset($item->scan_state['pending']) ? [
                     'checked' => count($item->scan_state['pages']), 'pending' => count($item->scan_state['pending']),
                 ] : null,

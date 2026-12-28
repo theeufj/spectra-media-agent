@@ -7,6 +7,7 @@ use App\Models\MarketingDestination;
 use App\Models\MarketingExecution;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\EditorialDrafts;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\MailchimpCampaign;
@@ -23,11 +24,11 @@ final class MarketingExecutionController extends Controller
 {
     public function __construct(private readonly MarketingActions $actions, private readonly AgentTools $tools, private readonly Destinations $destinations) {}
 
-    public function index(Request $request, Customer $customer): Response
+    public function index(Request $request, Customer $customer, EditorialDrafts $drafts): Response
     {
         $owner = $request->user();
         $this->tools->requireOwner($owner, $customer);
-        $data = $request->validate(['task' => 'nullable|uuid']);
+        $data = $request->validate(['task' => 'nullable|uuid', 'draft' => 'nullable|uuid']);
         $context = isset($data['task']) ? $this->actions->context($owner, $customer, $data['task']) : null;
         $history = MarketingExecution::forCustomer($customer)->where('requested_by', $owner->id)->whereNull('content_post_id')
             ->orderByRaw("case when status in ('review','running','queued','unconfirmed') then 0 else 1 end")
@@ -39,6 +40,7 @@ final class MarketingExecutionController extends Controller
                     ? route('agents.execution.mailchimp.results', [$customer, $action]) : null,
                 'linked' => $action->follow_up_uuid !== null,
             ]);
+        $channels = $this->actions->options($customer, $context);
         Inertia::encryptHistory();
 
         return Inertia::render('Agents/Execution', [
@@ -47,7 +49,9 @@ final class MarketingExecutionController extends Controller
             'previewUrl' => route('agents.execution.preview', $customer),
             'draftsUrl' => route('agents.execution.mailchimp.drafts', $customer),
             'context' => $context,
-            'channels' => $this->actions->options($customer, $context),
+            'channels' => $channels,
+            'showPageDraft' => ! $context && isset($data['draft']),
+            'pageDraft' => fn () => ! $context && isset($channels['wordpress']) ? $drafts->page($customer, $data['draft'] ?? null) : [],
             'history' => $history,
         ]);
     }
