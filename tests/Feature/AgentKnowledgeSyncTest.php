@@ -97,6 +97,92 @@ final class AgentKnowledgeSyncTest extends TestCase
         return app(BusinessKnowledge::class)->resolve($agent ?? $this->hire, $query)['results'];
     }
 
+    #[TestWith(['google'])]
+    #[TestWith(['onedrive'])]
+    #[TestWith(['notion'])]
+    public function test_only_shared_agent_receives_amended_document_and_loses_it_when_withdrawn(string $provider): void
+    {
+        Mail::fake();
+        $this->business->forceFill(['website' => 'https://1.1.1.1/shop'])->saveQuietly();
+        $tools = app(AgentTools::class);
+        $tools->grant($this->owner, $this->business, 'hubspot', 'deals', 'HubSpot', ['token' => 'fixture']);
+        $recipient = $this->business->agentHires()->where('role', 'conversion_manager')->sole();
+        $other = $this->business->agentHires()->where('role', 'reporting_analyst')->sole();
+        $before = 'HubSpot conversion tracking must distinguish phone bookings from website bookings.';
+        $after = 'HubSpot conversion tracking must account for cancellations and refunds.';
+        $page = ['id' => (string) Str::uuid(), 'object' => 'page', 'properties' => [
+            'Name' => ['type' => 'title', 'title' => [['plain_text' => 'Policy']]],
+        ]];
+        $graph = 'https://graph.microsoft.com/v1.0/me/drive/';
+        $file = ['id' => 'private-id', 'name' => 'Policy.txt', 'file' => ['mimeType' => 'text/plain']];
+        Http::fake([
+            'https://api.hubapi.com/crm/v3/objects/deals/search' => Http::response(['total' => 4]),
+            'https://www.googleapis.com/drive/v3/files*' => Http::sequence()
+                ->push(['files' => [self::ITEM]])->push(self::ITEM)->push($before)->push(self::ITEM)->push($after),
+            $graph.'root/children*' => Http::response(['value' => [$file]]),
+            $graph.'items/private-id?*' => Http::response($file),
+            $graph.'items/private-id/content' => Http::sequence()->push($before, 200, ['Content-Type' => 'text/plain'])
+                ->push($after, 200, ['Content-Type' => 'text/plain']),
+            'https://api.notion.com/v1/search' => Http::response(['results' => [$page]]),
+            'https://api.notion.com/v1/pages/'.$page['id'] => Http::response($page),
+            'https://api.notion.com/v1/pages/'.$page['id'].'/markdown' => Http::sequence()
+                ->push(['id' => $page['id'], 'truncated' => false, 'markdown' => $before])
+                ->push(['id' => $page['id'], 'truncated' => false, 'markdown' => $after]),
+        ]);
+        if ($provider !== 'google') {
+            config(["knowledge_cloud.$provider.client_id" => 'test-client', "knowledge_cloud.$provider.client_secret" => 'test-secret',
+                "knowledge_cloud.$provider.redirect_uri" => 'https://example.org/redirect']);
+            app(CloudConnections::class)->connect($this->owner, $this->business, $provider, [
+                'client_id' => 'test-client', 'access_token' => 'private-credential', 'expires_at' => time() + 3600,
+            ]);
+        }
+        $connection = Connection::forCustomer($this->business)->where('provider', $provider)->sole();
+        $selection = $this->postJson($this->url('browse', $connection))->assertOk()->assertDontSee('private-id')
+            ->assertDontSee('private-credential')->assertDontSee($page['id'])->json('items.0.id');
+        $this->post($this->url('import', $connection), [
+            'title' => 'Conversion rules', 'category' => 'measurement', 'selection' => $selection,
+            'enabled' => true, 'roles' => [$recipient->role], 'assignments' => [$recipient->uuid],
+        ])->assertSessionHasNoErrors();
+        $source = Source::forCustomer($this->business)->sole();
+        $run = function (AgentHire $hire): array {
+            $item = $hire->workItems()->where('status', 'queued')->sole();
+            app()->call([new RunAgentWork($this->business->id, $hire->id, $item->id), 'handle']);
+            $this->assertSame('completed', $item->refresh()->status);
+
+            return $item->events()->where('event', 'completed')->sole()->evidence;
+        };
+        $cited = fn () => $this->get(route('agents.knowledge.index', $this->business))->assertOk()
+            ->assertDontSee('private-credential')->viewData('page')['props']['sources'][0]['cloud']['citedRoles'];
+        $visible = fn (array $report) => ReportKnowledge::present($report, app(BusinessKnowledge::class)->titles($recipient));
+        foreach ([1 => 'Bookings across channels', 2 => 'Final conversion status'] as $version => $title) {
+            if ($version === 2) {
+                $this->post($this->url('refresh', $source), ['version' => 1])->assertSessionHasNoErrors();
+            }
+            $this->sync($source);
+            $this->assertSame('ready', $source->refresh()->status);
+            $this->assertSame($version, $source->version);
+            $this->assertSame([], $cited());
+            if (isset($report)) {
+                $this->assertArrayNotHasKey('knowledge', $visible($report));
+                $this->post(route('agents.tools.refresh', [$this->business, 'hubspot']))->assertSessionHasNoErrors();
+            }
+            $report = $run($recipient);
+            $this->assertSame($version, $report['knowledge_sources'][0]['version']);
+            $this->assertSame($title, $visible($report)['knowledge']['guidance'][0]['title']);
+            $this->assertArrayNotHasKey('knowledge_sources', $run($other));
+            $this->assertSame([$recipient->role], $cited());
+        }
+        $this->delete($this->url('disconnect', $connection))->assertSessionHasNoErrors();
+        $this->assertModelMissing($source);
+        $this->assertArrayNotHasKey('knowledge', $visible($report));
+        $this->post(route('agents.tools.refresh', [$this->business, 'hubspot']))->assertSessionHasNoErrors();
+        $this->assertArrayNotHasKey('knowledge_sources', $run($recipient));
+        Http::assertNotSent(fn ($r) => $r->method() !== 'GET' && ! in_array($r->url(), [
+            'https://api.notion.com/v1/search', 'https://api.hubapi.com/crm/v3/objects/deals/search',
+        ], true));
+        Mail::assertNothingOutgoing();
+    }
+
     public function test_hourly_refresh_is_independent_per_business_idempotent_and_read_only(): void
     {
         Http::fake(['*' => Http::sequence()->push(['files' => [self::ITEM]])

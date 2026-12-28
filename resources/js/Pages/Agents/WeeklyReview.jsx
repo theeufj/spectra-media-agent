@@ -1,5 +1,6 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeftIcon, ArrowRightIcon, PrinterIcon } from '@heroicons/react/24/outline';
+import DeliveryCosts from '@/Components/AgentDeliveryCosts';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { BUTTON, LINK } from '@/Components/CreativeStudio/StudioControls';
 import { PRIMARY, FIELD } from '@/Components/ContentStudio/Controls';
@@ -41,7 +42,7 @@ function Assessment({ reviewUrl, business, week, entry }) {
         post(reviewUrl, { preserveScroll: false });
     }}>
         <div><h2 className="text-xl font-semibold tracking-tight">{entry ? 'Update the review' : 'Review this week'}</h2>
-            <p className="mt-1 text-sm leading-6 text-slate-600">Enter minutes for the whole business, including the owner. We add {duration(week.staff)} of logged staff time automatically. Your business owners and SiteToSpend administrators can see the review.</p></div>
+            <p className="mt-1 text-sm leading-6 text-slate-600">Enter minutes for the whole business, including the owner. Exclude time already logged. We add {duration(week.staff)} of logged staff time automatically. Your business owners and SiteToSpend administrators can see the review.</p></div>
         {week.reason === 'Week in progress' && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Save a draft now, then return after Sunday to confirm the final totals.</p>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{fields.map(input)}</div>
         <div className="grid gap-4 border-t border-stone-200 pt-5 sm:grid-cols-2">
@@ -69,7 +70,7 @@ function Score({ title, result, note }) {
     </div>;
 }
 
-export default function WeeklyReview({ business, workspaceUrl, reviewUrl, operator, previous, next, current, agents, entry, weeks, pilot }) {
+export default function WeeklyReview({ business, workspaceUrl, reviewUrl, operator, previous, next, current, agents, entry, weeks, pilot, deliveryCosts }) {
     const { flash } = usePage().props;
     const week = weeks.at(-1);
     const url = day => reviewUrl + '?week=' + day;
@@ -122,6 +123,7 @@ export default function WeeklyReview({ business, workspaceUrl, reviewUrl, operat
                 </dl>
                 <p className="mt-4 text-sm">Including logged staff time, recurring work took {duration(week.human)}. {values.quality ? 'Quality and deadlines met.' : 'Quality or deadline missed.'} {values.safe ? 'No critical incident reported.' : 'Critical incident reported.'}</p>
             </section>}
+            {operator && deliveryCosts && <DeliveryCosts key={deliveryCosts.version} costs={deliveryCosts} week={week} review={values} />}
             {!operator && <Assessment key={week.week + '-' + entry?.revision} {...{ reviewUrl, business, week, entry }} />}
         </div>
     </AgentLayout>;

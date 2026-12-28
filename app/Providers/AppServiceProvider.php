@@ -244,6 +244,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(\App\Models\AgentHire::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentActionRule::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentInvestigation::class, \App\Policies\AgentWorkPolicy::class);
+        Gate::policy(\App\Models\AgentDeliveryIssue::class, \App\Policies\AgentDeliveryPolicy::class);
         Gate::policy(\App\Models\AgentWorkItem::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentSiteIssue::class, \App\Policies\AgentWorkPolicy::class);
         Gate::policy(\App\Models\AgentWorkEvent::class, \App\Policies\AgentWorkPolicy::class);
@@ -255,6 +256,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(\App\Models\AgentFollowUp::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentPilotBrief::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\AgentWeeklyReview::class, \App\Policies\PrivateWorkspacePolicy::class);
+        Gate::policy(\App\Models\AgentDeliveryCost::class, \App\Policies\AgentDeliveryCostPolicy::class);
         Gate::policy(\App\Models\MarketingPlan::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\MarketingDestination::class, \App\Policies\PrivateWorkspacePolicy::class);
         Gate::policy(\App\Models\ContentPost::class, \App\Policies\PrivateWorkspacePolicy::class);

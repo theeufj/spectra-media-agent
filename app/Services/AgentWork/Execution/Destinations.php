@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 final class Destinations
 {
@@ -51,6 +52,15 @@ final class Destinations
             return null;
         }
 
+        $binding = $destination->binding;
+        unset($binding['authorized_by']);
+        try {
+            if (! hash_equals($destination->target, $this->target($destination->channel, $binding))) {
+                return null;
+            }
+        } catch (ValidationException) {
+            return null;
+        }
         if (isset($destination->binding['authorized_by'])) {
             $owner = User::find($destination->binding['authorized_by']);
             if (! $owner || $owner->banned_at || ! $owner->hasVerifiedEmail() || ! $owner->isOwnerOf($business)) {

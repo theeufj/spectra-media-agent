@@ -231,7 +231,7 @@ final class MetaPublishingTest extends TestCase
         $binding = ['page_id' => '123', 'page_token' => 'owner-private'];
         $plan = $channel->prepare($business, $binding, ['message' => 'Open today']);
         $this->assertStringNotContainsString('private', json_encode($plan));
-        $this->assertSame('123_999', $channel->execute($business, $binding, $plan['payload'])['reference']);
+        $this->assertSame('123_999', $channel->execute($business, $binding, $plan['payload'], static fn () => null)['reference']);
         Http::assertSentCount(6);
         foreach (Http::recorded()->pluck(0) as $request) {
             $this->assertTrue($request->hasHeader('Authorization', 'Bearer owner-private'));

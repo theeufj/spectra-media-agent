@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 /** Calendar weeks use the business clock. Report counts never turn into estimated labour savings. */
 final readonly class WeeklyReview
 {
-    public function __construct(private AgentCatalogue $catalogue) {}
+    public function __construct(private AgentCatalogue $catalogue, private DeliveryCosts $costs) {}
 
     public function week(Customer $business, ?string $date): CarbonImmutable
     {
@@ -58,6 +58,7 @@ final readonly class WeeklyReview
             'next' => $week->lt($current) ? $week->addWeek()->toDateString() : null,
             'weeks' => $weeks, 'agents' => $roles,
             'entry' => $previous ? ['revision' => $previous->revision, 'values' => $previous->assessment] : null,
+            ...($operator ? ['deliveryCosts' => $this->costs->page($business, $week, $previous, array_sum(array_column($roles, 'staff')))] : []),
             'pilot' => [
                 'weeks' => $complete,
                 'result' => $complete < 4 ? null : self::score($baseline, $human),
@@ -84,12 +85,8 @@ final readonly class WeeklyReview
         $issues = array_sum(array_column($roles, 'issues'));
         $baseline = (int) ($entry['baseline'] ?? 0);
         $human = $staff + array_sum(Arr::only($entry ?? [], ['delivery', 'review', 'rework', 'upkeep']));
-        $reason = match (true) {
-            ! $closed => 'Week in progress',
-            ! $entry => 'Awaiting review',
-            $review->timezone !== $week->timezoneName => 'Time zone changed',
-            $review->created_at->lt($week->addWeek()->utc()) => 'Week ended · confirm review',
-            $entry['staff'] !== $staff || $entry['reports'] !== $reports || $entry['issues'] !== $issues => 'Activity changed · review again',
+        $pending = $closed ? $this->reviewPending($week, $review, $staff, $reports, $issues) : 'Week in progress';
+        $reason = $pending ?? match (true) {
             ! $reports => 'No usable reports',
             $entry['accepted'] !== $entry['due'] => 'Incomplete delivery',
             ! $entry['quality'] => 'Quality or deadline missed',
@@ -105,6 +102,40 @@ final readonly class WeeklyReview
             'comparable' => ! $reason, 'reason' => $reason,
             'score' => $reason ? null : self::score($baseline, $human),
         ];
+    }
+
+    /** A reviewed delivery can miss its target. Only absent or stale decisions need another review. */
+    private function reviewPending(CarbonImmutable $week, ?AgentWeeklyReview $review, int $staff, int $reports, int $issues): ?string
+    {
+        $entry = $review?->assessment;
+
+        return match (true) {
+            ! $entry => 'Awaiting review',
+            $review->timezone !== $week->timezoneName => 'Time zone changed',
+            $review->created_at->lt($week->addWeek()->utc()) => 'Week ended · confirm review',
+            $entry['staff'] !== $staff || $entry['reports'] !== $reports || $entry['issues'] !== $issues => 'Activity changed · review again',
+            default => null,
+        };
+    }
+
+    /** @return array<string, string> Closed weeks that still need a current owner decision. */
+    public function pending(Customer $business, CarbonImmutable $from, CarbonImmutable $until): array
+    {
+        $reviews = AgentWeeklyReview::forCustomer($business)->whereBetween('week_start', [$from->toDateString(), $until->subDay()->toDateString()])
+            ->orderBy('revision')->get()->keyBy('week_start');
+        $activity = $reviews->isEmpty() ? [] : $this->activity($business, $from, $until);
+        $pending = [];
+        for ($week = $from; $week->lt($until); $week = $week->addWeek()) {
+            $key = $week->toDateString();
+            $roles = $activity[$key] ?? [];
+            $reason = $this->reviewPending($week, $reviews->get($key), array_sum(array_column($roles, 'staff')),
+                array_sum(array_column($roles, 'reports')), array_sum(array_column($roles, 'issues')));
+            if ($reason !== null) {
+                $pending[$key] = $reason;
+            }
+        }
+
+        return $pending;
     }
 
     /** Only counts may leave this service. Exclude private plans, action payloads, and credentials. */
@@ -144,6 +175,17 @@ final readonly class WeeklyReview
         }
 
         return $activity;
+    }
+
+    public function saveCosts(User $admin, Customer $business, array $data): void
+    {
+        DB::transaction(function () use ($admin, $business, $data) {
+            $locked = Customer::lockForUpdate()->findOrFail($business->id);
+            $week = $this->week($locked, $data['week']);
+            $review = AgentWeeklyReview::forCustomer($locked)->where('week_start', $data['week'])->latest('revision')->first();
+            $roles = $this->activity($locked, $week, $week->addWeek())[$data['week']] ?? [];
+            $this->costs->save($admin, $locked, $week, $review, array_sum(array_column($roles, 'staff')), $data);
+        });
     }
 
     public function save(User $owner, Customer $business, array $data): void

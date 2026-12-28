@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AgentDeliveryCost;
 use App\Models\AgentWeeklyReview;
 use App\Models\AgentWorkItem;
 use App\Models\Customer;
@@ -153,5 +154,129 @@ class AgentWeeklyReviewTest extends TestCase
         $this->post($this->url, $this->values())->assertNotFound();
         $this->actingAs($this->owner)->withSession(['impersonate_user_id' => $admin->id])->post($this->url, $this->values())->assertForbidden();
         $this->assertSame(1, AgentWeeklyReview::forCustomer($this->business)->count());
+    }
+
+    private function admin(): User
+    {
+        $admin = User::factory()->create();
+        $admin->roles()->attach(Role::unguarded(fn () => Role::firstOrCreate(['name' => 'admin'])));
+
+        return $admin;
+    }
+
+    /** @phpstan-impure */
+    private function costs(): array
+    {
+        return $this->get(route('admin.agents.weekly-review', $this->business))
+            ->assertOk()->viewData('page')['props']['deliveryCosts'];
+    }
+
+    private function sheet(array $costs): array
+    {
+        return [
+            'week' => '2027-01-25', 'version' => $costs['version'],
+            'delivery_costs' => [
+                'client_review' => 60, 'client_other' => 300, 'client_setup' => 30,
+                'roles' => [
+                    ['name' => 'Private operator', 'rate' => '60.00', 'logged' => 0, 'extra' => 120, 'setup' => 30, 'development' => 0],
+                    ['name' => 'Support', 'rate' => '90.01', 'logged' => 0, 'extra' => 0, 'setup' => 60, 'development' => 30],
+                ],
+                'recurring' => ['fee' => '400.00', 'tools' => '20.00', 'overhead' => '20.00'],
+                'setup' => ['fee' => '200', 'tools' => '0', 'overhead' => '0'],
+            ],
+        ];
+    }
+
+    public function test_private_role_costs_distinguish_client_setup_and_development_without_changing_four_week_result(): void
+    {
+        foreach (['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'] as $day) {
+            $this->report($day);
+            $this->post($this->url, $this->values($day))->assertSessionHasNoErrors();
+        }
+        $before = $this->props()['pilot'];
+        $this->actingAs($this->admin());
+        $costs = $this->costs();
+        $data = $this->sheet($costs);
+        $this->post($costs['url'], $data)->assertRedirect(route('admin.agents.weekly-review', [$this->business, 'week' => $data['week']]))->assertSessionHasNoErrors();
+        $saved = $this->costs();
+        $this->assertSame(60, $saved['values']['client_review']);
+        $this->assertSame('90.01', $saved['values']['roles'][1]['rate']);
+        $this->assertSame(['minutes' => 120, 'labour' => 12000, 'cost' => 16000, 'profit' => 24000, 'marginBps' => 6000, 'belowFloor' => false], $saved['summary']['recurring']);
+        $this->assertSame(['recurring' => 0, 'setup' => 9001, 'development' => 4501], $saved['summary']['roles'][1]);
+        $this->assertSame(12001, $saved['summary']['setup']['cost']);
+        $this->assertTrue($saved['summary']['setup']['belowFloor']);
+        $this->assertSame(['minutes' => 30, 'labour' => 4501], $saved['summary']['development']);
+        $this->postJson($costs['url'], $data)->assertJsonValidationErrors('version');
+        $row = AgentDeliveryCost::forCustomer($this->business)->sole();
+        $this->assertStringNotContainsString('Private operator', $row->getRawOriginal('sheet'));
+        $this->assertArrayNotHasKey('sheet', $row->toArray());
+
+        $this->actingAs($this->owner);
+        $this->assertFalse($this->owner->can('view', $row));
+        $this->assertArrayNotHasKey('deliveryCosts', $this->props());
+        $this->assertSame($before, $this->props()['pilot']);
+        $this->get($this->url)->assertDontSee('Private operator');
+        $this->postJson($costs['url'], $data)->assertForbidden();
+        $this->actingAs($this->admin())->withSession(['impersonate_user_id' => $this->owner->id])
+            ->postJson($costs['url'], $data)->assertForbidden();
+    }
+
+    public function test_staff_log_reconciles_once_and_changed_inputs_withhold_old_margins(): void
+    {
+        $item = $this->report('2027-01-25');
+        $admin = $this->admin();
+        $this->actingAs($admin);
+        $costs = $this->costs();
+        $this->travelTo(CarbonImmutable::parse('2027-01-31 23:59', 'Australia/Sydney')->utc());
+        $item->record('staff_time', $admin, [], 21);
+        $this->travel(2)->minutes();
+        $this->postJson($costs['url'], $this->sheet($costs))->assertJsonValidationErrors('version');
+        $this->actingAs($this->owner)->post($this->url, ['staff' => 21] + $this->values())->assertSessionHasNoErrors();
+        $this->actingAs($admin);
+        $data = $this->sheet($this->costs());
+        $this->postJson($costs['url'], $data)->assertJsonValidationErrors('logged');
+        $data['delivery_costs']['roles'][0]['logged'] = 21;
+        $data['delivery_costs']['roles'][1]['logged'] = 21;
+        $this->postJson($costs['url'], $data)->assertJsonValidationErrors('logged');
+        $data['delivery_costs']['roles'][1]['logged'] = 0;
+        $data['delivery_costs']['client_review'] = 61;
+        $this->postJson($costs['url'], $data)->assertJsonValidationErrors('roles');
+        $data['delivery_costs']['client_review'] = 60;
+        $this->post($costs['url'], $data)->assertSessionHasNoErrors();
+        $this->assertSame(14100, $this->costs()['summary']['recurring']['labour']);
+        $this->actingAs($this->owner)->post($this->url, ['revision' => 1, 'staff' => 21, 'review' => 61] + $this->values())->assertSessionHasNoErrors();
+        $this->actingAs($admin);
+        $this->assertNull($this->costs()['summary']);
+        $this->assertNotNull($this->costs()['warning']);
+        $this->business->forceFill(['currency_code' => 'GBP'])->save();
+        $this->assertNull($this->costs()['values']);
+    }
+
+    public function test_setup_before_review_missing_cost_zero_fee_and_just_below_floor(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin);
+        $costs = $this->costs();
+        $this->post($costs['url'], $this->sheet($costs))->assertSessionHasNoErrors();
+        $this->assertNull($this->costs()['summary']['recurring']['marginBps']);
+        $this->assertSame(12001, $this->costs()['summary']['setup']['cost']);
+        $this->actingAs($this->owner);
+        $this->report('2027-01-25');
+        $this->post($this->url, $this->values())->assertSessionHasNoErrors();
+        $this->actingAs($admin);
+        foreach (['recurring.tools' => null, 'recurring.overhead' => null, 'roles.0.rate' => null, 'recurring.fee' => '0'] as $field => $value) {
+            $data = $this->sheet($this->costs());
+            data_set($data, 'delivery_costs.'.$field, $value);
+            $this->post($costs['url'], $data)->assertSessionHasNoErrors();
+            $this->assertNull($this->costs()['summary']['recurring']['marginBps']);
+            $this->assertNull($this->costs()['summary']['recurring']['belowFloor']);
+        }
+        $data = $this->sheet($this->costs());
+        $data['delivery_costs']['recurring']['tools'] = '20.001';
+        $this->postJson($costs['url'], $data)->assertJsonValidationErrors('delivery_costs.recurring.tools');
+        $data['delivery_costs']['recurring']['tools'] = '20.01';
+        $this->post($costs['url'], $data)->assertSessionHasNoErrors();
+        $this->assertTrue($this->costs()['summary']['recurring']['belowFloor']);
+        $this->assertSame(5999, $this->costs()['summary']['recurring']['marginBps']);
     }
 }

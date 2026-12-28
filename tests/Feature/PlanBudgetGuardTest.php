@@ -96,11 +96,12 @@ final class PlanBudgetGuardTest extends TestCase
                 'status' => 'ENABLED', 'micros' => $this->micros, 'currency' => 'AUD', 'campaign' => '97531', 'account' => '1234567890',
             ]]];
         });
-        $adapter->method('execute')->willReturnCallback(function ($business, $binding, $payload) use ($depth) {
+        $adapter->method('execute')->willReturnCallback(function ($business, $binding, $payload, $beforeWrite) use ($depth) {
             self::assertSame($depth, DB::transactionLevel());
             self::assertSame($this->business->id, $business->id);
             self::assertSame(self::TARGET, $binding);
             self::assertSame(['status' => 'PAUSED'], $payload['input']);
+            $beforeWrite();
             $this->writes++;
 
             return ['reference' => 'campaign', 'summary' => 'Paused'];
@@ -248,7 +249,7 @@ final class PlanBudgetGuardTest extends TestCase
     {
         $action = $this->queuePause();
         $action->update(['status' => 'running']);
-        $guard = app(PlanBudgetGuard::class);
+        $guard = app(MarketingActions::class);
         $guard->beforeWrite($action);
         $this->post($this->url.'/pause', ['revision' => 2])->assertSessionHasNoErrors();
         $this->expectException(ExecutionBlocked::class);
@@ -275,5 +276,17 @@ final class PlanBudgetGuardTest extends TestCase
         $this->execute($action);
         self::assertSame('blocked', $action->refresh()->status);
         self::assertSame(0, $this->writes);
+    }
+
+    public function test_manual_enable_also_honours_the_exact_campaign_and_plan_ceiling(): void
+    {
+        $this->schedule();
+        $plan = MarketingPlan::forCustomer($this->business)->sole();
+        $guard = app(PlanBudgetGuard::class);
+        $state = ['account' => '1234567890', 'campaign' => '97531', 'currency' => 'AUD', 'micros' => 50000000];
+        $guard->checkEnable($this->business, $plan, ['snapshot' => $state]);
+        foreach ([['account' => '1111111111'], ['campaign' => '97532'], ['currency' => 'USD'], ['micros' => 50000001]] as $change) {
+            $this->assertThrows(fn () => $guard->checkEnable($this->business, $plan, ['snapshot' => $change + $state]), ExecutionBlocked::class);
+        }
     }
 }

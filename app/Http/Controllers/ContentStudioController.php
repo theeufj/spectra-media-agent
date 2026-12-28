@@ -8,6 +8,7 @@ use App\Models\MarketingDestination;
 use App\Models\StudioAsset;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\EditorialDrafts;
+use App\Services\AgentWork\Execution\ActionRecovery;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\MarketingActions;
@@ -101,7 +102,10 @@ final class ContentStudioController extends Controller
             'uuid' => $post->uuid, 'revision' => $post->revision, 'channel' => $post->channel,
             'input' => $post->content, 'schedule' => $post->publish_at?->setTimezone($zone)->format('Y-m-d\TH:i'),
             'day' => ($post->publish_at ?? $post->created_at->toImmutable())->setTimezone($zone)->toDateString(),
-            'status' => $execution->status ?? 'draft', 'execution' => $execution?->only('uuid', 'preview', 'expires_at', 'receipt', 'finished_at'),
+            'status' => $execution->status ?? 'draft', 'execution' => $execution ? [
+                ...$execution->only('uuid', 'preview', 'expires_at', 'receipt', 'finished_at'),
+                'recovery' => ActionRecovery::summary($execution),
+            ] : null,
             'url' => route('agents.content.update', $args), 'previewUrl' => route('agents.content.preview', $args),
             'decideUrl' => route('agents.content.decide', $args),
             'reviewImageUrl' => $post->channel === 'instagram' && $execution?->status === 'review'

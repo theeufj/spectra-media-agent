@@ -35,34 +35,12 @@ final class AgentOperationsController extends Controller
             ->orderBy('name')->get(['id', 'uuid', 'name', 'website', 'timezone', 'agent_invite_only'])
             ->map(fn (Customer $business) => $business->only(['uuid', 'name', 'website', 'timezone', 'agent_invite_only', 'users_count', 'active_count', 'pending_count']));
 
-        $exceptions = AgentWorkItem::query()
-            ->join('agent_hires as h', 'h.id', '=', 'agent_work_items.agent_hire_id')
-            ->join('customers as c', 'c.id', '=', 'agent_work_items.customer_id')
-            ->where('c.is_sandbox', false)->where('h.operator_managed', true)->where('h.status', 'active')
-            ->whereColumn('h.scope_version', 'agent_work_items.scope_version')
-            ->where('c.advertising_enabled', false)
-            ->where(function ($query) {
-                $query->where('agent_work_items.status', 'waiting_for_data')
-                    ->orWhere(fn ($q) => $q->where('agent_work_items.status', 'awaiting_approval')->where('deadline_at', '<=', now()->addDay()))
-                    ->orWhere(fn ($q) => $q->where('agent_work_items.status', 'failed')
-                        ->whereNotExists(fn ($later) => $later->selectRaw('1')->from('agent_work_items as newer')
-                            ->whereColumn('newer.agent_hire_id', 'h.id')
-                            ->whereRaw('newer.period_end IS NOT DISTINCT FROM agent_work_items.period_end')
-                            ->whereColumn('newer.id', '>', 'agent_work_items.id')));
-            })
-            ->orderBy('deadline_at')->limit(100)
-            ->get(['agent_work_items.*', 'c.uuid as business', 'c.name', 'h.role', 'h.uuid as hire'])
-            ->map(fn (AgentWorkItem $item) => [
-                'business' => $item->getAttribute('business'), 'name' => $item->getAttribute('name'), 'hire' => $item->getAttribute('hire'),
-                'role' => $catalogue->name($item->getAttribute('role')), 'period' => $item->periodLabel(),
-                'issue' => $item->failure['message'] ?? 'Business approval is due.',
-                'deadline' => $item->deadline_at, 'status' => $item->status,
-            ]);
-
         $roles = $catalogue->options();
 
         return Inertia::render('Agents/Operations', [
-            ...compact('businesses', 'exceptions', 'roles'),
+            ...compact('businesses', 'roles'),
+            ...app(\App\Services\AgentWork\DeliveryQueue::class)->dashboard(),
+            'operators' => \App\Models\User::admins()->map->only(['id', 'name'])->values(),
             'pilot' => fn () => $onboarding->progress(),
         ]);
     }

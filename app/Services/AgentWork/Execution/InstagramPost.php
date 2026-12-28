@@ -14,6 +14,7 @@ final class InstagramPost implements ExecutionChannel
     {
         $payload = MetaPage::preview($business, $binding, $input, instagram: true);
         $preview = [
+            'Status change' => 'Private draft → public Instagram feed post',
             'Instagram account' => '@'.$payload['username'].' (#'.$payload['instagram_id'].')',
             'Linked Facebook Page' => $payload['name'].' (#'.$payload['page_id'].')',
             'Creative Studio photo' => MetaPage::imageLabel($payload['image']),
@@ -25,12 +26,13 @@ final class InstagramPost implements ExecutionChannel
         return compact('preview', 'payload');
     }
 
-    public function execute(Customer $business, array $binding, array $payload): array
+    public function execute(Customer $business, array $binding, array $payload, \Closure $beforeWrite): array
     {
         [$page, $url] = MetaPage::approved($business, $binding, $payload, instagram: true);
         $id = $payload['instagram_id'];
         $caption = $payload['message'];
 
+        $beforeWrite();
         // A container stages a private image. It cannot publish itself. Only FINISHED can advance.
         try {
             $created = $page->asForm()->post("{$id}/media", ['image_url' => $url, 'caption' => $caption]);
@@ -53,6 +55,7 @@ final class InstagramPost implements ExecutionChannel
             throw new ExecutionBlocked('Instagram did not finish processing this photo. No publication was requested. Review a new preview to try again.');
         }
 
+        $beforeWrite();
         try {
             $published = $page->asForm()->post("{$id}/media_publish", ['creation_id' => $container]);
             $media = $published->json('id');

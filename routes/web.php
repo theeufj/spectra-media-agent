@@ -120,6 +120,7 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
         Route::post('/import/competitors', [AgentSuggestionsController::class, 'competitors'])->middleware('throttle:4,1,agent-search')->name('import.competitors');
         Route::post('/import/brief', [AgentSuggestionsController::class, 'brief'])->middleware('throttle:6,1,agent-brief')->name('import.brief');
         Route::post('/hubspot/start', [AgentHubSpotController::class, 'start'])->name('hubspot.start');
+        Route::post('/hubspot/compare', [AgentHubSpotController::class, 'compare'])->middleware('throttle:6,1,agent-hubspot-compare')->name('hubspot.compare');
         Route::post('/business-feeds', [AgentToolsController::class, 'feeds'])->name('feeds.save');
         Route::post('/business-feeds/sample', [\App\Http\Controllers\AgentFeedCheckController::class, 'sample'])->name('feeds.sample');
         Route::post('/business-feeds/compare', [\App\Http\Controllers\AgentFeedCheckController::class, 'compare'])->name('feeds.compare');
@@ -196,8 +197,13 @@ Route::middleware(['auth', 'verified', 'admin', \App\Http\Middleware\EnsureAgent
     Route::post('/', [AgentOperationsController::class, 'store'])->name('store');
     Route::post('/invitations', [AgentOperationsController::class, 'invite'])->middleware('throttle:10,1')->name('invitations.store');
     Route::post('/{customer}/brief', [\App\Http\Controllers\AgentPilotController::class, 'record'])->middleware('throttle:30,1')->name('brief');
+    Route::post('/{customer}/delivery-deadline', [\App\Http\Controllers\Admin\AgentDeliveryController::class, 'deadline'])->name('delivery.deadline');
+    Route::post('/{customer}/deliveries/{delivery}', [\App\Http\Controllers\Admin\AgentDeliveryController::class, 'update'])
+        ->where('delivery', '[a-f0-9]{64}')->middleware('throttle:30,1')->name('delivery.update');
     Route::post('/{customer}/pilot', [AgentOperationsController::class, 'pilot'])->middleware('throttle:30,1')->name('pilot');
     Route::get('/{customer}/weekly-review', [\App\Http\Controllers\AgentWeeklyReviewController::class, 'show'])->name('weekly-review');
+    Route::post('/{customer}/weekly-review/costs', [\App\Http\Controllers\AgentWeeklyReviewController::class, 'costs'])
+        ->middleware('throttle:30,1,delivery-costs')->name('weekly-review.costs');
     Route::get('/{customer}', [AgentOnboardingController::class, 'workspace'])->name('show');
     Route::post('/{customer}/invitations', [AgentInvitationController::class, 'send'])->middleware('throttle:10,1')->name('invite');
     Route::delete('/{customer}/members/{member}', [AgentInvitationController::class, 'removeMember'])->whereUuid('member')->name('members.remove');

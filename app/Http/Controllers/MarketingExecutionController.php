@@ -8,6 +8,7 @@ use App\Models\MarketingExecution;
 use App\Models\User;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\EditorialDrafts;
+use App\Services\AgentWork\Execution\ActionRecovery;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Execution\ExecutionBlocked;
 use App\Services\AgentWork\Execution\MailchimpCampaign;
@@ -34,6 +35,7 @@ final class MarketingExecutionController extends Controller
             ->orderByRaw("case when status in ('review','running','queued','unconfirmed') then 0 else 1 end")
             ->latest('id')->limit(20)->get()->map(fn (MarketingExecution $action) => [
                 ...$action->only('uuid', 'channel', 'status', 'preview', 'receipt', 'expires_at', 'created_at', 'approved_at', 'finished_at'),
+                'recovery' => ActionRecovery::summary($action),
                 'label' => Destinations::CHANNELS[$action->channel]['name'],
                 'url' => route('agents.execution.decide', [$customer, $action]),
                 'resultsUrl' => $action->channel === 'mailchimp' && $action->status === 'succeeded'

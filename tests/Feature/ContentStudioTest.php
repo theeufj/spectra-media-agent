@@ -7,10 +7,13 @@ use App\Jobs\Scheduled\DispatchScheduledPosts;
 use App\Models\ContentPost;
 use App\Models\Customer;
 use App\Models\MarketingExecution;
+use App\Models\MarketingPlan;
 use App\Models\Scopes\CustomerScope;
 use App\Models\StudioAsset;
 use App\Models\User;
 use App\Services\AgentWork\Execution\Destinations;
+use App\Services\AgentWork\Execution\ExecutionChannel;
+use App\Services\AgentWork\Execution\MailchimpCampaign;
 use App\Services\AgentWork\Execution\MarketingActions;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\Creative\StudioImages;
@@ -507,6 +510,87 @@ final class ContentStudioTest extends TestCase
             $this->assertSame('review', $action->refresh()->status);
             $this->assertNull($action->approved_at);
         }
+        $this->noWrites();
+    }
+
+    public function test_a_scheduled_post_is_blocked_if_the_draft_changes_without_a_new_revision(): void
+    {
+        $post = $this->draft();
+        $action = $this->preview($post);
+        $this->decide($post, $action);
+        $post->update(['content' => ['message' => 'Substituted caption']]);
+        $this->travelTo(self::DUE);
+        $this->runJob($action);
+        $this->assertSame('blocked', $action->refresh()->status);
+        $this->noWrites();
+    }
+
+    public function test_brand_rules_apply_to_customer_copy_and_are_rechecked_on_scheduled_delivery(): void
+    {
+        $plan = MarketingPlan::create([
+            'customer_id' => $this->business->id, 'user_id' => $this->owner->id, 'revision' => 1,
+            'status' => 'active', 'timezone' => 'Australia/Sydney', 'team' => [],
+            'settings' => ['automation' => ['blocked_terms' => ['PRIVATE repair']]]]);
+        $post = $this->draft();
+        $url = $this->url('preview', $post);
+        $this->post($url, ['revision' => $post->revision])->assertSessionHasErrors('post');
+        // The target is named City Bikes but that does not satisfy a required phrase in the copy.
+        $plan->update(['settings' => ['automation' => ['required_terms' => ['City Bikes']]]]);
+        $this->post($url, ['revision' => $post->revision])->assertSessionHasErrors('post');
+        $plan->update(['settings' => ['automation' => ['required_terms' => ['WORKSHOP']]]]);
+        $action = $this->preview($post);
+        $this->decide($post, $action);
+        $plan->update(['settings' => ['automation' => ['blocked_terms' => ['repair']]]]);
+        $this->travelTo(self::DUE);
+        $this->runJob($action);
+        $this->assertSame('blocked', $action->refresh()->status);
+        $this->noWrites();
+    }
+
+    public function test_public_exposure_can_be_escalated_but_never_marked_rolled_back(): void
+    {
+        $post = $this->draft(null);
+        $action = $this->preview($post);
+        $this->decide($post, $action);
+        $this->runJob($action);
+        $args = ['business' => $this->business->uuid, 'action' => $action->uuid, '--case' => 'OPS-27', '--confirm-checked' => true];
+        $this->artisan('agents:execution-reconcile', ['outcome' => 'rolled-back'] + $args)->assertFailed();
+        $this->artisan('agents:execution-reconcile', ['outcome' => 'escalated'] + $args)->assertSuccessful();
+        $this->runJob($action);
+        $this->publishedOnce($action);
+        $this->assertSame('OPS-27', $action->recovery['escalated']['reference']);
+    }
+
+    public function test_mailchimp_rules_cover_each_copy_format_and_exclude_non_message_fields(): void
+    {
+        MarketingPlan::create([
+            'customer_id' => $this->business->id, 'user_id' => $this->owner->id, 'revision' => 1,
+            'status' => 'active', 'timezone' => 'Australia/Sydney', 'team' => [],
+            'settings' => ['automation' => ['required_terms' => ['Terms apply'], 'blocked_terms' => ['Guaranteed']]]]);
+        app(Destinations::class)->bind($this->business, 'mailchimp', [
+            'list_id' => 'list12', 'max_recipients' => 25, 'api_key' => 'fake-us18',
+        ]);
+        $driver = $this->createMock(ExecutionChannel::class);
+        $driver->expects(self::never())->method('execute');
+        $driver->method('prepare')->willReturnCallback(static function ($business, $binding, $input) {
+            $copy = match ($input['campaign_id']) {
+                'markup' => ['HTML source' => '<head>Terms apply</head><p>Book now</p>'],
+                'html' => ['HTML source' => '<p>Guaran<b>teed</b>. Terms apply</p>'],
+                'plain' => ['Plain text' => 'Book now'],
+                'subject' => ['Subject' => 'Guaranteed results'],
+                default => [],
+            };
+
+            return ['preview' => $copy + ['HTML source' => '<p>Terms&nbsp;apply</p>', 'Plain text' => 'Terms apply',
+                'Audience' => 'Terms apply', 'Subject' => 'Book now'], 'payload' => $input];
+        });
+        $this->app->instance(MailchimpCampaign::class, $driver);
+        $url = route('agents.execution.preview', $this->business);
+        foreach (['markup', 'html', 'plain', 'subject'] as $id) {
+            $this->post($url, ['channel' => 'mailchimp', 'input' => ['campaign_id' => $id]])->assertSessionHasErrors('preview');
+        }
+        $this->post($url, ['channel' => 'mailchimp', 'input' => ['campaign_id' => 'good']])->assertSessionHasNoErrors();
+        $this->assertSame('review', MarketingExecution::forCustomer($this->business)->sole()->status);
         $this->noWrites();
     }
 }

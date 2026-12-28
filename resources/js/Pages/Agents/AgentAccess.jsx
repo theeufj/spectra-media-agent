@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import HubSpotCheck from '@/Components/Agents/HubSpotCheck';
 import BusinessFeeds, { ReadHealth } from './BusinessFeeds';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowPathIcon, CheckCircleIcon, LinkIcon, LockClosedIcon, PaintBrushIcon } from '@heroicons/react/24/outline';
@@ -190,7 +191,7 @@ function InsightOptions({ tool, expanded, funnel, onChange, disabled, dual }) {
         </label>
         <div id={'scope-' + tool.key} className="ml-6 mt-1 space-y-1 text-xs leading-5 text-slate-600">
             {!!additional.length && <p>{tool.agents.length ? 'Also share with ' : 'Share with '}{additional.join(' · ')}</p>}
-            {tool.key === 'clarity' && <p>Include aggregate signs of friction such as dead clicks and rage clicks. Recordings and heatmaps stay in Clarity.</p>}
+            {tool.key === 'clarity' && <p>Include signs of friction such as dead clicks and rage clicks. These counts can overlap.</p>}
             {tool.key === 'ga4' && <p>Compare the last two weeks and optionally include aggregate counts and drop-offs at each funnel step.</p>}
             {dual && <p>{locked
                 ? 'Remove one account before reducing access on the other.'
@@ -412,6 +413,12 @@ function Source({ business, tool, choices, connectedAds }) {
                     {connected && <CheckCircleIcon className="h-5 w-5 shrink-0" />}{connected && live && (tool.direct ? 'Connected directly · ' : 'Connected · ')}{resource}{!connected && ' · Review access'}
                 </p>}
                 <p className="mt-1 text-sm leading-5 text-slate-600">{reason}</p>
+                {key === 'clarity' && <p className="mt-1 text-sm leading-5 text-slate-600">
+                    This rolling summary covers the entire project. Recordings and heatmaps stay in Clarity.
+                    These totals cannot identify where an individual left your funnel.
+                </p>}
+                {key === 'hubspot' && connected && tool.connection && tool.comparison && !preview && !removing &&
+                    <HubSpotCheck key={[business.uuid, tool.connection, tool.comparison.end, business.timezone].join(':')} business={business} tool={tool} />}
                 {directSignIn && !blocked && !preview && !removing && <AdPermissions toolKey={key} />}
                 {connected && live && <p className="mt-2 text-sm text-slate-700">
                     {tool.sharedWith?.length ? 'Shared with ' + tool.sharedWith.join(' · ') : 'Saved to this business. No agent access.'}

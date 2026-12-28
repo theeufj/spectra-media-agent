@@ -46,6 +46,39 @@ Send `"rows":[]` only after checking a genuine zero. Provider and website days a
 
 A new revision returns HTTP 201. An identical replay of the latest revision returns 200. An older revision or conflicting reuse of the same revision returns 409. Fix invalid data on 422. Check the source URL, token and enabled business on 404. Back off on 429.
 
+## Connect a CRM or booking system
+
+Use a server-side export that can send a complete day of anonymous records. For a CRM or booking feed alone, create one **Sales or booking provider** and use the single-source endpoint above. You can track pending and cancelled records, confirmed orders, gross sales, refunds and net sales without access to the website. Select the optional paired format below only when the integration also has an independent record of website activity.
+
+### Send two feeds together
+
+1. In **Admin → Agents → Data sources**, create a provider and a **Website events** source for the same business and currency. Keep the two one-time tokens in a secret store. Leave existing native feeds alone. Open **Send CRM or booking data with website events** and select the two sources to see the URL.
+2. In **Connect your data → Business feeds → Test a daily feed sample**, choose **CRM or bookings with website events**. Test an anonymous sample without tokens. This validates structure only. It cannot check previously used references, authorization or stored revisions.
+3. On the server, POST the JSON to `/api/agent-sources/{provider-uuid}/booking-days/{website-uuid}` over HTTPS. Use `Content-Type: application/json`, `Accept: application/json` and `Authorization: Bearer <provider-token>.<website-token>`. Join the two tokens with one dot. Redact the entire authorization header and request body in logs.
+4. Supply both full lists in one business time zone and one currency. A delivery either updates both feeds or changes neither. An exact replay is safe. A higher revision replaces the corresponding day in **both** feeds. Preserve unchanged rows. If either source rejects an identifier, currency, revision or token, both writes roll back. Keep one sender responsible for both feeds to avoid conflicting revisions.
+
+```json
+{
+  "day": "2026-02-25",
+  "revision": 1,
+  "currency": "AUD",
+  "provider": [{"reference": "B02", "status": "pending", "amount_cents": 8000}],
+  "website": [{"reference": "B02", "event_id": "W3", "kind": "booking"}]
+}
+```
+
+Use one stable opaque reference from the CRM. Keep it on the original local creation date when a booking changes. Update a pending booking to confirmed with the final amount or to cancelled if it fell through. Record a partial or full refund using the original confirmed amount and cumulative refunded cents. Keep the status confirmed for a refunded transaction. The booking count measures recorded website events and can exceed confirmed sales. Never manufacture an event from CRM data. Only send an empty list when you know that source had no activity. For unavailable website data use the single provider feed.
+
+Backfill one closed day per request, oldest first. Dates start at 1970-01-01. The pair shares a 2 MiB limit, with a maximum of 5,000 rows per list. Both endpoints share a throttle of 120 requests per minute per sending IP. Wait for the HTTP 429 Retry-After interval before replaying. Investigate a 409 conflict before issuing a higher revision. Rotating either token immediately disables the old pair. Revoke both sources to end all access to both independent feeds. The owner can also remove agent sharing without disabling inbound data.
+
+### Verify a complete week before quoting another customer
+
+Save the two feeds privately. Do not add agents yet. Choose **Compare seven days with your records**, choose the last closed day in the test week and compare each available measure with an independent CRM or website control total. Check currency, incomplete days, unmatched references and any differences. Replay a day unchanged, amend a booking, cancel another and test a partial and full refund. Run the comparison again after each change. Record the dates, source of each control, differences and resolution without identifiers or credentials.
+
+The synthetic [booking week](../tests/Fixtures/booking-week.json) covers 24 February to 2 March 2026. Its control totals are 2 enquiries, 3 website bookings, 1 pending record, 1 cancellation, 3 confirmed orders, AUD 307.50 gross and net sales, and zero refunds. The acceptance test verifies amendments, refunds and revocation using private test data. A customer still needs to reconcile their actual system against their own week.
+
+In [Weekly review](delivery-costs.md), add a dedicated role for the integration support team. Record setup separately. Assign logged time once and add only unlogged recurring time. Note time for backfills, corrections, failures, token rotation and the weekly check. Record reusable development separately. Before the next quote, report actual setup hours and recurring support hours per reviewed week, including the number and cause of failures. Do not quote ongoing support on the basis of fixture data.
+
 ## Connect business feeds and attribute revenue
 
 1. An administrator creates a source per system in **Data sources**. Use the authenticated server endpoint above for a custom CRM, website or booking system. See [Meta Ads reporting](agent-meta-ads.md) for managed accounts. If a native reader already supplies an account, leave that account out of the custom feed.

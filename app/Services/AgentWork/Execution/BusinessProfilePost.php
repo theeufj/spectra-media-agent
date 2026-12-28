@@ -17,6 +17,7 @@ final class BusinessProfilePost implements ExecutionChannel
     {
         [$payload] = $this->preflight($business, $binding, $input);
         $preview = [
+            'Status change' => 'Private draft → submitted for public display on Google',
             'Business' => $business->name,
             'Google Business Profile' => 'Account #'.$binding['account_id'].' · Location #'.$binding['location_id'],
             'Update' => $payload['message'],
@@ -32,7 +33,7 @@ final class BusinessProfilePost implements ExecutionChannel
         return compact('preview', 'payload');
     }
 
-    public function execute(Customer $business, #[\SensitiveParameter] array $binding, array $payload): array
+    public function execute(Customer $business, #[\SensitiveParameter] array $binding, array $payload, \Closure $beforeWrite): array
     {
         $input = ['message' => $payload['message'] ?? null];
         if (isset($payload['cta_url'])) {
@@ -64,6 +65,7 @@ final class BusinessProfilePost implements ExecutionChannel
         }
 
         $parent = $current['parent'];
+        $beforeWrite();
         try {
             // Publication has no safe replay. Neither an error nor a delayed readback means no post exists.
             $response = $api->post(self::POSTS.$parent, $body);

@@ -6,32 +6,7 @@ import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
 import AgentSelection from '@/Components/AgentConnections/AgentSelection';
 
-const attention = { waiting_for_data: 'Waiting for data', failed: 'Failed', awaiting_approval: 'Needs approval' };
-
-function Exceptions({ exceptions }) {
-    return <section className="mt-8">
-        <h2 className="text-lg font-semibold">Needs attention ({exceptions.length})</h2>
-        <p className="mt-1 text-sm text-slate-600">Deadlines are shown in your local time.</p>
-        <ul className="mt-4 max-h-[28rem] divide-y divide-amber-200 overflow-y-auto rounded-2xl border border-amber-200 bg-amber-50">
-            {exceptions.map((item, i) => <li key={i}>
-                <Link href={route('admin.agents.show', item.business) + '#hire-' + item.hire}
-                    className="flex flex-wrap items-center gap-4 rounded-2xl p-5 text-sm hover:bg-amber-100">
-                    <div className="mr-auto min-w-0 flex-1 basis-64">
-                        <h3 className="break-words font-semibold">{item.name} · {item.role}{item.period && ' · ' + item.period}</h3>
-                        <p className="mt-1 break-words text-amber-950">{item.issue}</p>
-                    </div>
-                    <div className="text-amber-950">
-                        <p className="font-semibold">{attention[item.status] || 'Overdue'}</p>
-                        {item.deadline && <time dateTime={item.deadline} className="text-xs">
-                            Due {new Date(item.deadline).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}
-                        </time>}
-                    </div>
-                    <ArrowRightIcon className="h-5 w-5 text-slate-500" />
-                </Link>
-            </li>)}
-        </ul>
-    </section>;
-}
+import DeliveryQueue from './DeliveryQueue';
 
 function InviteBusiness({ roles, onCancel, onManual }) {
     const { data, setData, errors, processing, post } = useForm({ email: '', agents: [] });
@@ -169,7 +144,7 @@ function ClientOnboarding({ businesses, pilot }) {
     </section>;
 }
 
-export default function Operations({ businesses, exceptions = [], roles = [], pilot = {} }) {
+export default function Operations({ businesses, exceptions = [], operators, weeklyDeliveries, worker, flash, roles = [], pilot = {} }) {
     const [creating, setCreating] = useState(businesses.length ? null : 'invite');
     const [search, setSearch] = useState('');
     const { data, setData, post, processing, errors } = useForm({
@@ -209,7 +184,7 @@ export default function Operations({ businesses, exceptions = [], roles = [], pi
                 </div>
             </form>}
             {businesses.some(business => business.agent_invite_only) && <ClientOnboarding businesses={businesses} pilot={pilot} />}
-            {exceptions.length > 0 && <Exceptions exceptions={exceptions} />}
+            <DeliveryQueue confirmation={flash?.success} exceptions={exceptions} operators={operators} weeklyDeliveries={weeklyDeliveries} worker={worker} />
             {businesses.length > 0 && <>
                 <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
                     <h2 className="text-lg font-semibold">Workspaces ({businesses.length})</h2>

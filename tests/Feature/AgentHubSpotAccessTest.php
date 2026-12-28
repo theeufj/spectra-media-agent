@@ -80,6 +80,74 @@ class AgentHubSpotAccessTest extends TestCase
         ];
     }
 
+    private function comparison(): array
+    {
+        $tool = collect(app(AgentTools::class)->checklist($this->business, $this->owner))->sole('key', 'hubspot');
+        $this->assertSame(now('Australia/Sydney')->subWeek()->toDateString(), $tool['comparison']['start']);
+
+        return ['connection' => $tool['connection'], 'timezone' => $this->business->timezone, 'end' => $tool['comparison']['end']];
+    }
+
+    public function test_private_comparison_refreshes_oauth_and_uses_report_window_without_sharing_or_sending(): void
+    {
+        $this->business->agentHires()->update(['status' => 'paused']);
+        Mail::fake();
+        Http::fake([
+            self::TOKEN => Http::sequence()->push($this->tokens())->push($this->tokens(['access_token' => 'refreshed'])),
+            self::DEALS => Http::response(['total' => 11, 'results' => [['name' => 'private-deal']]]),
+        ]);
+        $this->get($this->callbackUrl($this->start()))->assertSessionHasNoErrors();
+        $this->travel(31)->minutes();
+        $url = route('agents.hubspot.compare', $this->business);
+        $data = $this->comparison();
+        $this->post($url, ['expected' => 11] + $data)->assertStatus(415)->assertSessionMissing('_old_input');
+        $this->postJson($url, ['expected' => 11] + $data)->assertOk()->assertExactJson(['actual' => 11, 'difference' => 0])
+            ->assertDontSee('private-deal')->assertDontSee('refreshed');
+        $this->postJson($url, ['expected' => 13] + $data)->assertOk()->assertExactJson(['actual' => 11, 'difference' => -2]);
+        $today = today('Australia/Sydney');
+        Http::assertSent(fn (Request $req) => $req->url() === self::DEALS && $req->hasHeader('Authorization', 'Bearer refreshed')
+            && $req['limit'] === 1 && $req['properties'] === ['dealstage']
+            && $req['filterGroups'][0]['filters'] === [
+                ['propertyName' => 'hs_is_closed_won', 'operator' => 'EQ', 'value' => 'true'],
+                ['propertyName' => 'closedate', 'operator' => 'GTE', 'value' => (string) $today->copy()->subWeek()->getTimestampMs()],
+                ['propertyName' => 'closedate', 'operator' => 'LT', 'value' => (string) $today->getTimestampMs()],
+            ]);
+        $this->assertSame([], AgentToolGrant::forCustomer($this->business)->sole()->hire_ids);
+        Http::assertSentCount(5);
+        Mail::assertNothingOutgoing();
+        Queue::assertNothingPushed();
+    }
+
+    public function test_private_token_comparison_rejects_stale_dates_other_owners_errors_and_a_revoked_connection(): void
+    {
+        config(['services.agent_hubspot.client_secret' => null]);
+        Mail::fake();
+        $this->business->agentHires()->update(['status' => 'paused']);
+        Http::fake([self::DEALS => Http::sequence()->push(['total' => 0])->push(['total' => 0])
+            ->push(['total' => 0, 'error' => 'private detail'])->pushResponse(function () {
+                AgentToolGrant::forCustomer($this->business)->where('tool', 'hubspot')->delete();
+
+                return Http::response(['total' => 1234]);
+            })]);
+        $this->post(route('agents.tools.share', [$this->business, 'hubspot']), [
+            'tool_token' => 'fixture-private', 'consent' => true, 'recipientIds' => [],
+        ])->assertSessionHasNoErrors();
+        $url = route('agents.hubspot.compare', $this->business);
+        $data = ['expected' => 0] + $this->comparison();
+        $this->postJson($url, $data)->assertOk()->assertExactJson(['actual' => 0, 'difference' => 0]);
+        $other = User::factory()->create();
+        $this->business->users()->attach($other, ['role' => 'owner']);
+        $this->actingAs($other)->postJson($url, $data)->assertJsonValidationErrors('connection');
+        $this->actingAs($this->owner)->postJson($url, ['end' => '2021-01-01'] + $data)->assertJsonValidationErrors('end');
+        $this->postJson($url, ['write' => true] + $data)->assertJsonValidationErrors('write');
+        Http::assertSentCount(2);
+        $this->postJson($url, $data)->assertJsonValidationErrors('hubspot')->assertDontSee('private detail');
+        $this->postJson($url, $data)->assertJsonValidationErrors('connection')->assertDontSee('1234');
+        Http::assertSentCount(4);
+        Mail::assertNothingOutgoing();
+        Queue::assertNothingPushed();
+    }
+
     public function test_read_only_oauth_validates_deals_before_granting_both_assignments_and_prevents_replay(): void
     {
         Http::fake([self::TOKEN => Http::response($this->tokens()), self::DEALS => Http::response(['total' => 11])]);

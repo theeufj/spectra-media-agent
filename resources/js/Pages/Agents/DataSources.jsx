@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { router, useForm } from '@inertiajs/react';
 import { ClipboardDocumentIcon, KeyIcon } from '@heroicons/react/24/outline';
+import { bookingDayExample } from '@/utils/bookingDay';
 import { FIELD, Field, SUBMIT } from '@/Components/Forms';
 
 const KINDS = { provider: 'Sales or booking provider', website: 'Website events', performance: 'Performance account' };
@@ -180,6 +181,45 @@ function Source({ source, business, disabled }) {
     </li>;
 }
 
+function BookingGuide({ sources, business }) {
+    const [providerId, selectProvider] = useState('');
+    const [websiteId, selectWebsite] = useState('');
+    const active = sources.filter(row => !row.native && !row.revoked_at);
+    const providers = active.filter(row => row.kind === 'provider');
+    const provider = providers.find(row => row.uuid === providerId);
+    const websites = active.filter(row => row.kind === 'website' && row.currency === provider?.currency);
+    const website = websites.find(row => row.uuid === websiteId);
+    return <details className="mt-4 rounded-xl border border-stone-200 p-4 text-sm leading-6">
+        <summary className="cursor-pointer font-semibold text-brand-dark">Send CRM or booking data with website events</summary>
+        <p className="mt-3">For a sales or booking export alone, add a provider above and use its integration instructions. To submit two complete feeds together, add a provider and a website in the same currency and store both tokens on your server.</p>
+        <div className="my-3 grid gap-3 sm:grid-cols-2">
+            <label>Booking or CRM feed
+                <select className={FIELD + ' mt-1'} value={provider?.uuid ?? ''} onChange={event => {
+                    selectProvider(event.target.value);
+                    selectWebsite('');
+                }}>
+                    <option value="">Choose a provider</option>
+                    {providers.map(row => <option key={row.uuid} value={row.uuid}>{row.name} · {row.currency}</option>)}
+                </select>
+            </label>
+            <label>Website feed
+                <select className={FIELD + ' mt-1'} disabled={!websites.length} value={website?.uuid ?? ''} onChange={event => selectWebsite(event.target.value)}>
+                    <option value="">{provider && !websites.length ? 'Add a website feed in ' + provider.currency : 'Choose a website'}</option>
+                    {websites.map(row => <option key={row.uuid} value={row.uuid}>{row.name}</option>)}
+                </select>
+            </label>
+        </div>
+        {website && provider && <div className="space-y-3 rounded-lg bg-stone-50 p-4">
+            <p>Send a complete closed day in {business.timezone || 'UTC'}. Use anonymous references and only events actually recorded on the website. A blank list confirms zero activity.</p>
+            <code className="block break-all text-xs leading-5">POST {window.location.origin}/api/agent-sources/{provider.uuid}/booking-days/{website.uuid}<br />
+                Authorization: Bearer &lt;provider-token&gt;.&lt;website-token&gt;<br />Content-Type: application/json</code>
+            <pre className="whitespace-pre-wrap break-words text-xs leading-5">{JSON.stringify(bookingDayExample('2026-01-12', provider.currency), null, 2)}</pre>
+            <p>For an amendment or cancellation, resend both complete lists on the original day with a higher revision. Use pending, confirmed or cancelled. Report refunds cumulatively on confirmed sales.</p>
+            <p>Save both feeds privately in Business feeds and compare seven days against your own records before sharing with agents.</p>
+        </div>}
+    </details>;
+}
+
 export default function DataSources({ business, sources, sourceToken }) {
     const [secret, setSecret] = useState(null);
     const updated = sources.find((source) => source.uuid === secret?.uuid && !source.revoked_at);
@@ -200,6 +240,7 @@ export default function DataSources({ business, sources, sourceToken }) {
         </p>
         {!updated && business.metaAds && <MetaAds business={business} bound={sources.find((source) => source.metaGoal && !source.revoked_at)} />}
         {updated ? <Secret source={updated} token={secret.token} dismiss={() => setSecret(null)} /> : <NewSource business={business} />}
+        {!updated && <BookingGuide business={business} sources={sources} />}
         <ul className="mt-6 divide-y divide-stone-200 border-t border-stone-200">
             {sources.map((source) => <Source key={source.uuid} source={source} business={business} disabled={!!updated} />)}
         </ul>

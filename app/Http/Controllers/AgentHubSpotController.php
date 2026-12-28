@@ -5,9 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
 use App\Services\AgentWork\AgentTools;
+use App\Services\AgentWork\Connectors\SourceCoverage;
 use App\Services\AgentWork\HubSpotAccess;
 use App\Services\AgentWork\ToolInsights;
 use App\Services\AgentWork\WorkUnavailable;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -21,6 +24,40 @@ final class AgentHubSpotController extends Controller
     private const INTENT = 'agent_hubspot_consent';
 
     public function __construct(private readonly AgentTools $tools, private readonly HubSpotAccess $access) {}
+
+    /** Private cross-check only. Do not queue reports, update sharing or store the owner's total. */
+    public function compare(Request $request, Customer $customer, ToolInsights $insights): JsonResponse
+    {
+        $user = $request->user();
+        $this->tools->requireOwner($user, $customer);
+        abort_unless(filled($customer->website), 404);
+        // A validation redirect could otherwise flash the owner's private count.
+        abort_unless($request->expectsJson() && $request->isJson(), 415);
+        $input = $request->validate([
+            'connection' => 'required|string|size:64', 'expected' => 'required|integer|min:0|max:2147483647',
+            'end' => 'required|date_format:Y-m-d', 'timezone' => 'required|timezone', 'write' => 'prohibited',
+        ]);
+        $check = function (Customer $business) use ($input, $user) {
+            $grant = $this->tools->ownerConnection($user, $business, 'hubspot', $input['connection']);
+            $window = SourceCoverage::snapshot('hubspot', CarbonImmutable::today($business->timezone));
+            if ($window['end'] !== $input['end'] || $business->timezone !== $input['timezone']) {
+                throw ValidationException::withMessages(['end' => 'Reporting dates changed. Reload and check the dates again.']);
+            }
+
+            return $grant;
+        };
+        try {
+            $grant = $check($customer);
+            $actual = $insights->hubspot($this->access->token($grant), $customer->timezone);
+        } catch (WorkUnavailable $e) {
+            throw ValidationException::withMessages(['hubspot' => $e->getMessage()]);
+        }
+        // The owner may have removed or replaced the connection during the network call.
+        $check($customer->refresh());
+
+        return response()->json(['actual' => $actual, 'difference' => $actual - (int) $input['expected']])
+            ->header('Cache-Control', 'private, no-store');
+    }
 
     public function start(Request $request, Customer $customer): Response
     {

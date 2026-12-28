@@ -42,8 +42,12 @@ final class AgentKnowledgeController extends Controller
                 'uuid' => $hire->uuid, 'name' => $catalogue->name($hire->role), 'role' => $hire->role, 'status' => $hire->status,
             ]),
             'categories' => $categories,
-            'sources' => fn () => AgentKnowledgeSource::forCustomer($customer)->with('cloudConnection:id,provider')->latest('id')->get()
-                ->map(fn (AgentKnowledgeSource $source) => [
+            'sources' => function () use ($customer, $hires, $request) {
+                $sources = AgentKnowledgeSource::forCustomer($customer)->with('cloudConnection:id,provider')->latest('id')->get();
+                $citations = $sources->contains(fn ($source) => $source->cloud_connection_id && $source->enabled)
+                    ? $this->library->latestCitations($customer, $hires) : [];
+
+                return $sources->map(fn (AgentKnowledgeSource $source) => [
                     ...$source->only('uuid', 'title', 'kind', 'category', 'enabled', 'version', 'status', 'error', 'filename', 'semantic'),
                     ...($source->status === 'ready' && ! $source->currentCloudAccess() ? [
                         'status' => 'failed', 'error' => 'Sync is overdue. Agents cannot use this document until it refreshes.',
@@ -52,6 +56,11 @@ final class AgentKnowledgeController extends Controller
                         'name' => CloudConnections::NAMES[$source->cloudConnection->provider],
                         'lastSyncedAt' => $source->synced_at?->toISOString(),
                         'issue' => $source->sync_error,
+                        'citedRoles' => $source->status === 'ready' && isset($citations[$source->uuid.'.'.$source->version])
+                            && $source->setRelation('customer', $customer)->authorised()
+                            ? $hires->whereIn('id', $citations[$source->uuid.'.'.$source->version])
+                                ->whereIn('id', $source->hire_ids)->whereIn('role', $source->roles)->pluck('role')->values()
+                            : [],
                         'syncUrl' => $source->user_id === $request->user()->id ? route('agents.knowledge.cloud.refresh', [$customer, $source]) : null,
                     ] : null,
                     'roles' => $hires->whereIn('id', $source->hire_ids)->whereIn('role', $source->roles)->pluck('role')->values(),
@@ -59,7 +68,8 @@ final class AgentKnowledgeController extends Controller
                     'body' => $source->details['body'] ?? null, 'rate' => $source->details['rate'] ?? null,
                     'updateUrl' => route('agents.knowledge.update', [$customer, $source]),
                     'deleteUrl' => route('agents.knowledge.destroy', [$customer, $source]),
-                ])->all(),
+                ])->all();
+            },
             'urls' => ['store' => route('agents.knowledge.store', $customer), 'preview' => route('agents.knowledge.preview', $customer)],
             'preview' => function () use ($request, $customer, $hires, $knowledge) {
                 $input = $request->session()->pull('knowledge_preview.'.$customer->id);

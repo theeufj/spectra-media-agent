@@ -25,7 +25,7 @@ class AgentScheduleTest extends TestCase
         $this->assertEqualsCanonicalizing([
             'activity:archive', 'agents:bind-gtm', 'agents:bind-search-console',
             'agents:sync-hubspot', 'agents:sync-performance',
-            'agents:execution-bind', 'agents:execution-reconcile',
+            'agents:execution-bind', 'agents:execution-reconcile', 'agents:delivery-health',
         ], array_keys($application));
         foreach (['horizon', 'schedule:work', 'migrate', 'passport:keys', 'passport:purge', 'backup:run'] as $required) {
             $this->assertArrayHasKey($required, $commands);

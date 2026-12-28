@@ -366,8 +366,9 @@ final class MarketingManagerTest extends TestCase
                 return ['preview' => ['Title' => $input['title']], 'payload' => $input];
             }
 
-            public function execute(Customer $business, array $binding, array $payload): array
+            public function execute(Customer $business, array $binding, array $payload, \Closure $beforeWrite): array
             {
+                $beforeWrite();
                 $this->calls++;
 
                 return ['reference' => 'private-receipt', 'summary' => $payload['title']];

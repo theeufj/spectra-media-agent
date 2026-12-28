@@ -219,7 +219,7 @@ final class MarketingPlanApprovalsTest extends TestCase
                 return ['preview' => ['Title' => $input['title']], 'payload' => $input];
             }
 
-            public function execute(Customer $business, array $binding, array $payload): array
+            public function execute(Customer $business, array $binding, array $payload, \Closure $beforeWrite): array
             {
                 throw new \LogicException('No write should occur.');
             }

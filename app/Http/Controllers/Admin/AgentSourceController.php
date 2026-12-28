@@ -67,7 +67,7 @@ final class AgentSourceController extends Controller
         DB::transaction(function () use ($customer, $source) {
             $current = $this->lockSource($customer, $source);
             // Keep the campaign list to guard against double-counting on manual imports.
-            $current->import_issue = $current->next_import_at = null;
+            $current->import_failed_since = $current->import_issue = $current->next_import_at = null;
             $current->save();
         });
 
@@ -80,7 +80,7 @@ final class AgentSourceController extends Controller
             $current = $this->lockSource($customer, $source);
             $current->revoked_at = now()->toImmutable();
             $current->token_hash = null;
-            $current->import_settings = $current->import_issue = $current->next_import_at = null;
+            $current->import_failed_since = $current->import_settings = $current->import_issue = $current->next_import_at = null;
             // Keep published figures for history and flag affected feed reports for review.
             $current->save();
             app(ConnectedInputs::class)->invalidateWindow($current);

@@ -352,6 +352,58 @@ class ConnectedAgentWorkTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_delivery_queue_rechecks_access_and_keeps_a_waiting_period_open_through_worker_completion(): void
+    {
+        $hire = $this->assign();
+        $item = $this->request($hire);
+        $queue = app(\App\Services\AgentWork\DeliveryQueue::class);
+        $issue = $queue->dashboard()['exceptions'][0];
+        $url = route('admin.agents.delivery.update', [$this->business, $issue['key']]);
+        $payload = ['operation' => 'retry', 'version' => 0, 'work' => $item->uuid];
+        $this->post($url, $payload)->assertSessionHasNoErrors();
+        $this->assertSame('waiting_for_data', $item->refresh()->status);
+        Queue::assertNotPushed(RunAgentWork::class);
+        $this->ledger->ingest($this->provider, self::DAY, 1, [self::SALE]);
+        $this->ledger->ingest($this->site, self::DAY, 1, []);
+        $this->post($url, ['version' => 1] + $payload)->assertSessionHasNoErrors();
+        Queue::assertPushed(RunAgentWork::class, 1);
+        $outstanding = $queue->dashboard()['exceptions'];
+        $this->assertSame('queued', $outstanding[0]['status']);
+        $this->assertSame($issue['key'], $outstanding[0]['key']);
+        $this->assertCount(2, $outstanding[0]['retries']);
+        $this->runItem($item);
+        $this->assertSame([], $queue->dashboard()['exceptions']);
+
+        $item->refresh()->forceFill(['input_coverage' => [['complete' => false]]])->save();
+        $this->post($url, ['version' => 2] + $payload)->assertSessionHasNoErrors();
+        $replacement = $hire->workItems()->latest('id')->firstOrFail();
+        $this->assertNotSame($item->id, $replacement->id);
+        $this->assertSame('queued', $replacement->status);
+        $this->runItem($replacement);
+        $this->assertSame([], $queue->dashboard()['exceptions']);
+    }
+
+    public function test_native_import_issue_dispatches_once_and_cannot_be_retried_after_access_is_withdrawn(): void
+    {
+        $this->assign('weekly');
+        $this->ads->forceFill(['import_settings' => ['platform' => 'google', 'campaigns' => []],
+            'next_import_at' => now()->addHour(), 'import_issue' => 'Incomplete provider response.'])->save();
+        $queue = app(\App\Services\AgentWork\DeliveryQueue::class);
+        $issue = $queue->dashboard()['exceptions'][0];
+        $this->assertSame('import', $issue['retry']);
+        $url = route('admin.agents.delivery.update', [$this->business, $issue['key']]);
+        $this->post($url, ['operation' => 'retry', 'version' => 0])->assertSessionHasNoErrors();
+        $this->assertNull($queue->dashboard()['exceptions'][0]['retry']);
+        $this->postJson($url, ['operation' => 'retry', 'version' => 1])->assertJsonValidationErrors('delivery');
+        Queue::assertPushed(ImportAgentSource::class, 1);
+        $this->ads->forceFill(['revoked_at' => now()])->save();
+        $this->postJson($url, ['operation' => 'retry', 'version' => 1])->assertNotFound();
+        app()->call([new ImportAgentSource($this->business->id, $this->ads->id), 'handle']);
+        $this->assertSame([], $queue->dashboard()['exceptions']);
+        $this->assertSame(0, $this->ads->days()->count());
+        Http::assertNothingSent();
+    }
+
     private function source(string $name, string $kind, ?Customer $business = null, string $currency = 'AUD'): AgentSource
     {
         return AgentSource::forceCreate(['name' => $name, 'kind' => $kind, 'customer_id' => ($business ?? $this->business)->id, 'currency' => $currency]);

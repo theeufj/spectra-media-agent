@@ -70,7 +70,7 @@ final class ToolInsights
                         ['propertyName' => 'closedate', 'operator' => 'LT', 'value' => (string) $today->getTimestampMs()],
                     ]]],
                 ]);
-            if ($response->ok() && is_int($response->json('total')) && $response->json('total') >= 0) {
+            if ($response->ok() && ! $response->json('error') && is_int($response->json('total')) && $response->json('total') >= 0) {
                 return $response->json('total');
             }
         } catch (ConnectionException) {

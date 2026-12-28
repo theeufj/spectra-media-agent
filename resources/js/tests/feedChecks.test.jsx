@@ -1,10 +1,11 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import DataSources from '@/Pages/Agents/DataSources';
 import BusinessFeeds from '@/Pages/Agents/BusinessFeeds';
 import { fetchJson } from '@/utils/http';
 
-vi.mock('@inertiajs/react', () => ({ router: { post: vi.fn() } }));
+vi.mock('@inertiajs/react', () => ({ router: { post: vi.fn() }, useForm: data => ({ data, errors: {} }) }));
 vi.mock('@/utils/http', () => ({ fetchJson: vi.fn() }));
 
 function show(selection = ['provider']) {
@@ -22,6 +23,38 @@ describe('Private first-week feed checks', () => {
         fetchJson.mockReset();
     });
     afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+    it('offers an operator a same-currency endpoint only for active, server-fed sources', () => {
+        const source = { name: 'Event log', uuid: 'events', kind: 'website', currency: 'AUD' };
+        render(<DataSources business={{ uuid: 'business' }} sources={[
+            { ...source, name: 'Bookings', kind: 'provider', uuid: 'bookings' }, source,
+            { ...source, name: 'Old events', uuid: 'old', revoked_at: '2026-12-01' },
+            { ...source, name: 'Native', uuid: 'native', native: true },
+            { ...source, name: 'US events', uuid: 'usd', currency: 'USD' },
+        ]} />);
+        fireEvent.click(screen.getByText('Send CRM or booking data with website events'));
+        fireEvent.change(screen.getByLabelText(/Booking or CRM feed/), { target: { value: 'bookings' } });
+        const websites = screen.getByLabelText(/Website feed/);
+        expect(Array.from(websites.options).map(option => option.value)).toEqual(['', 'events']);
+        fireEvent.change(websites, { target: { value: 'events' } });
+        expect(screen.getByText(/booking-days/).textContent).toContain('/api/agent-sources/bookings/booking-days/events');
+        expect(screen.getByText(/booking-days/).textContent).toContain('Bearer <provider-token>.<website-token>');
+    });
+
+    it('checks independently supplied CRM and website lists without a write token', async () => {
+        show([]);
+        fireEvent.click(screen.getByText('Test a daily feed sample'));
+        fireEvent.change(screen.getByLabelText(/Sample format/), { target: { value: 'booking_day' } });
+        const sample = screen.getByLabelText('Daily JSON').value;
+        expect(JSON.parse(sample).provider).toHaveLength(2);
+        expect(JSON.parse(sample).website).toHaveLength(1);
+        fetchJson.mockResolvedValueOnce({ day: '2026-12-22', currency: 'AUD', revision: 1, provider: 2, website: 1 });
+        fireEvent.click(screen.getByText('Check sample'));
+        expect(fetchJson).toHaveBeenCalledWith('agents.feeds.sample/business', {
+            method: 'POST', json: { kind: 'booking_day', sample },
+        });
+        expect(await screen.findByText(/2 provider rows · 1 website event/)).toBeTruthy();
+    });
 
     it('checks a sample before sharing and clears the result after an edit', async () => {
         show([]);

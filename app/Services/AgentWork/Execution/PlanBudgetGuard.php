@@ -134,28 +134,21 @@ final readonly class PlanBudgetGuard
                 }
                 $snapshot = null;
             }
-            $result = DB::transaction(function () use ($businessId, $runId, $snapshot) {
+            $result = DB::transaction(function () use ($businessId, $runId, $snapshot, $binding) {
                 $business = Customer::lockForUpdate()->findOrFail($businessId);
                 $run = AgentInvestigation::forCustomer($business)->where('budget_result', 'reading')->lockForUpdate()->findOrFail($runId);
                 [$owner, $bound, $hire, $rule] = $this->authority($business, $run);
+                if ($binding !== $bound->binding) {
+                    throw new ExecutionBlocked('The campaign changed during verification.');
+                }
                 if ($snapshot === null || ! $this->overLimit($rule, $snapshot['payload'])) {
                     $run->update(['budget_result' => $snapshot ? 'within_limit' : 'already_paused']);
 
                     return ['investigation' => $run->uuid, 'result' => $run->budget_result];
                 }
 
-                // A pending manual change or an uncertain write takes precedence.
-                if (MarketingExecution::forCustomer($business)->where('marketing_destination_id', $bound->id)
-                    ->whereIn('status', ['review', 'queued', 'scheduled', 'running', 'unconfirmed'])->exists()) {
-                    throw new ExecutionBlocked('A previous action needs attention first.');
-                }
-                $action = MarketingExecution::create([
-                    'customer_id' => $business->id, 'marketing_destination_id' => $bound->id, 'channel' => 'google_ads',
-                    'agent_hire_id' => $hire->id, 'scope_version' => $hire->scope_version, 'revision' => $bound->revision,
-                    'requested_by' => $owner->id, 'status' => 'review', 'budget_investigation_id' => $run->id,
-                    'preview' => ['Marketing plan' => 'Automatic pause above '.$rule['currency'].' '.$rule['pause_above'].' average daily budget.'] + $snapshot['preview'],
-                    'payload' => $snapshot['payload'], 'expires_at' => $run->created_at->copy()->addMinutes(15),
-                ]);
+                $snapshot['preview']['Marketing plan'] = 'Automatic pause above '.$rule['currency'].' '.$rule['pause_above'].' average daily budget.';
+                $action = app(ApprovedChanges::class)->record($business, $owner, $bound, $hire, $snapshot, budgetRun: $run);
                 $run->update(['budget_result' => 'queued']);
                 // No intermediate review is committed. The ordinary worker and recovery flow own the write.
                 app(MarketingActions::class)->decide($owner, $business, $action, false);
@@ -223,20 +216,16 @@ final readonly class PlanBudgetGuard
         }
     }
 
-    /** Check again after Google's last read. Release all locks before the one status-only mutation. */
-    public function beforeWrite(MarketingExecution $action): void
+    /** The plan's standing ceiling remains in force for a one-off enable. */
+    public function checkEnable(Customer $business, MarketingPlan $plan, array $payload): void
     {
-        try {
-            DB::transaction(function () use ($action) {
-                $business = Customer::lockForUpdate()->findOrFail($action->customer_id);
-                $current = MarketingExecution::forCustomer($business)->where('status', 'running')->lockForUpdate()->findOrFail($action->id);
-                if ($current->payload !== $action->payload || ! $current->approved_at) {
-                    throw new ExecutionBlocked('The pause changed during verification.');
-                }
-                $this->authorise($business, $current);
-            });
-        } catch (AuthorizationException|ModelNotFoundException|HttpExceptionInterface) {
-            throw new ExecutionBlocked('The pause is no longer authorised.');
+        $rule = $plan->settings['budget_guard'];
+        $state = $payload['snapshot'] ?? [];
+        if (! $this->matches($business, $plan)
+            || ($state['account'] ?? null) !== $rule['account'] || ($state['campaign'] ?? null) !== $rule['campaign']
+            || ($state['currency'] ?? null) !== $rule['currency'] || ! is_int($state['micros'] ?? null)
+            || $state['micros'] < 1 || $state['micros'] > self::micros($rule['pause_above'])) {
+            throw new ExecutionBlocked('Check the active plan’s campaign and daily budget limit before enabling this campaign.');
         }
     }
 }

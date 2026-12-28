@@ -36,6 +36,7 @@ function Source({ source, agents, category, open, syncing, onSync }) {
     const { kind, rate, status, title, version } = source;
     const Icon = kind === 'document' ? DocumentTextIcon : kinds[kind].icon;
     const names = agents.filter((agent) => source.roles.includes(agent.role)).map((agent) => agent.name);
+    const cited = agents.filter(agent => source.cloud?.citedRoles?.includes(agent.role)).map(agent => agent.name);
     const state = source.enabled ? (names.length ? status : 'unassigned') : (names.length ? 'disabled' : 'draft');
     const [label, colour] = states[state];
     return <li className="flex gap-3 py-5 last:pb-0">
@@ -59,6 +60,10 @@ function Source({ source, agents, category, open, syncing, onSync }) {
                 {names.length > 0 && (source.enabled ? 'Assigned to ' : 'Sharing off for ') + names.join(', ')}
             </p>
             {source.cloud && <SyncStatus source={source} key={version} syncing={syncing} onSync={onSync} />}
+            {source.cloud && state === 'ready' && <p className="text-xs leading-5">
+                {cited.length ? 'Cited in the latest completed report · v' + version + ' · ' + cited.join(', ')
+                    : 'No citation for v' + version + ' in the latest reports. Syncing updates the document. Run the agent again to check relevant guidance.'}
+            </p>}
             {source.error && <p role="alert" className="text-red-800">{source.error}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 self-start sm:flex-row sm:items-center">
