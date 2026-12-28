@@ -149,7 +149,13 @@ final class AgentTools
             $shared = $assigned->whereIn('id', $grant->hire_ids ?? []);
             $reviewer = $key === 'google_ads' && $connected && ($grant->credentials['direct'] ?? false) === true
                 ? $matching->firstWhere('role', 'paid_media_manager') : null;
+            $onboarding = $key === 'ga4' && $connected && $viewer?->id === $grant->user_id
+                ? $matching->firstWhere('role', 'conversion_manager') : null;
             $entry = [
+                ...($onboarding ? [
+                    'onboardingReviewer' => $onboarding->uuid,
+                    'onboardingFunnel' => GoogleFunnel::canReadOnboarding($onboarding, $grant),
+                ] : []),
                 ...($reviewer ? [
                     'campaignReviewer' => $reviewer->uuid,
                     'campaignReview' => DirectAdAccess::canReviewCampaigns($reviewer, $grant),
@@ -271,6 +277,7 @@ final class AgentTools
         $input = $request->validate([
             'connection' => 'required|string|size:64', 'consent' => 'required|accepted',
             'campaignReviewFor' => 'sometimes|required|uuid',
+            'onboardingFunnelFor' => 'sometimes|required|uuid',
         ]);
         DB::transaction(function () use ($request, $customer, $tool, $user, $input) {
             $business = Customer::lockForUpdate()->findOrFail($customer->id);
@@ -279,7 +286,10 @@ final class AgentTools
             // Providers can rotate refresh tokens. Copy only the locked, current credentials.
             $saved = $this->ownerConnection($user, $business, $tool, $input['connection'], lock: true);
             $credentials = $saved->credentials;
-            unset($credentials['insights'], $credentials['funnel'], $credentials['campaign_review_for']);
+            unset($credentials['insights'], $credentials['funnel'], $credentials['campaign_review_for'], $credentials['onboarding_funnel_for']);
+            if (isset($input['onboardingFunnelFor'])) {
+                $credentials['onboarding_funnel_for'] = $input['onboardingFunnelFor'];
+            }
             if (isset($input['campaignReviewFor'])) {
                 $credentials['campaign_review_for'] = $input['campaignReviewFor'];
             }
@@ -351,6 +361,10 @@ final class AgentTools
         if (isset($credentials['campaign_review_for']) && ($tool !== 'google_ads' || ($credentials['direct'] ?? null) !== true
             || $recipients->firstWhere('uuid', $credentials['campaign_review_for'])?->role !== 'paid_media_manager')) {
             throw ValidationException::withMessages(['campaignReviewFor' => 'Review the Paid Media Manager assignment and Google Ads connection.']);
+        }
+        if (isset($credentials['onboarding_funnel_for']) && ($tool !== 'ga4' || isset($credentials['funnel'])
+            || $recipients->firstWhere('uuid', $credentials['onboarding_funnel_for'])?->role !== 'conversion_manager')) {
+            throw ValidationException::withMessages(['onboardingFunnelFor' => 'Choose one Analytics funnel and review the Conversion Manager assignment.']);
         }
         unset($credentials['insightIds'], $credentials['recipientIds']);
         if (isset($credentials['direct'])) {

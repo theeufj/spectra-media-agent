@@ -2,10 +2,14 @@
 
 namespace Tests\Unit;
 
+use App\Models\AgentHire;
+use App\Models\AgentWorkItem;
 use App\Services\AgentWork\ClarityDashboard;
 use App\Services\AgentWork\GoogleFunnel;
+use App\Services\AgentWork\Outcomes\OutcomeMeasurement;
 use App\Services\AgentWork\Outcomes\PerformanceInvestigations;
 use App\Services\AgentWork\Outcomes\Proposal;
+use Carbon\CarbonImmutable;
 use PHPUnit\Framework\TestCase;
 
 final class PerformanceInvestigationsTest extends TestCase
@@ -90,6 +94,78 @@ final class PerformanceInvestigationsTest extends TestCase
         $report['findings'][] = ['title' => 'GA4 funnel unavailable', 'detail' => 'sample-private'];
         $this->assertSame(['restore_funnel'], array_keys($this->inspect('conversion_manager', $report)));
         $this->assertSame([], $this->inspect('conversion_manager', $this->report(['GA4 sessions' => 52])));
+    }
+
+    private function onboarding(array $counts): array
+    {
+        $report = $this->report(['GA4 funnel' => 'onboarding', 'GA4 sessions' => 25, 'GA4 key events' => 0]);
+        $rows = [];
+        foreach ($counts as $index => $count) {
+            $rows[] = [
+                'dimensionValues' => [['value' => ($index + 1).'. '.GoogleFunnel::STEPS['onboarding'][$index]], ['value' => 'current']],
+                'metricValues' => [['value' => (string) $count]],
+            ];
+        }
+        $funnel = (new GoogleFunnel('onboarding', '2026-12-19', '2026-12-25'))->report(['funnelTable' => [
+            'dimensionHeaders' => [['name' => 'funnelStepName'], ['name' => 'dateRange']],
+            'metricHeaders' => [['name' => 'activeUsers']], 'rows' => $rows,
+        ]]);
+
+        return ['metrics' => [...$report['metrics'], ...$funnel['metrics']], 'findings' => $funnel['findings']];
+    }
+
+    public function test_onboarding_prioritises_the_largest_absolute_gap_and_recommends_a_specific_check(): void
+    {
+        foreach ([
+            [[50, 15, 10, 3], 'business_setup_complete', '35 of 50', 'medium'],
+            [[50, 40, 12, 1], 'source_connected', '28 of 40', 'medium'],
+            [[11, 8, 7, 2], 'report_viewed', '5 of 7', 'low'],
+            [[40, 39, 0, 0], 'source_connected', '39 of 39', 'low'],
+        ] as [$counts, $event, $loss, $confidence]) {
+            $actions = $this->inspect('conversion_manager', $this->onboarding($counts));
+            $this->assertSame(['funnel_'.$event], array_keys($actions));
+            $action = $actions['funnel_'.$event];
+            $this->assertSame(GoogleFunnel::checkFor($event), $action->action);
+            $this->assertStringContainsString($loss.' active users', $action->evidence);
+            $this->assertSame($confidence, $action->confidence);
+        }
+    }
+
+    public function test_onboarding_does_not_infer_a_loss_from_missing_steps_or_a_single_completed_test(): void
+    {
+        foreach ([[], [0, 0, 0, 0], [6, 4, 7, 2], [4, 3, 2]] as $counts) {
+            $actions = $this->inspect('conversion_manager', $this->onboarding($counts));
+            $this->assertSame(['verify_onboarding'], array_keys($actions));
+            $this->assertStringContainsString('consent', $actions['verify_onboarding']->action);
+            $this->assertNull($actions['verify_onboarding']->metric);
+        }
+        $monitor = $this->inspect('conversion_manager', $this->onboarding([1, 1, 1, 1]));
+        $this->assertSame(['monitor_onboarding'], array_keys($monitor));
+        $this->assertSame('low', $monitor['monitor_onboarding']->confidence);
+    }
+
+    public function test_onboarding_outcomes_require_comparable_unsampled_steps_with_enough_entrants(): void
+    {
+        $hire = (new AgentHire)->setRawAttributes(['timezone' => 'UTC']);
+        $item = (new AgentWorkItem)->setRawAttributes(['started_at' => CarbonImmutable::parse('2026-12-26', 'UTC')]);
+        $check = static function (array $report, string $key = 'funnel_source_connected') use ($hire, $item): array {
+            $row = ['key' => $key, 'metric' => 'GA4 funnel completion', 'direction' => 'up', 'status' => 'implemented',
+                'baseline' => '25.0%', 'implemented_at' => '2026-12-17T15:00:00Z'];
+            (new OutcomeMeasurement($hire, $item, Proposal::metrics($report), $report, false))->update($row);
+
+            return $row;
+        };
+        $good = $this->onboarding([20, 15, 11, 10]);
+        $this->assertSame('improved', $check($good)['outcome']);
+        $this->assertSame('awaiting_data', $check($good, 'funnel_purchase')['outcome']);
+        $sampled = $good;
+        $sampled['findings'][] = ['title' => 'GA4 sampling'];
+        $other = $this->report(['GA4 funnel completion' => '90%', 'GA4 active users at session_start' => 100, 'GA4 active users at sign_up' => 90]);
+        foreach ([$other, $sampled, $this->onboarding([20, 9, 7, 7]), $this->onboarding([20, 18, 0, 0])] as $unreliable) {
+            $row = $check($unreliable);
+            $this->assertSame('awaiting_data', $row['outcome']);
+            $this->assertNull($row['current']);
+        }
     }
 
     public function test_reporting_separates_channel_coverage_and_trends_without_summing_credit(): void

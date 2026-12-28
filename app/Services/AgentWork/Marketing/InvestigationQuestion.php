@@ -43,7 +43,8 @@ final class InvestigationQuestion
         }
 
         // Specific diagnostic and copy questions often mention the desired outcome too.
-        if ($mentions('funnels?|drop(?:ped|ping)? (?:offs?|out)|dropoffs?|abandon(?:ment|ed|ing)?|checkout|check out (?:page|step)|friction|rage clicks?')
+        if ($mentions('onboarding|invitation accepted|business setup complete|source connected|report viewed|connecting (?:a |their )?(?:data )?sources?')
+            || $mentions('funnels?|drop(?:ped|ping)? (?:offs?|out)|dropoffs?|abandon(?:ment|ed|ing)?|checkout|check out (?:page|step)|friction|rage clicks?')
             || $mentions('tracking|gtm|tag manager|tags? (?:firing|missing|loading)|pixels?|clarity|key events?|duplicate events?')) {
             return 'conversion';
         }

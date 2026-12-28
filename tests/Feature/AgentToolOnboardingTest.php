@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AgentToolOnboardingTest extends TestCase
@@ -668,6 +669,105 @@ class AgentToolOnboardingTest extends TestCase
         }
     }
 
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_owner_can_share_only_the_onboarding_sequence_with_conversion_manager_and_get_a_diagnosis_through_mcp(bool $investigate): void
+    {
+        $this->workspace(['conversion_manager', 'reporting_analyst', 'competitor_analyst']);
+        $this->business->forceFill(['website' => 'https://example.org'])->saveQuietly();
+        config(['services.google.client_id' => 'test', 'services.google.client_secret' => 'secret',
+            'passport.private_key' => 'unused', 'passport.public_key' => 'unused']);
+        $scope = 'https://www.googleapis.com/auth/analytics.readonly';
+        $url = route('agents.tools.authorize', [$this->business, 'ga4']);
+        $hires = $this->business->agentHires()->orderBy('id')->get()->keyBy('role');
+        $manager = $hires['conversion_manager'];
+        $reporter = $hires['reporting_analyst'];
+        $steps = ['invitation_accepted', 'business_setup_complete', 'source_connected', 'report_viewed'];
+        $rows = [];
+        foreach ([100, 90, 36, 32] as $i => $count) {
+            $rows[] = ['dimensionValues' => [['value' => ($i + 1).'. '.$steps[$i]], ['value' => 'current']], 'metricValues' => [['value' => (string) $count]]];
+        }
+        $endpoint = 'https://analyticsdata.googleapis.com/v1alpha/properties/123:runFunnelReport';
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'secret-access', 'scope' => $scope]),
+            'https://analyticsadmin.googleapis.com/v1beta/properties/123/dataStreams*' => Http::response([
+                'dataStreams' => [['type' => 'WEB_DATA_STREAM', 'webStreamData' => ['defaultUri' => 'https://example.org']]],
+            ]),
+            'https://analyticsdata.googleapis.com/v1beta/properties/123:runReport' => Http::response(['rows' => [
+                ['metricValues' => [['value' => '150'], ['value' => '130'], ['value' => '258']]],
+            ]]),
+            $endpoint => Http::response(['funnelTable' => [
+                'dimensionHeaders' => [['name' => 'funnelStepName'], ['name' => 'dateRange']],
+                'metricHeaders' => [['name' => 'activeUsers']], 'rows' => $rows,
+            ], 'funnelVisualization' => ['secret-raw']]),
+        ]);
+
+        $grant = app(AgentTools::class)->grant($this->owner, $this->business, 'ga4', 'properties/123', 'secret-resource',
+            ['scope' => $scope, 'refresh_token' => 'secret-refresh']);
+        $source = $this->connection('ga4');
+        $this->assertFalse($source['onboardingFunnel']);
+        $this->assertSame($manager->uuid, $source['onboardingReviewer']);
+        $share = ['connection' => $source['connection'], 'consent' => true, 'recipientIds' => $source['recipientIds']];
+        $this->post($url, $share + ['onboardingFunnelFor' => $reporter->uuid])->assertSessionHasErrors('onboardingFunnelFor');
+        $optIn = ['onboardingFunnelFor' => $manager->uuid];
+        $this->post($url, $optIn + ['connection' => $source['connection'], 'consent' => true, 'insights' => true,
+            'insightIds' => $source['insightIds'], 'funnel' => 'signup'])->assertSessionHasErrors('onboardingFunnelFor');
+        $this->post($url, $share + $optIn)->assertSessionHasNoErrors();
+        $approved = $this->connection('ga4');
+        $this->assertTrue($approved['onboardingFunnel']);
+        $this->assertFalse($approved['insights']);
+        $this->assertSame($grant->hire_ids, AgentToolGrant::forCustomer($this->business)->sole()->hire_ids);
+        $this->assertCount(2, $approved['sharedWith']);
+
+        foreach ([$manager, $reporter] as $hire) {
+            $hire->refresh();
+            $item = $hire->workItems()->where('status', 'queued')->where('scope_version', $hire->scope_version)->sole();
+            (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+            $this->assertSame('completed', $item->refresh()->status, json_encode($item->failure));
+        }
+        $calls = Http::recorded(fn ($r) => $r->url() === $endpoint);
+        $this->assertCount(1, $calls);
+        $funnel = $calls->first()[0]->data()['funnel'];
+        $this->assertFalse($funnel['isOpenFunnel']);
+        $this->assertSame($steps, array_map(fn ($step) => $step['filterExpression']['funnelEventFilter']['eventName'], $funnel['steps']));
+        $token = $this->postJson(route('agents.connections.tokens.store', $this->business), [
+            'name' => 'Assistant', 'days' => 7, 'agents' => $share['recipientIds'], 'can_investigate' => $investigate,
+        ])->assertCreated()->json('token');
+        auth()->forgetGuards();
+        $call = fn ($name, $arguments) => $this->postJson('/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => compact('name', 'arguments'),
+        ], ['Authorization' => 'Bearer '.$token])->assertOk()->assertDontSee('secret-')
+            ->assertJsonPath('result.isError', false)->json('result.structuredContent');
+        $latest = $call('get_latest_report', ['agent_uuid' => $manager->uuid]);
+        $result = $latest['report'];
+        $metrics = array_column($result['metrics'], 'value', 'label');
+        $this->assertSame('32.0%', $metrics['GA4 funnel completion']);
+        $this->assertSame('54 (60.0%)', $metrics['Drop before source_connected']);
+        $this->assertStringContainsString('32 of 100 consenting users', $result['summary']);
+        $this->assertStringContainsString('completing business setup and connecting a data source', $result['summary']);
+        $this->assertSame('258', $metrics['GA4 key events']);
+        $this->assertStringContainsString('read access', $result['next_steps'][0]['action']);
+        $this->assertStringContainsString('54 of 90', $result['next_steps'][0]['evidence']);
+        $this->assertSame($result, $call('get_report', ['agent_uuid' => $manager->uuid, 'work_uuid' => $latest['work']['work_uuid']])['report']);
+        $this->assertStringNotContainsString('source_connected', json_encode($call('get_latest_report', ['agent_uuid' => $reporter->uuid])));
+        if ($investigate) {
+            $answer = $call('ask_marketing_manager', ['question' => 'Where are businesses getting stuck during onboarding?']);
+            $this->assertSame('conversion', $answer['goal']);
+            // This connection excludes Tag Manager and Paid Media Manager from the wider conversion team.
+            $this->assertSame('partial', $answer['status']);
+            $this->assertEqualsCanonicalizing(['conversion_manager', 'reporting_analyst'], array_column($answer['tasks'], 'role'));
+            $this->assertSame(['completed'], array_unique(array_column($answer['tasks'], 'status')));
+            $action = collect($answer['recommendations'])->firstWhere('role', 'conversion_manager');
+            $this->assertSame($result['next_steps'][0]['action'], $action['action']);
+            $this->assertStringContainsString('54 of 90', $action['evidence']);
+            $this->assertSame($result['metrics'], collect($answer['tasks'])->firstWhere('role', 'conversion_manager')['metrics']);
+        }
+
+        $this->actingAs($this->owner)->post($url, ['connection' => $approved['connection']] + $share)->assertSessionHasNoErrors();
+        $this->assertFalse($this->connection('ga4')['onboardingFunnel']);
+        $this->assertArrayNotHasKey('onboarding_funnel_for', AgentToolGrant::forCustomer($this->business)->sole()->credentials);
+    }
+
     public function test_all_seven_invited_agents_can_use_the_same_seven_approved_sources_and_mcp_gets_the_diagnosis(): void
     {
         $this->workspace(self::ORIGINAL_TEAM);
@@ -837,17 +937,30 @@ class AgentToolOnboardingTest extends TestCase
         Http::assertSent(fn ($r) => str_contains($r->url(), '/searchAnalytics/query'));
     }
 
-    public function test_an_unavailable_funnel_preserves_weekly_totals_and_an_explicit_warning(): void
+    #[TestWith(['lead', []])]
+    #[TestWith(['onboarding', ['https://example.org']])]
+    #[TestWith(['onboarding', ['https://example.org', 'https://other.example.org']])]
+    #[TestWith(['onboarding', []])]
+    public function test_an_unavailable_funnel_preserves_weekly_totals_and_an_explicit_warning(string $funnel, array $streams): void
     {
         $this->workspace(['conversion_manager']);
         config(['services.google.client_id' => 'test', 'services.google.client_secret' => 'secret']);
-        $access = ['insights' => true, 'insightIds' => $this->business->agentHires()->pluck('uuid')->all(), 'funnel' => 'lead'];
+        $manager = $this->business->agentHires()->sole();
+        if ($funnel === 'onboarding') {
+            $this->business->forceFill(['website' => 'https://example.org'])->saveQuietly();
+            $access = ['onboarding_funnel_for' => $manager->uuid];
+        } else {
+            $access = ['insights' => true, 'insightIds' => [$manager->uuid], 'funnel' => 'lead'];
+        }
         $scope = 'https://www.googleapis.com/auth/analytics.readonly';
         Http::fake([
             'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'read', 'scope' => $scope]),
+            'https://analyticsadmin.googleapis.com/v1beta/properties/123/dataStreams*' => Http::response([
+                'dataStreams' => array_map(fn ($url) => ['type' => 'WEB_DATA_STREAM', 'webStreamData' => ['defaultUri' => $url]], $streams),
+            ]),
             'https://analyticsdata.googleapis.com/v1alpha/properties/123:runFunnelReport' => Http::response(['error' => 'private details'], 403),
             'https://analyticsdata.googleapis.com/v1beta/properties/123:runReport' => Http::response(['rows' => [
-                ['dimensionValues' => [['value' => 'current']], 'metricValues' => [['value' => '52'], ['value' => '45'], ['value' => '3']]],
+                ['dimensionValues' => [['value' => 'current']], 'metricValues' => [['value' => '52'], ['value' => '45'], ['value' => $funnel === 'lead' ? '3' : '0']]],
             ]]),
         ]);
         app(AgentTools::class)->grant($this->owner, $this->business, 'ga4', 'properties/123', 'Web', $access + ['scope' => $scope, 'refresh_token' => 'private']);
@@ -855,5 +968,13 @@ class AgentToolOnboardingTest extends TestCase
         $this->assertSame('52', array_column($report['metrics'], 'value', 'label')['GA4 sessions']);
         $this->assertContains('GA4 funnel unavailable', array_column($report['findings'], 'title'));
         $this->assertStringNotContainsString('private', json_encode($report));
+        $calls = Http::recorded(fn ($r) => str_ends_with($r->url(), ':runFunnelReport'));
+        $this->assertCount($funnel === 'lead' || count($streams) === 1 ? 1 : 0, $calls);
+        if ($funnel === 'onboarding') {
+            $this->assertStringContainsString('could not establish', $report['summary']);
+            $this->assertNotContains('GA4 funnel completion', array_column($report['metrics'], 'label'));
+            $this->assertNotContains('Traffic without key events', array_column($report['findings'], 'title'));
+            $this->assertFalse($manager->workItems()->sole()->input_coverage['ga4']['complete']);
+        }
     }
 }

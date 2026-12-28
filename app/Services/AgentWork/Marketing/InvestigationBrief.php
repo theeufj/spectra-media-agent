@@ -175,6 +175,18 @@ final class InvestigationBrief
         }
         [$sessions, $events] = reset($traffic);
         $completion = Proposal::number($conversion['GA4 funnel completion'] ?? null);
+        // An accepted invitation starts this journey. Site traffic and won deals are not its denominator.
+        $missingTag = isset($checks['tag_manager']['Tag script not found']) || $this->count($tags['Tag IDs'] ?? null) === 0.0;
+        if (($conversion['GA4 funnel'] ?? null) === 'onboarding') {
+            if ($siteTraffic && $missingTag && $sessions && $events === 0.0 && $completion === null
+                && isset($traffic['conversion_manager'], $checks['conversion_manager']['GA4 funnel unavailable'])) {
+                return $this->finding('Verify onboarding measurement with consent',
+                    "GA4 recorded {$sessions} sessions and no key events. The page check found no tag, which can be expected before consent. Trace an opted-in journey from invitation acceptance to report view before estimating a drop-off.",
+                    ['conversion_manager', 'tag_manager']);
+            }
+
+            return null;
+        }
         if ($events > 0 && isset($traffic['reporting_analyst'], $checks['reporting_analyst']['More sessions without more GA4 key events'])
             && $completion !== null && $completion < 100) {
             $sample = isset($checks['conversion_manager']['GA4 sampling']) ? 'This funnel was sampled. ' : '';
@@ -189,7 +201,7 @@ final class InvestigationBrief
 
         $roles = array_keys($traffic);
         $detail = "GA4 recorded {$sessions} sessions and no key events.";
-        if (isset($checks['tag_manager']['Tag script not found']) || $this->count($tags['Tag IDs'] ?? null) === 0.0) {
+        if ($missingTag) {
             $detail .= ' The page source shows no matching tag. Consent or delayed loading may explain this.';
             $roles[] = 'tag_manager';
         }
