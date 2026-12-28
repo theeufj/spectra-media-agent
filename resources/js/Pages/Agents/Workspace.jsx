@@ -7,6 +7,7 @@ import {
     CircleStackIcon, ClipboardDocumentListIcon, DocumentArrowDownIcon, DocumentChartBarIcon, ExclamationTriangleIcon, LinkIcon, MagnifyingGlassIcon, PaintBrushIcon, PlusIcon,
     ScaleIcon, TagIcon, UserPlusIcon,
 } from '@heroicons/react/24/outline';
+import { reportViewed } from '@/utils/portalAnalytics';
 import PilotBrief from './PilotBrief';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { Field, SUBMIT } from '@/Components/Forms';
@@ -298,6 +299,9 @@ function AgentDetails({ business, hire, contentUrl, studioUrl, wordpressUrl, ope
         // Render the requested run before moving focus, even when the title stays the same.
         flushSync(() => select(uuid));
         reveal(reportRef.current);
+        if (!operator && reportRef.current && hire.items.some(item => item.uuid === uuid && item.report)) {
+            reportViewed(uuid);
+        }
     };
     const [busy, setBusy] = useState(false);
     const [confirm, setConfirm] = useState(false);

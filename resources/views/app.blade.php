@@ -27,6 +27,21 @@
         @if(request()->getHost() === 'sitetospend.com' && request()->routeIs('landing'))
             <meta name="msvalidate.01" content="7232E052219964466E2A0C364CB73E2F">
         @endif
+        @if($analyticsId = \App\Services\PortalAnalytics::measurementId(request()))
+            {{-- This loader only runs after opt-in, inside the empty measurement document. --}}
+            <script>
+                window.portalTag = Object.freeze({
+                    id: @json($analyticsId),
+                    load: function (target) {
+                        const tag = target.createElement('script');
+                        tag.async = true;
+                        tag.referrerPolicy = 'no-referrer';
+                        tag.src = 'https://www.googletagmanager.com/gtag/js?id={{ $analyticsId }}';
+                        target.head.appendChild(tag);
+                    }
+                });
+            </script>
+        @endif
         @routes
         @viteReactRefresh
         @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])

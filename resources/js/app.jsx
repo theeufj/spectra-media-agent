@@ -4,6 +4,7 @@ import './bootstrap';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
+import PortalAnalytics from './Components/PortalAnalytics';
 import ErrorBoundary from './Components/ErrorBoundary';
 import { ToastProvider } from './Components/Toast';
 
@@ -33,6 +34,7 @@ createInertiaApp({
             <ErrorBoundary>
                 <ToastProvider>
                     <App {...props} />
+                    {window.portalTag && <PortalAnalytics initialPage={props.initialPage} />}
                 </ToastProvider>
             </ErrorBoundary>
         );

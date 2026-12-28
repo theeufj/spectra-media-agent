@@ -160,6 +160,39 @@ final class AgentGoogleInvitationTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_consented_milestones_require_a_redeemed_invitation_first_setup_and_new_live_connection(): void
+    {
+        config(['services.portal_analytics.measurement_id' => 'G-K6YKBRF4VG']);
+        url()->useOrigin('https://sitetospend.com');
+        url()->forceHttps();
+        $this->withUnencryptedCookie('sts_analytics', 'v1.yes');
+
+        $this->finishGoogle($this->begin(), ['email_verified' => false])
+            ->assertSessionHasErrors('google')->assertSessionMissing('portal_milestone');
+        $this->finishGoogle($this->begin())->assertRedirect(route('agents.workspace', $this->business))
+            ->assertSessionHas('portal_milestone', 'invitation_accepted');
+        $workspace = route('agents.workspace', $this->business);
+        $this->get($workspace)->assertInertia(fn (Assert $page) => $page->where('portalMilestone.name', 'invitation_accepted')
+            ->has('portalMilestone.nonce')->has('portalMilestone', 2));
+        $this->get($workspace)->assertInertia(fn (Assert $page) => $page->where('portalMilestone', null));
+
+        $setup = route('agents.setup', $this->business);
+        $data = ['website' => 'https://1.1.1.1/shop', 'timezone' => 'UTC'];
+        $this->post($setup, [])->assertSessionHasErrors('website')->assertSessionMissing('portal_milestone');
+        $this->post($setup, $data)->assertSessionHasNoErrors()->assertSessionHas('portal_milestone', 'business_setup_complete');
+        $this->get($workspace)->assertInertia(fn (Assert $page) => $page->where('portalMilestone.name', 'business_setup_complete'));
+        $this->post($setup, $data)->assertSessionHasErrors('website')->assertSessionMissing('portal_milestone');
+
+        Http::fake(['https://www.clarity.ms/*' => Http::response([
+            ['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '42']]],
+        ])]);
+        $url = route('agents.tools.share', [$this->business, 'clarity']);
+        $input = ['consent' => true, 'tool_token' => 'private-token', 'recipientIds' => []];
+        $this->post($url, $input)->assertSessionHasNoErrors()->assertSessionHas('portal_milestone', 'source_connected');
+        $this->get($workspace)->assertInertia(fn (Assert $page) => $page->where('portalMilestone.name', 'source_connected'));
+        $this->post($url, $input)->assertSessionHasNoErrors()->assertSessionMissing('portal_milestone');
+    }
+
     public function test_new_google_owner_can_select_a_container_and_receive_a_checked_report_without_a_password(): void
     {
         config(['services.google.client_id' => 'client', 'services.google.client_secret' => 'test-secret']);

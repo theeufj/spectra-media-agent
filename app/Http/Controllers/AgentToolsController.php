@@ -13,6 +13,7 @@ use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\GoogleToolReader;
 use App\Services\AgentWork\ToolInsights;
 use App\Services\AgentWork\WorkUnavailable;
+use App\Services\PortalAnalytics;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +48,7 @@ final class AgentToolsController extends Controller
             $this->tools->refresh($request->user(), $business);
         });
         app(WebsiteCheck::class)->onboarding($customer->refresh());
+        PortalAnalytics::milestone('business_setup_complete');
 
         return redirect()->route('agents.workspace', $customer)->with('success', 'Website confirmed. Your agents can start as their inputs become available.');
     }

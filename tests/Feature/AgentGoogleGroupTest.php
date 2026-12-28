@@ -491,11 +491,15 @@ final class AgentGoogleGroupTest extends TestCase
 
     public function test_changed_assignments_prevent_partial_group_writes(): void
     {
+        config(['services.portal_analytics.measurement_id' => 'G-K6YKBRF4VG']);
+        url()->useOrigin('https://sitetospend.com');
+        url()->forceHttps();
+        $this->withUnencryptedCookie('sts_analytics', 'v1.yes');
         $this->google(['search_console', 'ga4']);
         $choices = $this->discover($this->permissions('search_console', 'ga4'));
         app(WorkspaceInvitations::class)->addAgent($this->business, 'conversion_manager');
         $this->select($choices, ['search_console' => self::RESOURCES['search_console'], 'ga4' => self::RESOURCES['ga4']])
-            ->assertSessionHasErrors();
+            ->assertSessionHasErrors()->assertSessionMissing('portal_milestone');
         $this->assertFalse(AgentToolGrant::exists());
         $this->assertFalse(AgentGoogleAuthorization::exists());
     }
