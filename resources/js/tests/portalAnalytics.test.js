@@ -45,7 +45,7 @@ it('sends fixed public paths and deduplicated success events to the isolated tag
     expect(window.portalTag.load).toHaveBeenCalledWith(frame.contentDocument);
     const commands = frame.contentWindow.dataLayer;
     expect(commands[0][2]).toMatchObject({ analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
-    expect(commands[2][2]).toMatchObject({ send_page_view: false, allow_google_signals: false });
+    expect(commands.find(c => c[0] === 'config')[2]).toMatchObject({ send_page_view: false, allow_google_signals: false });
     analytics.visit({ component: 'Agents/Invitation', url: '/agent-invitations/secret', props: {} });
     analytics.visit({ component: 'Auth/Login', props: {} });
     analytics.visit({ component: 'Agents/Workspace', props: { operator: true } });
@@ -64,6 +64,23 @@ it('sends fixed public paths and deduplicated success events to the isolated tag
     expect(events.map(entry => entry[1])).toEqual(['page_view', 'invitation_accepted', 'business_setup_complete', 'source_connected', 'report_viewed', 'page_view']);
     expect(events.at(-1)[2].page_location).toBe('https://sitetospend.com/privacy-policy');
     expect(JSON.stringify(commands)).not.toMatch(/secret|admin|example.com|agent-invitations/);
+});
+
+it('disables implicit page views before Google initialises on a private milestone', () => {
+    analytics.chooseAnalytics(true);
+    analytics.visit({ ...workspace, props: {
+        operator: false, portalMilestone: { name: 'invitation_accepted', nonce: 'new' },
+    } });
+    const frame = getFrame();
+    frame.onload();
+    const commands = frame.contentWindow.dataLayer;
+    expect(commands.map(c => c[0])).toEqual(['consent', 'set', 'js', 'config', 'event']);
+    expect(commands[1][1]).toMatchObject({
+        send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false,
+        page_location: 'https://sitetospend.com/', page_referrer: '', cookie_prefix: 'sts',
+    });
+    expect(commands[3][2]).toEqual(commands[1][1]);
+    expect(commands[4][1]).toBe('invitation_accepted');
 });
 
 it('honours Global Privacy Control even with an earlier opt-in', () => {
