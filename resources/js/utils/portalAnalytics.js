@@ -83,13 +83,17 @@ function send(name, [path, title] = ['/', 'SiteToSpend']) {
         gtag('consent', 'default', {
             analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied',
         });
-        gtag('js', new Date());
-        gtag('config', id, {
+        const settings = {
             send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false,
             page_location: origin + '/', page_title: 'SiteToSpend', page_referrer: '', ignore_referrer: true,
             cookie_domain: 'none', cookie_prefix: 'sts', cookie_expires: lifetime, cookie_update: false,
             cookie_flags: 'SameSite=Lax;Secure',
-        });
+        };
+        // Google can initialise the destination on 'js' and ignore a later duplicate
+        // config. Apply the same privacy defaults before it can send a page view.
+        gtag('set', { ...settings });
+        gtag('js', new Date());
+        gtag('config', id, { ...settings });
         emit = (eventName, fields) => gtag('event', eventName, { ...fields, send_to: id });
         for (const args of queue) emit(...args);
         queue = [];
