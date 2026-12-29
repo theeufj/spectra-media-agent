@@ -151,6 +151,33 @@ class AgentGoogleFunnelTest extends TestCase
         $this->assertStringContainsString($check, $result['findings'][1]['recommendation']);
     }
 
+    public function test_onboarding_ignores_cross_period_totals_and_never_substitutes_them_for_missing_steps(): void
+    {
+        $report = new GoogleFunnel('onboarding', '2026-01-03', '2026-01-09');
+        $headers = ['activeUsers', 'funnelStepCompletionRate', 'funnelStepAbandonments', 'funnelStepAbandonmentRate'];
+        $rows = [];
+        foreach (GoogleFunnel::STEPS['onboarding'] as $index => $event) {
+            foreach (['RESERVED_TOTAL', 'current'] as $range) {
+                $rows[] = [
+                    'dimensionValues' => [['value' => ($index + 1).'. '.$event], ['value' => $range]],
+                    'metricValues' => [['value' => '1'], ['value' => '1'], ['value' => '0'], ['value' => '0']],
+                ];
+            }
+        }
+        // The live API repeats its metric headers for the two requested ranges.
+        $data = ['funnelTable' => [
+            'dimensionHeaders' => [['name' => 'funnelStepName'], ['name' => 'dateRange']],
+            'metricHeaders' => array_map(fn ($name) => ['name' => $name], [...$headers, ...$headers]),
+            'rows' => $rows,
+        ]];
+        $result = $report->report($data);
+        $this->assertSame(['1', '1', '0 (0.0%)', '1', '0 (0.0%)', '1', '0 (0.0%)', '100.0%'], array_column($result['metrics'], 'value'));
+        $this->assertStringContainsString('No comparable prior', $result['findings'][0]['detail']);
+        $this->assertStringContainsString('Small sample', $result['findings'][0]['detail']);
+        array_pop($data['funnelTable']['rows']);
+        $this->assertSame([], $report->report($data)['metrics']);
+    }
+
     public function test_onboarding_does_not_claim_a_loss_from_incomplete_data_or_a_rate_without_entrants(): void
     {
         $report = new GoogleFunnel('onboarding', '2026-01-03', '2026-01-09');

@@ -231,6 +231,10 @@ final readonly class GoogleFunnel
         $counts = ['current' => [], 'previous' => []];
         foreach ($table['rows'] as $row) {
             $period = $row['dimensionValues'][$range]['value'] ?? null;
+            // GA4 can interleave a combined total with each step's named date ranges.
+            if ($period === 'RESERVED_TOTAL') {
+                continue;
+            }
             $name = $row['dimensionValues'][$step]['value'] ?? null;
             $count = $row['metricValues'][$users]['value'] ?? null;
             if (! is_string($period) || ! isset($counts[$period]) || ! is_string($name) || ! isset($expected[$name])

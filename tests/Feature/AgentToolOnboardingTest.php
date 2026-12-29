@@ -685,6 +685,7 @@ class AgentToolOnboardingTest extends TestCase
         $steps = ['invitation_accepted', 'business_setup_complete', 'source_connected', 'report_viewed'];
         $rows = [];
         foreach ([100, 90, 36, 32] as $i => $count) {
+            $rows[] = ['dimensionValues' => [['value' => ($i + 1).'. '.$steps[$i]], ['value' => 'RESERVED_TOTAL']], 'metricValues' => [['value' => '200']]];
             $rows[] = ['dimensionValues' => [['value' => ($i + 1).'. '.$steps[$i]], ['value' => 'current']], 'metricValues' => [['value' => (string) $count]]];
         }
         $endpoint = 'https://analyticsdata.googleapis.com/v1alpha/properties/123:runFunnelReport';
