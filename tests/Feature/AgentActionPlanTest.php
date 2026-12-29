@@ -177,6 +177,48 @@ class AgentActionPlanTest extends TestCase
         $this->assertSame('unchanged', $this->step()['outcome']);
     }
 
+    public function test_a_measured_onboarding_funnel_replaces_stale_advice_even_when_clarity_fails(): void
+    {
+        $this->check(['GA4 funnel' => 'onboarding', 'Clarity sessions (72h)' => 100, 'Clarity sessions with dead clicks (72h)' => '7%']);
+        $missing = [['title' => 'Could not read Clarity', 'detail' => 'Unavailable']];
+        $this->check([], $missing);
+        $this->assertSame('proposed', $this->step('verify_onboarding')['status']);
+
+        $metrics = [
+            'GA4 funnel' => 'onboarding', 'GA4 funnel completion' => '100%',
+            'GA4 active users at invitation_accepted' => 1, 'GA4 active users at business_setup_complete' => 1,
+            'GA4 active users at source_connected' => 1, 'GA4 active users at report_viewed' => 1,
+        ];
+        $this->check($metrics, $missing);
+        $steps = app(AgentReader::class)->report($this->hire)['report']['next_steps'];
+        $this->assertContains('Check onboarding again with more journeys', array_column($steps, 'title'));
+        $this->assertNotContains('Verify onboarding measurement', array_column($steps, 'title'));
+        $this->assertSame(1, $this->step('check_access')['priority']);
+        $this->assertSame('proposed', $this->step('clarity_dead_clicks')['status']);
+
+        $this->check(['GA4 active users at invitation_accepted' => 2, 'GA4 funnel completion' => '50%'] + $metrics, $missing);
+        $this->assertSame('proposed', $this->step('funnel_business_setup_complete')['status']);
+        $this->assertNotContains('monitor_onboarding', array_column(app(ActionPlans::class)->current($this->hire)['actions'], 'key'));
+    }
+
+    public function test_measured_onboarding_preserves_owner_priorities_and_approvals_during_a_partial_import(): void
+    {
+        $item = $this->check(['GA4 funnel' => 'onboarding']);
+        $this->decision($item, 1, 'focus', 'verify_onboarding');
+        $metrics = [
+            'GA4 funnel' => 'onboarding', 'GA4 funnel completion' => '75%',
+            'GA4 active users at invitation_accepted' => 4, 'GA4 active users at business_setup_complete' => 3,
+            'GA4 active users at source_connected' => 3, 'GA4 active users at report_viewed' => 3,
+        ];
+        $missing = [['title' => 'Could not read Clarity', 'detail' => 'Unavailable']];
+        $next = $this->check($metrics, $missing);
+        $this->assertTrue($this->step('verify_onboarding')['focused']);
+        $this->decision($next, 1, 'unfocus', 'verify_onboarding');
+        $this->decision($next, 2, 'approve', 'verify_onboarding');
+        $this->check($metrics, $missing);
+        $this->assertSame('approved', $this->step('verify_onboarding')['status']);
+    }
+
     public function test_clarity_compares_only_fresh_windows_and_prioritises_worsening_friction(): void
     {
         $label = 'Clarity sessions with dead clicks (72h)';
