@@ -29,6 +29,12 @@ export function WebsiteCheck({ tool }) {
 export function ReadHealth({ health, feeds = false, upload = false, active = true, person, operator = false }) {
     if (!health) return null;
     const { state, coverage, availability } = health;
+    if (state === 'deferred' && coverage?.retry_at) {
+        return <div className="mt-1 space-y-1 text-sm text-amber-800">
+            <p>Clarity export limit reached{health.lastRead && ' · Last successful read ' + date(health.lastRead)}</p>
+            <p>The next run after <time dateTime={coverage.retry_at}>{date(coverage.retry_at)}</time> can fetch a new summary. No need to reconnect.</p>
+        </div>;
+    }
     const repair = {
         waiting: 'Run the agent to check this source.',
         stale: 'Refresh the source before using these figures.',

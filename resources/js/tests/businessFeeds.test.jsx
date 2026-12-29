@@ -29,6 +29,14 @@ describe('Owner approval for business feeds', () => {
     });
     afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+    it('shows the Clarity cooldown without directing the owner to reconnect or retry immediately', () => {
+        const retry = '2026-12-29T04:30:00Z';
+        render(<ReadHealth health={{ state: 'deferred', coverage: { retry_at: retry } }} operator />);
+        expect(screen.getByText(/Clarity export limit reached/)).toBeTruthy();
+        expect(screen.getByText(/No need to reconnect/).querySelector('time').dateTime).toBe(retry);
+        expect(screen.queryByText(/try again|review Connect your data/i)).toBeNull();
+    });
+
     it('requires an explicit selection and posts only the checked feeds and assignments', () => {
         show();
         expect(screen.getByText(/Missing days.*1 of 7 days supplied/)).toBeTruthy();

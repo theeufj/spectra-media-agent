@@ -87,6 +87,33 @@ final class PerformanceInvestigationsTest extends TestCase
         $this->assertArrayNotHasKey('funnel_begin_checkout', $this->inspect('conversion_manager', $report));
     }
 
+    public function test_clarity_outcomes_require_the_whole_collected_window_to_follow_implementation(): void
+    {
+        $hire = (new AgentHire)->setRawAttributes(['timezone' => 'Australia/Sydney']);
+        $measure = static function (string $stamp, bool $complete = true) use ($hire): array {
+            // The work starts five hours after the threshold, across the Sydney DST change.
+            $item = (new AgentWorkItem)->setRawAttributes([
+                'started_at' => CarbonImmutable::parse('2026-10-05T17:00:00Z'),
+                'finished_at' => CarbonImmutable::parse('2026-10-05T17:00:10Z'),
+                'period_start' => '2026-10-04',
+                'input_coverage' => json_encode(['clarity' => ['collected_at' => $stamp, 'complete' => $complete]], JSON_THROW_ON_ERROR),
+            ]);
+            $row = ['key' => 'clarity_dead_clicks', 'metric' => 'Clarity sessions with dead clicks (72h)', 'direction' => 'down',
+                'status' => 'implemented', 'baseline' => '10%', 'implemented_at' => '2026-10-02T12:00:00Z'];
+            (new OutcomeMeasurement($hire, $item, [$row['metric'] => '5%'], [], false))->update($row);
+
+            return $row;
+        };
+        foreach (['2026-10-05T11:59:59Z', 'invalid', '2026-10-05T17:01:00Z'] as $stamp) {
+            $row = $measure($stamp);
+            $this->assertSame('awaiting_data', $row['outcome']);
+            $this->assertNull($row['current']);
+        }
+        $this->assertSame('awaiting_data', $measure('2026-10-05T12:00:00Z', false)['outcome']);
+        $this->assertSame('improved', $measure('2026-10-05T12:00:00Z')['outcome']);
+        $this->assertSame('improved', $measure('2026-10-05T12:00:00+00:00')['outcome']);
+    }
+
     public function test_missing_ambiguous_and_non_numeric_values_do_not_become_zero_or_a_drop(): void
     {
         $report = $this->report(['GA4 sessions' => 52, 'GA4 key events' => 0, 'Missing website event' => '1X']);

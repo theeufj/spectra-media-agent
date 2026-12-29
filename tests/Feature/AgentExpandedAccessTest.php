@@ -340,8 +340,8 @@ final class AgentExpandedAccessTest extends TestCase
         }
 
         $this->assertWorkspacePlansMatchMcp($steps);
-        // One validation, then one cached aggregate response for all seven jobs.
-        $this->assertCount(2, Http::recorded(fn ($request) => $request->url() === self::CLARITY));
+        // The validation export supplies the same approved totals to every worker.
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->url() === self::CLARITY));
         $this->assertDatabaseMissing('agent_work_items', ['customer_id' => $this->business->id, 'action' => 'publish_tag']);
         $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
     }
@@ -437,6 +437,37 @@ final class AgentExpandedAccessTest extends TestCase
         Http::assertSentCount(3);
         $report = $this->runAndRead($conversion->refresh());
         $this->assertSame([['label' => 'Clarity sessions (72h)', 'value' => '125']], $report['metrics']);
+        $this->assertStringNotContainsString('click heatmap', json_encode($report, JSON_THROW_ON_ERROR));
+        Http::assertSentCount(3);
+    }
+
+    public function test_mcp_shows_only_dated_history_when_the_export_is_limited_and_refresh_recovers(): void
+    {
+        $this->workspace(['conversion_manager']);
+        Http::fake([
+            self::CLARITY => Http::sequence()->push(self::DASHBOARD)->push('hidden-response', 429)->push(self::DASHBOARD),
+            'https://api.hubapi.com/crm/v3/objects/deals/search' => Http::response(['total' => 9]),
+        ]);
+        $this->share('hubspot', ['tool_token' => 'hidden-hubspot']);
+        $this->share('clarity', self::ACCESS + ['insights' => true, 'insightIds' => $this->clarity()['insightIds']]);
+        $hire = $this->business->agentHires()->sole();
+        $this->travel(7)->hours();
+        $report = $this->runAndRead($hire);
+        $this->assertSame([['label' => 'HubSpot won deals', 'value' => '9']], $report['metrics']);
+        $detail = collect($report['findings'])->sole('title', 'Import deferred · Microsoft Clarity export limit')['detail'];
+        $this->assertStringContainsString('125 sessions', $detail);
+        $this->assertStringContainsString('historical', $detail);
+        $this->assertStringNotContainsString('dead clicks', json_encode($report, JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('Clarity retry time', $report['next_steps'][0]['action']);
+        $this->assertSame('deferred', $this->clarity()['health']['state']);
+        $this->assertFalse($hire->workItems()->where('status', 'completed')->sole()->input_coverage['clarity']['complete']);
+
+        $this->travel(7)->hours();
+        $this->post(route('agents.tools.refresh', [$this->business, 'clarity']))->assertSessionHasNoErrors();
+        $recovered = $this->runAndRead($hire);
+        $this->assertSame('ready', $this->clarity()['health']['state']);
+        $this->assertSame('125', array_column($recovered['metrics'], 'value', 'label')['Clarity sessions (72h)']);
+        $this->assertNotContains('Restore missing evidence', array_column($recovered['next_steps'], 'title'));
     }
 
     public function test_a_failed_expanded_source_keeps_other_evidence_and_mcp_redacts_the_provider_failure(): void
@@ -448,10 +479,12 @@ final class AgentExpandedAccessTest extends TestCase
         ]);
         $this->share('hubspot', ['tool_token' => 'hidden-hubspot']);
         $this->share('clarity', self::ACCESS + ['insights' => true, 'insightIds' => $this->clarity()['insightIds']]);
+        $this->travel(25)->hours(); // No usable fallback remains from validation.
         $hire = $this->business->agentHires()->sole();
         $report = $this->runAndRead($hire);
         $this->assertSame([['label' => 'HubSpot won deals', 'value' => '9']], $report['metrics']);
-        $this->assertContains('A connected tool was unavailable', array_column($report['findings'], 'title'));
+        $this->assertContains('Import deferred · Microsoft Clarity export limit', array_column($report['findings'], 'title'));
+        $this->assertStringNotContainsString('hidden-response', json_encode($report, JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('Clarity project', json_encode($report, JSON_THROW_ON_ERROR));
         $this->delete(route('agents.tools.disconnect', [$this->business, 'clarity']))->assertRedirect();
         $this->assertArrayNotHasKey('clarity', app(AgentTools::class)->forHire($hire, $this->business));
