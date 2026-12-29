@@ -45,11 +45,13 @@ final class ConnectorRegistry
         }
         // Ignore a late result after reconnection or a more recent read. Never persist provider text.
         $time = $started->utc()->format('Y-m-d H:i:s.u');
+        $observed = $grant->tool === 'clarity' && isset($coverage['collected_at'])
+            ? CarbonImmutable::parse($coverage['collected_at'])->utc()->format('Y-m-d H:i:s.u') : $time;
         AgentToolGrant::forCustomer($grant->customer_id)->whereKey($grant->id)
             ->where(fn ($q) => $q->whereNull('checked_at')->orWhere('checked_at', '<=', $time))
             ->toBase()->update(['checked_at' => $time, 'read_issue' => $issue]
                 + ($coverage ? ['read_coverage' => json_encode($coverage, JSON_THROW_ON_ERROR)] : [])
-                + ($issue === null ? ['last_read_at' => $time] : []));
+                + ($issue === null ? ['last_read_at' => $observed] : []));
     }
 
     public static function status(?AgentToolGrant $grant, ?string $timezone = null): ?array

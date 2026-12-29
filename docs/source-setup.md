@@ -22,7 +22,9 @@ Follow [Cloud setup](knowledge-cloud.md) for the per-business Google Viewer iden
 
 ## Microsoft Clarity
 
-Use a project API token from **Settings → Data Export**. Check the project’s aggregate session count for the rolling 72 hours at collection. Optional expanded insights include friction like dead clicks. Several signals may describe the same session. These totals cannot reconstruct individual journeys or prove why a conversion changed. Recordings and heatmaps stay in Clarity. Expanded summaries may be reused for up to 30 minutes.
+Use a project API token from **Settings → Data Export**. Standard access shows the project’s session count for the 72 hours before collection. Optional expanded insights include signs of friction such as dead clicks. Several signals may describe the same session. These totals cannot reconstruct individual journeys or prove why a conversion changed. Recordings and heatmaps stay in Clarity.
+
+Only agents you approve can reuse the same summary for up to six hours, with standard or expanded access. Reuse keeps your permissions unchanged. If Microsoft limits exports, the report may show only a historical session count from a summary collected within the last 24 hours. **Refresh now** respects that limit. The next eligible run will try to collect a new summary.
 
 ## Local regression checks
 

@@ -4,6 +4,7 @@ namespace App\Services\AgentWork\Outcomes;
 
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Services\AgentWork\ClarityExport;
 use Carbon\CarbonImmutable;
 use Illuminate\Validation\ValidationException;
 
@@ -44,9 +45,11 @@ final readonly class ActionPlan
         }
         $partial = self::hasMissingImports($report);
         if ($partial) {
+            $limited = in_array(ClarityExport::DEFERRED, array_column($report['findings'], 'title'), true);
             array_unshift($proposals, new Proposal(
                 'check_access', 'Restore missing evidence', 'At least one connected source did not return data.',
-                'Review the source warning, check access and repeat the report before making a decision.',
+                $limited ? 'Wait for the Clarity retry time in the report. Review any other missing sources and repeat the check before making a decision.'
+                    : 'Review the source warning, check access and repeat the report before making a decision.',
                 'Avoid interpreting missing data as a fall in performance.', 'high', 1, effort: 'low'
             ));
         }

@@ -377,7 +377,7 @@ class AgentToolOnboardingTest extends TestCase
         $this->post($url, $approval)->assertSessionHasErrors('connection');
         Queue::assertPushed(RunAgentWork::class, 1);
         $this->assertSame('Conversion signals', $this->runHire('conversion_manager')['title']);
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
     }
 
     public function test_paused_assignments_can_neither_receive_nor_automatically_inherit_an_unshared_connection(): void
@@ -471,7 +471,7 @@ class AgentToolOnboardingTest extends TestCase
         $this->assertSame(['Clarity sessions (72h)' => '42'], array_column($report['metrics'], 'value', 'label'));
         $this->assertTrue($original->is($analyst->workItems()->sole()));
         $this->assertSame('queued', $original->refresh()->status);
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
     }
 
     public function test_standard_consent_cannot_include_an_assignment_added_after_the_owner_opened_the_form(): void
@@ -542,7 +542,8 @@ class AgentToolOnboardingTest extends TestCase
         $this->assertSame(['7'], array_column($this->runHire('reporting_analyst')['metrics'], 'value'));
         $this->get(route('agents.workspace', $this->business))->assertOk()->assertDontSee('secret-')->assertDontSee('hidden-data')
             ->assertInertia(fn (Assert $page) => $page->where('tools.2.current', true)->missing('tools.2.credentials'));
-        Http::assertSentCount(5);
+        Http::assertSentCount(4);
+        $this->assertCount(1, Http::recorded(fn ($r) => $r->url() === self::CLARITY));
         Http::assertSent(fn ($r) => $r->url() === self::DEALS && $r['filterGroups'][0]['filters'][0] === [
             'propertyName' => 'hs_is_closed_won', 'operator' => 'EQ', 'value' => 'true',
         ]);
@@ -588,27 +589,40 @@ class AgentToolOnboardingTest extends TestCase
     public function test_clarity_connection_starts_a_weekly_read_and_only_the_owner_can_refresh_once(): void
     {
         $this->workspace(['conversion_manager', 'reporting_analyst']);
-        Http::fake([self::CLARITY => Http::response([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '15']]]])]);
+        Http::fake([self::CLARITY => Http::sequence()
+            ->push([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '15']]]])
+            ->push([['metricName' => 'Traffic', 'information' => [['totalSessionCount' => '23']]]])]);
         $this->share('clarity', ['tool_token' => 'test-clarity']);
         $hire = $this->business->agentHires()->where('role', 'conversion_manager')->sole();
         $this->assertSame('weekly', $hire->recurrence);
         $this->assertSame('active', $hire->status);
         $this->assertNotNull($hire->next_run_at);
         $this->assertSame('15', $this->runHire('conversion_manager')['metrics'][0]['value']);
+        $observed = AgentToolGrant::sole()->last_read_at;
+        $this->assertNotNull($observed);
         $url = route('agents.tools.refresh', [$this->business, 'clarity']);
         $other = User::factory()->create();
         $this->business->users()->attach($other, ['role' => 'member']);
         $this->actingAs($other)->post($url)->assertNotFound();
         $this->actingAs($this->owner)->post(route('agents.tools.refresh', [$this->business, 'performance']))->assertNotFound();
+        $this->travel(5)->hours();
         $this->post($url)->assertSessionHasNoErrors()->assertRedirect();
         $this->post($url)->assertSessionHasErrors('refresh');
         $this->assertSame(2, $hire->workItems()->count());
         $this->assertSame(1, AgentToolGrant::count());
         $this->assertSame(0, $this->business->agentHires()->where('role', 'reporting_analyst')->sole()->workItems()->count());
         $this->assertSame('15', $this->runHire('conversion_manager')['metrics'][0]['value']);
+        $this->assertTrue(AgentToolGrant::sole()->last_read_at->eq($observed));
+        $this->assertTrue(AgentToolGrant::sole()->checked_at->gt($observed));
+        Http::assertSentCount(1);
+
+        // A cache hit must not restart the freshness window.
+        $this->travel(2)->hours();
+        $this->post($url)->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame('23', $this->runHire('conversion_manager')['metrics'][0]['value']);
         $this->delete(route('agents.tools.disconnect', [$this->business, 'clarity']))->assertRedirect();
         $this->post($url)->assertSessionHasErrors('refresh');
-        Http::assertSentCount(3);
+        Http::assertSentCount(2);
     }
 
     public function test_hubspot_refresh_runs_both_eligible_agents_without_new_consent_or_a_file(): void
@@ -883,6 +897,7 @@ class AgentToolOnboardingTest extends TestCase
         $this->assertStringContainsString('33.3% completion', $journey['detail']);
         $this->assertCount(2, Http::recorded(fn ($r) => str_starts_with($r->url(), $ga4)));
         $this->assertCount(2, Http::recorded(fn ($r) => $r->url() === self::DEALS));
+        $this->assertCount(1, Http::recorded(fn ($r) => $r->url() === self::CLARITY));
         $this->assertSame(7, AgentWorkItem::where('status', 'completed')->count());
         $this->assertDatabaseMissing('campaigns', ['customer_id' => $this->business->id]);
     }
@@ -929,12 +944,15 @@ class AgentToolOnboardingTest extends TestCase
         ]);
         $this->share('clarity', $access + ['tool_token' => 'secret']);
         app(AgentTools::class)->grant($this->owner, $this->business, 'search_console', 'sc-domain:example.org', 'Website', $access + ['refresh_token' => 'read', 'scope' => $scope]);
+        $this->travel(25)->hours(); // Both agents require a new export.
         foreach ($this->business->agentHires()->get() as $hire) {
             $item = $hire->workItems()->where('status', 'queued')->sole();
             (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
             $this->assertSame('failed', $item->refresh()->status);
             $this->assertSame('missing_metrics', $item->failure['code']);
         }
+        // The first 429 must suppress the second worker's request.
+        $this->assertCount(2, Http::recorded(fn ($r) => $r->url() === self::CLARITY));
         Http::assertSent(fn ($r) => str_contains($r->url(), '/searchAnalytics/query'));
     }
 

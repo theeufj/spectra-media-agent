@@ -9,6 +9,7 @@ use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentHires;
 use App\Services\AgentWork\AgentTools;
 use App\Services\AgentWork\AgentWork;
+use App\Services\AgentWork\ClarityExport;
 use App\Services\AgentWork\Connectors\WebsiteCheck;
 use App\Services\AgentWork\GoogleToolReader;
 use App\Services\AgentWork\ToolInsights;
@@ -89,7 +90,7 @@ final class AgentToolsController extends Controller
                 $token = $request->validate(['tool_token' => ['required', 'string', 'max:8192', 'regex:/^[a-zA-Z0-9._-]+$/D']])['tool_token'];
                 try {
                     if ($tool === 'clarity') {
-                        $insights->clarity($token);
+                        app(ClarityExport::class)->validate($token, $customer->id, $user->id, $sharing['insights'] ?? false);
                         $name = 'Clarity project';
                     } else {
                         $insights->hubspot($token, $customer->timezone);

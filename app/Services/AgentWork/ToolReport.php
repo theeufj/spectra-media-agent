@@ -151,12 +151,20 @@ final class ToolReport
                         $metric('GTM triggers', $gtm['triggers']);
                         break;
                     case 'clarity':
-                        if ($expanded) {
-                            $clarity = $this->insights->clarityReport($grant->credentials['token'], $grant->id);
-                            $merge($clarity);
-                        } else {
-                            $metric('Clarity sessions (72h)', $this->insights->clarity($grant->credentials['token']));
+                        $export = app(ClarityExport::class)->read($grant);
+                        $merge($export);
+                        if (isset($export['retry_at'])) {
+                            $readIssue = 'deferred';
+                            $coverage['retry_at'] = $export['retry_at'];
+                            $coverage['label'] = 'Clarity export limit reached. Retry after '.$export['retry_at'];
+                            break;
                         }
+                        $clarity = $export;
+                        $coverage['collected_at'] = $export['collected_at'];
+                        $coverage['label'] = 'Rolling 72 hours ending '.$export['collected_at'];
+                        $findings[] = ['title' => 'Clarity reporting window', 'severity' => 'info',
+                            'detail' => 'The project totals cover the 72 hours ending '.$export['collected_at'].'. Authorised agents can reuse this summary for six hours.',
+                            'recommendation' => 'Compare non-overlapping windows before drawing conclusions about changes.'];
                         $hasClarity = true;
                         break;
                     case ConnectorRegistry::FEEDS:
@@ -279,6 +287,9 @@ final class ToolReport
             if (! $hasSpend && ! $hasClarity && ! isset($traffic) && ! isset($won) && empty($journey['metrics'])) {
                 if ($excluded) {
                     throw new WorkUnavailable('website_mismatch', implode(' and ', $excluded).' excluded because the property does not cover this website. Select the correct property in Manage tool access and retry.');
+                }
+                if (isset($coverageByTool['clarity']['retry_at'])) {
+                    throw new WorkUnavailable('missing_metrics', 'Clarity reached its export limit and no other primary data was available. Retry after '.$coverageByTool['clarity']['retry_at'].'.');
                 }
                 throw new WorkUnavailable('missing_metrics', 'No connected data was available. Check your tool permissions and retry.');
             }

@@ -453,6 +453,8 @@ function Source({ business, tool, choices, connectedAds }) {
                 {key === 'clarity' && <p className="mt-1 text-sm leading-5 text-slate-600">
                     This rolling summary covers the entire project. Recordings and heatmaps stay in Clarity.
                     These totals cannot identify where an individual left your funnel.
+                    If Microsoft limits exports, reports may show only a historical session count collected within the last 24 hours.
+                    The next eligible run will try again.
                 </p>}
                 {key === 'hubspot' && connected && tool.connection && tool.comparison && !preview && !removing &&
                     <HubSpotCheck key={[business.uuid, tool.connection, tool.comparison.end, business.timezone].join(':')} business={business} tool={tool} />}
@@ -628,7 +630,7 @@ export default function AgentAccess({ business, tools, choices, googleGroupAvail
                 errors.resources, errors.tools, errors.selection, errors.consent, !choices && errors.account].filter(Boolean).map((error) =>
                 <p key={error} role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-900">{error}</p>)}
             {imports.some((tool) => tool.current && tool.canRefresh !== false) && <p className="mt-3 text-sm text-slate-600">
-                <strong>Refresh now</strong> requests a new run for each active agent using that source. Agents can reuse expanded summaries for up to 30 minutes for Clarity and five minutes for other tools.
+                <strong>Refresh now</strong> requests a new run for each active agent using that source. Approved agents can reuse the same Clarity summary for up to six hours with standard or expanded access. Other expanded summaries can be reused for up to five minutes.
             </p>}
             {businessFeeds && !choices && <BusinessFeeds business={business} access={businessFeeds}
                 key={JSON.stringify([business.uuid, businessFeeds.version, businessFeeds.agents, businessFeeds.sources.map(s => [s.uuid, s.available])])} />}

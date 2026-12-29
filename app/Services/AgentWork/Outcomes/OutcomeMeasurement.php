@@ -6,6 +6,8 @@ use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
 use App\Services\AgentWork\GoogleFunnel;
 use Carbon\CarbonImmutable;
+use DateTimeImmutable;
+use DateTimeInterface;
 
 /** Evaluate the same measure only when its entire window followed the recorded change. */
 final readonly class OutcomeMeasurement
@@ -59,9 +61,9 @@ final readonly class OutcomeMeasurement
     {
         return match (true) {
             ! $label => null,
+            str_starts_with($label, 'Clarity ') => 'clarity',
             $this->item->period_start !== null => 'period',
             in_array($label, ['Open issues', 'Repeated IDs', 'Critical findings', 'Images missing alt'], true) => 'inspection',
-            str_starts_with($label, 'Clarity ') => 'clarity',
             str_starts_with($label, 'GA4 '), str_starts_with($label, 'HubSpot ') => 'week',
             str_ends_with($label, ' attributed conversions') => 'account',
             // Uploaded exports and draft counts cannot independently establish results.
@@ -72,6 +74,9 @@ final readonly class OutcomeMeasurement
     /** Apply the same quality checks to the baseline and the later observation. */
     private function reliable(string $label, string $key): bool
     {
+        if (str_starts_with($label, 'Clarity ')) {
+            return ($this->item->input_coverage['clarity']['complete'] ?? true) === true;
+        }
         if ($label === 'GA4 funnel completion') {
             return ! in_array('GA4 sampling', $this->titles, true) && $this->sameFunnel($key);
         }
@@ -125,8 +130,20 @@ final readonly class OutcomeMeasurement
             return $this->item->period_start > $done->toDateString();
         }
         if ($window === 'clarity') {
-            // Allow for the existing 30-minute shared export cache.
-            return $started->gte($done->addHours(72)->addMinutes(30));
+            // A shared snapshot's rolling window ends at collection, even if a
+            // later run uses it after the change has been live for three days.
+            $threshold = $done->utc()->addHours(72);
+            $coverage = $this->item->input_coverage['clarity'] ?? [];
+            if (! array_key_exists('collected_at', $coverage)) {
+                // Legacy reports used a 30-minute cache without a collection time.
+                return $started->gte($threshold->addMinutes(30));
+            }
+            $finished = $this->item->getAttribute('finished_at');
+            $stamp = $coverage['collected_at'];
+            $collected = is_string($stamp) ? DateTimeImmutable::createFromFormat(DateTimeInterface::ATOM, $stamp) : false;
+
+            return $collected && ! DateTimeImmutable::getLastErrors() && $collected->getOffset() === 0
+                && $threshold->lte($collected) && (! $finished || $finished->gte($collected));
         }
 
         return $started->setTimezone($this->hire->timezone)->subWeek()->toDateString() > $done->toDateString();
