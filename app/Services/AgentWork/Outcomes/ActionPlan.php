@@ -93,6 +93,12 @@ final readonly class ActionPlan
             $actions[] = $action;
         }
 
+        // Fresh GA4 data supersedes the previous onboarding suggestion even if
+        // another source failed. Missing or empty sequences cannot replace it.
+        $measuredOnboarding = $partial && $hire->role === 'conversion_manager'
+            && ($metrics['GA4 funnel'] ?? null) === 'onboarding'
+            && (PerformanceInvestigations::funnelCounts($metrics)['invitation_accepted'] ?? 0) > 0;
+
         // Disappearing from a report is never proof of a fix. Keep commitments
         // even when the issue no longer fires, including on a partial read.
         foreach ($prior as $action) {
@@ -100,7 +106,9 @@ final readonly class ActionPlan
                 || Proposal::number($metrics[$action['metric']] ?? null) !== null)) {
                 $action['cleared'] = true;
             }
-            if ($action['status'] !== 'proposed' || $partial || $action['focused']) {
+            $superseded = $measuredOnboarding && (($action['metric'] ?? null) === 'GA4 funnel completion'
+                || in_array($action['key'], ['verify_onboarding', 'monitor_onboarding'], true));
+            if ($action['status'] !== 'proposed' || $action['focused'] || ($partial && ! $superseded)) {
                 $actions[] = $action;
             }
         }
