@@ -18,7 +18,7 @@ final readonly class HubSearchMonitor
 {
     public function __construct(private HubSearchAccess $access, private GoogleToolReader $google, private WebsiteCheck $websites) {}
 
-    /** One delivery reads aggregate reports or at most eight index results. */
+    /** One delivery reads aggregate reports or at most four index results. */
     public function advance(): bool
     {
         $binding = $this->access->binding();
@@ -60,7 +60,9 @@ final readonly class HubSearchMonitor
             }
             $this->readTotals($state, $grants, $binding->agent_hire_id);
         } else {
-            $batch = array_slice($pending, 0, 8);
+            // Four 15-second inspections and a five-second token refresh leave
+            // ten seconds for permission checks and persistence within the 75s job.
+            $batch = array_slice($pending, 0, 4);
             try {
                 $result = $this->google->hubInspections($grants['search_console'], $batch);
             } catch (WorkUnavailable $e) {

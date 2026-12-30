@@ -139,6 +139,23 @@ class HubGoogleReaderTest extends TestCase
         }
     }
 
+    public function test_inspections_allow_for_google_to_take_longer_than_five_seconds(): void
+    {
+        $grant = $this->grant();
+        $timeouts = [];
+        Http::globalMiddleware(function ($next) use (&$timeouts) {
+            return function ($request, $options) use ($next, &$timeouts) {
+                $timeouts[(string) $request->getUri()] = $options['timeout'];
+
+                return $next($request, $options);
+            };
+        });
+        Http::fake($this->token() + [self::INSPECT => Http::response([])]);
+        app(GoogleToolReader::class)->hubInspections($grant, [self::URL]);
+        $this->assertSame(15, $timeouts[self::INSPECT]);
+        $this->assertSame(5, $timeouts[self::TOKEN]);
+    }
+
     public function test_revoking_approval_mid_batch_stops_future_inspections_and_discards_results(): void
     {
         $grant = $this->grant();
