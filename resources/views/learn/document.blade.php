@@ -33,9 +33,25 @@
             </select>
             <button type="submit">Search</button>
         </form>
+        @if(!empty($serviceFaqs))
+            <details>
+                <summary>Browse FAQs by service</summary>
+                <ul>
+                    @foreach($serviceFaqs as $service)
+                        <li>
+                            <a class="underline" href="{{ $service['url'] }}">{{ $service['title'] }}</a>
+                            · {{ $service['questionCount'] }} questions
+                        </li>
+                    @endforeach
+                </ul>
+            </details>
+        @endif
         @forelse($items as $card)
             <article>
                 <h2 class="text-xl font-semibold"><a class="underline" href="{{ $card['url'] }}">{{ $card['title'] }}</a></h2>
+                @isset($card['questionCount'])
+                    <p>{{ $card['questionCount'] }} questions</p>
+                @endisset
                 <p>{{ $card['summary'] }}</p>
             </article>
         @empty

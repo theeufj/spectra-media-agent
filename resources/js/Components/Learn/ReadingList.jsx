@@ -1,10 +1,11 @@
 import { Link } from '@inertiajs/react';
 import {
-    ArrowRightIcon, BookOpenIcon, BriefcaseIcon, ListBulletIcon, QuestionMarkCircleIcon,
+    ArrowRightIcon, BookOpenIcon, BriefcaseIcon, ChatBubbleLeftRightIcon, ListBulletIcon, QuestionMarkCircleIcon,
 } from '@heroicons/react/24/outline';
 
 const formats = {
     faqs: [QuestionMarkCircleIcon, 'FAQ', 'text-brand-darker'],
+    'service-faqs': [ChatBubbleLeftRightIcon, 'Service FAQs', 'text-brand-darker'],
     'how-to': [ListBulletIcon, 'How-to guide', 'text-teal-800'],
     glossary: [BookOpenIcon, 'Glossary', 'text-indigo-800'],
     'use-cases': [BriefcaseIcon, 'Use case', 'text-sky-800'],
@@ -15,6 +16,13 @@ export function Format({ section }) {
     return <span className={`inline-flex shrink-0 items-center gap-1.5 font-semibold ${colour}`}>
         <Icon aria-hidden="true" className="h-5 w-5" /> {label}
     </span>;
+}
+
+export function readingLength(item) {
+    if (item.section === 'service-faqs') {
+        return `${item.questionCount} ${item.questionCount === 1 ? 'question' : 'questions'}`;
+    }
+    return `${item.minutes} min read`;
 }
 
 export default function ReadingList({ items, topics }) {
@@ -30,9 +38,9 @@ export default function ReadingList({ items, topics }) {
                             {topics.find(({ key }) => key === item.topic)?.label}
                         </div>
                         <h3 className="mb-2 mt-4 text-xl font-semibold leading-snug tracking-tight group-hover:text-brand-darker">{item.title}</h3>
-                        <p className="mb-6 line-clamp-3 leading-6 text-slate-600">{item.summary}</p>
+                        <p className={`mb-6 leading-6 text-slate-600 ${item.section === 'service-faqs' ? '' : 'line-clamp-3'}`}>{item.summary}</p>
                         <div className="mt-auto flex items-center justify-between text-sm text-slate-600">
-                            {item.minutes} min read
+                            {readingLength(item)}
                             <ArrowRightIcon aria-hidden="true" className="h-5 w-5 text-brand-dark motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
                         </div>
                     </Link>

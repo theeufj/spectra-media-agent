@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\LearnArticle;
+use App\Services\Learn\HubEditorial;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -18,13 +19,17 @@ class KnowledgeHubTest extends TestCase
 
     private const ORIGIN = 'https://sitetospend.com';
 
-    private const COUNTS = ['faqs' => 100, 'how-to' => 15, 'glossary' => 30, 'use-cases' => 10];
+    private const COUNTS = ['faqs' => 100, 'how-to' => 15, 'glossary' => 30, 'use-cases' => 10, 'service-faqs' => 7];
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->withoutVite();
         Http::fake();
+        $editor = app(HubEditorial::class);
+        foreach (LearnArticle::where('section', 'service-faqs')->get() as $category) {
+            $editor->update($category, ['action' => 'publish', 'version' => $category->version]);
+        }
     }
 
     public function test_the_release_catalogue_has_distinct_public_routes_and_complete_searchable_copy(): void
@@ -47,13 +52,13 @@ class KnowledgeHubTest extends TestCase
         }
     }
 
-    public function test_guests_can_discover_all_four_formats_without_javascript_or_starting_agent_work(): void
+    public function test_guests_can_discover_every_format_without_javascript_or_starting_agent_work(): void
     {
         $home = $this->html($this->get(self::ORIGIN.'/')->assertOk());
         $this->assertGreaterThan(0, $home->query('//body//a[@href="/learn" or @href="https://sitetospend.com/learn"]')->length);
 
         $hub = $this->get('/learn')->assertOk()->assertInertia(fn (Assert $page) => $page
-            ->component('Learn/Index')->has('sections', 4)->has('topics', 10)
+            ->component('Learn/Index')->has('sections', 5)->has('topics', 13)
             ->where('pagination.total', array_sum(self::COUNTS))->has('items', 12)->where('signInUrl', '/login'));
         $html = $this->html($hub);
         $this->assertEqualsCanonicalizing(array_keys(self::COUNTS), array_unique(array_column($hub->inertiaProps('items'), 'section')));
@@ -102,11 +107,69 @@ class KnowledgeHubTest extends TestCase
                 $this->assertStringContainsString($copy['summary'], $schema['mainEntity'][0]['acceptedAnswer']['text']);
             }
             $related = $response->inertiaProps('related');
-            $this->assertEqualsCanonicalizing(array_diff(array_keys(self::COUNTS), [$section]), array_column($related, 'section'));
+            $this->assertEqualsCanonicalizing(array_diff(array_keys(self::COUNTS), [$section, 'service-faqs']), array_column($related, 'section'));
             foreach ($related as $card) {
                 $this->assertGreaterThan(0, $dom->query("//body//a[@href='{$card['url']}']")->length);
             }
         }
+    }
+
+    public function test_service_categories_link_to_existing_reading_and_describe_every_visible_answer_in_schema(): void
+    {
+        $editor = app(HubEditorial::class);
+        $categories = LearnArticle::live()->where('section', 'service-faqs')->orderBy('id')->get();
+        $this->assertSame([8, 8, 8, 8, 7, 8, 6], $categories->map(fn ($entry) => count($entry->published['sections']))->all());
+        $livePaths = LearnArticle::live()->where('section', '!=', 'service-faqs')->get()->map->path()->all();
+        $questions = [];
+        foreach ($categories as $entry) {
+            $this->assertTrue($entry->auto_refresh);
+            $this->assertNotNull($entry->review_due_at);
+            $copy = $editor->validateCopy($entry->section, $entry->published);
+            $this->assertNotEmpty($editor->references($copy));
+            $this->assertGreaterThanOrEqual(90, $editor->check($entry, $copy)['score'], $entry->slug);
+            $page = $this->get($entry->path())->assertOk()->assertInertia(fn (Assert $page) => $page
+                ->component('Learn/Show')->where('article.questionCount', count($copy['sections']))->has('related', 3));
+            foreach ($page->inertiaProps('related') as $card) {
+                $this->assertContains($card['url'], $livePaths);
+            }
+            $dom = $this->html($page);
+            $schema = json_decode($dom->evaluate('string(//head/script[@type="application/ld+json"])'), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame('FAQPage', $schema['@type']);
+            $this->assertSame(self::ORIGIN.$entry->path(), $schema['url']);
+            $this->assertCount(count($copy['sections']), $schema['mainEntity']);
+            foreach ($copy['sections'] as $i => [$question, $answer]) {
+                $questions[] = $question;
+                $this->assertSame(['@type' => 'Question', 'name' => $question,
+                    'acceptedAnswer' => ['@type' => 'Answer', 'text' => $answer]], $schema['mainEntity'][$i]);
+                $this->assertSame($question, $dom->evaluate('string(//article/h2['.($i + 1).'])'));
+                $this->assertSame($answer, $dom->evaluate('string(//article/p['.($i + 2).'])'));
+            }
+        }
+        $this->assertCount(53, array_unique($questions));
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
+
+    public function test_service_navigation_and_search_only_show_live_content(): void
+    {
+        $path = '/learn/service-faqs/agentic-commerce';
+        foreach (['/learn', '/learn/faqs'] as $url) {
+            $hub = $this->get($url)->assertOk()->assertInertia(fn (Assert $page) => $page->has('serviceFaqs', 7));
+            $this->assertSame(1, $this->html($hub)->query("//details//a[@href='{$path}']")->length);
+        }
+        $this->get('/learn/service-faqs?q=Shopify')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('items', 1)->where('items.0.url', $path)->where('items.0.questionCount', 8)->has('serviceFaqs', 0));
+        $this->get('/learn?topic=commerce&q=checkout')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('items', 1)->where('items.0.url', $path)->has('serviceFaqs', 0));
+
+        $entry = LearnArticle::where('slug', 'agentic-commerce')->sole();
+        $entry->forceFill(['draft' => $entry->published, 'published' => null, 'published_at' => null])->save();
+        $this->get($path)->assertNotFound();
+        foreach (['/learn', '/learn/faqs', '/learn/service-faqs', '/learn?q=Shopify', '/sitemap.xml'] as $url) {
+            $this->get($url)->assertOk()->assertDontSee($path)->assertDontSee($entry->draft['title']);
+        }
+        LearnArticle::where('slug', 'daily-ad-spend')->update(['published' => null]);
+        $this->get('/learn/service-faqs/paid-advertising')->assertOk()->assertDontSee('daily-ad-spend');
     }
 
     public function test_pagination_keeps_filters_and_only_unfiltered_lists_are_indexable(): void

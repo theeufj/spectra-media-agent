@@ -124,6 +124,8 @@ class HubGoogleReaderTest extends TestCase
     #[TestWith([['https://example.com/learn/faqs/test']])]
     #[TestWith([[self::URL.'?key=private']])]
     #[TestWith([['https://sitetospend.com/learn/faqs/../admin']])]
+    #[TestWith([['https://sitetospend.com/learn/service-faqs/advertising#question']])]
+    #[TestWith([['https://sitetospend.com/learn/service-faqs/advertising/preview']])]
     #[TestWith([[self::URL, self::URL]])]
     #[TestWith([[]])]
     #[TestWith([null])]

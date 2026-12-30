@@ -8,7 +8,7 @@ const milestones = new Set(['invitation_accepted', 'business_setup_complete', 's
 const sent = new Set();
 const lifetime = 180 * 86400;
 const origin = 'https://sitetospend.com';
-const articlePath = /^\/learn\/(?:faqs|how-to|glossary|use-cases)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const articlePath = /^\/learn\/(?:faqs|service-faqs|how-to|glossary|use-cases)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 let current;
 let landing = true;
 let lastPage;

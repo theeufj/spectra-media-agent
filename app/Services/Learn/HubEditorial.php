@@ -19,7 +19,8 @@ final class HubEditorial
 
     public function validateCopy(string $section, mixed $copy): array
     {
-        $minimum = $section === 'how-to' ? 3 : 1;
+        $minimum = LearnArticle::minimumSections($section);
+        $heading = $section === 'service-faqs' ? ['min:2', 'max:105', 'ends_with:?', 'distinct:ignore_case'] : ['max:85'];
 
         return Validator::make(['draft' => $copy], [
             'draft' => ['required', 'array:title,summary,sections'],
@@ -27,9 +28,13 @@ final class HubEditorial
             'draft.summary' => ['required', 'string', 'min:50', 'max:230', self::PLAIN_TEXT],
             'draft.sections' => ['required', 'list', "min:{$minimum}", 'max:8'],
             'draft.sections.*' => ['required', 'list', 'size:2'],
-            'draft.sections.*.0' => ['required', 'string', 'max:85', self::PLAIN_TEXT],
+            'draft.sections.*.0' => ['bail', 'required', 'string', ...$heading, self::PLAIN_TEXT],
             'draft.sections.*.1' => ['required', 'string', 'min:20', 'max:520', self::PLAIN_TEXT],
-        ], ['*.not_regex' => 'Use plain text without links, markup, credentials or contact details.'])->validate()['draft'];
+        ], [
+            '*.not_regex' => 'Use plain text without links, markup, credentials or contact details.',
+            'draft.sections.*.0.ends_with' => 'End question :position with a question mark.',
+            'draft.sections.*.0.distinct' => 'Question :position is repeated. Use a different question.',
+        ])->validate()['draft'];
     }
 
     /** Render the same source and metadata available to a crawler, without exposing a preview URL. */

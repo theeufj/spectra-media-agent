@@ -138,6 +138,35 @@ class HubSearchMonitorTest extends TestCase
         $this->assertDatabaseCount('learn_search_snapshots', 2);
     }
 
+    public function test_service_faqs_join_the_daily_inspection_and_organic_reports_only_when_live(): void
+    {
+        $article = LearnArticle::create(['section' => 'service-faqs', 'slug' => 'test-ads', 'topic' => 'advertising']);
+        $article->forceFill(['published_at' => now(), 'published' => ['title' => 'Advertising questions']])->save();
+        $draft = LearnArticle::create(['section' => 'service-faqs', 'slug' => 'test-private', 'topic' => 'advertising',
+            'draft' => ['title' => 'Private questions']]);
+        $url = HubSearchAccess::SITE.$article->path();
+        $this->enable();
+        for ($i = 0; $i < 4; $i++) {
+            $this->tick();
+        }
+
+        $result = app(HubSearchMonitor::class)->latest();
+        $this->assertSame('complete', $result['status']);
+        $this->assertContains($url, $this->inspected);
+        $this->assertNotContains(HubSearchAccess::SITE.$draft->path(), $this->inspected);
+        $this->assertSame(1, collect($result['rows'])->where('url', $url)->count());
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'www.googleapis.com/webmasters/')
+            && preg_match('~'.$r['dimensionFilterGroups'][0]['filters'][0]['expression'].'~D', $url) === 1);
+        Http::assertSent(function (Request $r) use ($article, $draft) {
+            if (! str_contains($r->url(), 'analyticsdata.googleapis.com')) {
+                return false;
+            }
+            $paths = $r['dimensionFilter']['andGroup']['expressions'][2]['filter']['inListFilter']['values'];
+
+            return in_array($article->path(), $paths, true) && ! in_array($draft->path(), $paths, true);
+        });
+    }
+
     public function test_permission_changes_and_disconnect_prevent_subsequent_reads_and_hide_saved_metrics(): void
     {
         $this->enable();

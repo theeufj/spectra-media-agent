@@ -9,6 +9,17 @@ use Illuminate\Support\Str;
 
 final class KnowledgeHub
 {
+    /** Prefer practical next steps over title matches for the service pages. Resolve against live copy only. */
+    private const SERVICE_READING = [
+        'mcp-and-ai-integration' => ['how-to/plan-your-mcp-server', 'faqs/mcp-action-limits', 'use-cases/weekly-review-in-chat'],
+        'paid-advertising' => ['faqs/daily-ad-spend', 'how-to/find-wasted-ad-spend', 'use-cases/ads-running-no-conversions'],
+        'in-house-marketing' => ['faqs/client-handover', 'how-to/measure-time-saved', 'use-cases/pilot-for-a-small-team'],
+        'analytics-and-tracking' => ['how-to/reconcile-bookings-and-website-events', 'faqs/crm-versus-analytics', 'use-cases/unexpected-analytics-figures'],
+        'seo-and-ai-search' => ['how-to/audit-a-service-page', 'faqs/seo-score-and-rankings', 'glossary/generative-engine-optimisation'],
+        'agentic-commerce' => ['use-cases/advertising-returns-after-refunds', 'faqs/anonymous-sales-data', 'glossary/attribution'],
+        'maps-and-business-profiles' => ['how-to/plan-business-profile-posts', 'faqs/scheduled-post-approval', 'use-cases/compare-social-post-times'],
+    ];
+
     /** Only the public snapshot is ever loaded when browsing or searching. */
     public function catalogue(): Collection
     {
@@ -21,10 +32,10 @@ final class KnowledgeHub
         $topics = ($section ? $catalogue->where('section', $section) : $catalogue)->countBy('topic');
 
         return [
-            'sections' => collect(LearnArticle::SECTIONS)->map(fn ($label, $key) => [
+            'sections' => collect(LearnArticle::SECTIONS)->only($counts->keys())->map(fn ($label, $key) => [
                 'key' => $key, 'label' => $label, 'url' => route('learn.index', $key, false), 'count' => $counts->get($key, 0),
             ])->values()->all(),
-            'topics' => collect(LearnArticle::TOPICS)->map(fn ($label, $key) => [
+            'topics' => collect(LearnArticle::TOPICS)->only($catalogue->pluck('topic'))->map(fn ($label, $key) => [
                 'key' => $key, 'label' => $label, 'count' => $topics->get($key, 0),
             ])->values()->all(),
             'hubUrl' => route('learn.index', [], false),
@@ -85,11 +96,12 @@ final class KnowledgeHub
         $title = $article['title'];
         $summary = $article['summary'];
         $schema = match ($entry->section) {
-            'faqs' => ['@type' => 'FAQPage', 'mainEntity' => [[
-                '@type' => 'Question', 'name' => $title, 'acceptedAnswer' => [
-                    '@type' => 'Answer', 'text' => $summary.' '.implode(' ', array_column($copy['sections'], 1)),
-                ],
-            ]]],
+            'faqs', 'service-faqs' => ['@type' => 'FAQPage', 'mainEntity' => array_map(
+                fn ($pair) => ['@type' => 'Question', 'name' => $pair[0], 'acceptedAnswer' => ['@type' => 'Answer', 'text' => $pair[1]]],
+                $entry->section === 'service-faqs'
+                    ? $copy['sections']
+                    : [[$title, $summary.' '.implode(' ', array_column($copy['sections'], 1))]],
+            )],
             'glossary' => ['@type' => 'DefinedTerm', 'name' => $title, 'description' => $summary],
             'how-to' => ['@type' => 'HowTo', 'name' => $title, 'description' => $summary,
                 'step' => array_map(fn ($step) => ['@type' => 'HowToStep', 'name' => $step[0], 'text' => $step[1]], $copy['sections'])],
@@ -107,7 +119,14 @@ final class KnowledgeHub
 
     public function related(Collection $catalogue, LearnArticle $entry): array
     {
-        $others = $catalogue->reject(fn ($other) => $other->section === $entry->section && $other->slug === $entry->slug);
+        $others = $catalogue->whereNotIn('section', [$entry->section, 'service-faqs']);
+        $preferred = $entry->section === 'service-faqs' ? (self::SERVICE_READING[$entry->slug] ?? []) : [];
+        if ($preferred) {
+            $byPath = $others->keyBy(fn ($other) => $other->section.'/'.$other->slug);
+
+            return collect($preferred)->map(fn ($path) => $byPath->get($path))->filter()
+                ->map(fn ($other) => $other->card($other->published))->values()->all();
+        }
         $words = collect(preg_split('/[^\pL\pN]+/u', mb_strtolower($entry->published['title'])) ?: [])
             ->filter(fn ($word) => mb_strlen($word) >= 3)
             ->diff(['the', 'with', 'can', 'and', 'does', 'how', 'why', 'what', 'sitetospend', 'for', 'are', 'from']);
@@ -117,7 +136,7 @@ final class KnowledgeHub
             return ($other->topic === $entry->topic ? 4 : 0) + $matches * 2;
         });
 
-        return $ranked->where('section', '!=', $entry->section)->unique('section')->take(3)
+        return $ranked->unique('section')->take(3)
             ->map(fn ($other) => $other->card($other->published))->values()->all();
     }
 }

@@ -20,7 +20,8 @@ const live = {
 const draft = { ...live, status: 'draft', draft: { ...copy, title: 'Compare two reports' },
     seo: { score: 87, issues: [{ title: 'Title', detail: 'Short title', recommendation: 'Give the reader a more specific question.' }] } };
 const page = selected => <KnowledgeEditor entries={[live, { ...live, id: 3, title: 'Public access', due: false, topic: 'agents', status: 'queued' }]}
-    topics={{ analytics: 'Analytics', agents: 'AI agents' }} sections={{ faqs: 'FAQs', 'how-to': 'How-to guides' }} selected={selected} />;
+    topics={{ analytics: 'Analytics', agents: 'AI agents' }}
+    sections={{ faqs: 'FAQs', 'service-faqs': 'Service FAQs', 'how-to': 'How-to guides' }} selected={selected} />;
 const button = name => screen.getByRole('button', { name });
 const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const expectAction = (action, data = {}) => expect(router.post).toHaveBeenLastCalledWith(
@@ -177,6 +178,32 @@ describe('Knowledge hub editor', () => {
         fireEvent.click(button('Remove section 6'));
         expect(screen.queryByLabelText('Heading 8')).toBeNull();
         expect(button('Add section')).toBeVisible();
+    });
+
+    it('keeps the service questions and answers together on a six to eight question page', () => {
+        const { rerender } = render(page(null));
+        change(/^Section/, 'service-faqs');
+        expect(screen.getByText(/six to eight buyer questions/)).toBeVisible();
+        const service = { ...live, section: 'service-faqs' };
+        rerender(page({ ...service, published: null, live: false, status: 'failed' }));
+        expect(screen.getByLabelText('Question 6')).toBeRequired();
+        expect(screen.getByLabelText('Answer 6')).toBeRequired();
+        expect(screen.queryByText('Remove')).toBeNull();
+        fireEvent.click(button('Add question'));
+        fireEvent.click(button('Add question'));
+        expect(screen.queryByText('Add question')).toBeNull();
+        change('Question 8', 'What is included');
+        expect(screen.getByLabelText('Question 8')).toBeInvalid();
+        change('Question 8', 'What is included?');
+        expect(screen.getByLabelText('Question 8')).toBeValid();
+        fireEvent.click(button('Remove question 7'));
+        expect(screen.getByLabelText('Question 7')).toHaveValue('What is included?');
+        const published = { ...copy, sections: Array.from({ length: 6 }, (_, i) => [`Which report ${i}?`, copy.sections[0][1]]) };
+        rerender(page({ ...service, published, draft: published, status: 'draft' }));
+        expect(screen.getByText(/keeps the published questions in order/)).toBeVisible();
+        fireEvent.click(button('Review for publication'));
+        expect(screen.getByText(/official provider guidance/)).toBeVisible();
+        expect(router.post).not.toHaveBeenCalled();
     });
 
     it('requires confirmation to withdraw or discard and keeps automatic maintenance separate', () => {

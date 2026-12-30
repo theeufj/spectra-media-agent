@@ -19,18 +19,29 @@ use Illuminate\Database\Eloquent\Model;
 final class LearnArticle extends Model
 {
     public const SECTIONS = [
-        'faqs' => 'FAQs', 'how-to' => 'How-to guides', 'glossary' => 'Glossary', 'use-cases' => 'Business use cases',
+        'faqs' => 'FAQs', 'service-faqs' => 'Service FAQs', 'how-to' => 'How-to guides',
+        'glossary' => 'Glossary', 'use-cases' => 'Business use cases',
     ];
 
     public const TOPICS = [
         'agents' => 'AI agents', 'mcp' => 'MCP', 'advertising' => 'Advertising', 'analytics' => 'Analytics',
         'privacy' => 'Privacy and permissions', 'hosting' => 'Hosting', 'commercial' => 'Getting started',
         'integrations' => 'Integrations', 'content' => 'Content and creative', 'seo' => 'SEO',
+        'in-house' => 'In-house marketing', 'commerce' => 'Ecommerce', 'local' => 'Local listings',
     ];
 
     protected $fillable = ['section', 'topic', 'slug', 'brief', 'draft'];
 
     protected $hidden = ['draft', 'brief', 'reviewed_roles'];
+
+    public static function minimumSections(string $section): int
+    {
+        return match ($section) {
+            'service-faqs' => 6,
+            'how-to' => 3,
+            default => 1,
+        };
+    }
 
     protected function casts(): array
     {
@@ -67,6 +78,7 @@ final class LearnArticle extends Model
             'title' => $copy['title'], 'summary' => $copy['summary'], 'url' => $this->path(),
             'updated' => $this->published_at?->toDateString(),
             'minutes' => max(1, (int) ceil(str_word_count($text) / 200)),
+            ...($this->section === 'service-faqs' ? ['questionCount' => count($copy['sections'])] : []),
         ];
     }
 }

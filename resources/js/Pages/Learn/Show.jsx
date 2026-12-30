@@ -2,7 +2,21 @@ import { Link, usePage } from '@inertiajs/react';
 import { ArrowRightIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import PageTitle from '@/Components/PageTitle';
-import ReadingList, { Format } from '@/Components/Learn/ReadingList';
+import ReadingList, { Format, readingLength } from '@/Components/Learn/ReadingList';
+
+function Contents({ article }) {
+    return (
+        <ol className="border-l border-stone-300 pl-4 text-sm leading-5 text-slate-600">
+            {article.sections.map(([heading], index) => (
+                <li key={index}>
+                    <a href={`#section-${index + 1}`} className="block py-3 hover:text-brand-darker hover:underline lg:py-1.5">
+                        {article.section === 'how-to' && `${index + 1}. `}{heading}
+                    </a>
+                </li>
+            ))}
+        </ol>
+    );
+}
 
 function ArticleSections({ article }) {
     const numbered = article.section === 'how-to';
@@ -30,6 +44,7 @@ export default function Show({ article, related, sections, topics, homeUrl, hubU
     const topic = topics.find(({ key }) => key === article.topic);
     const signedIn = !!usePage().props.auth?.user;
     const showContents = article.sections.length > 2;
+    const browseServices = article.section === 'service-faqs' && topic?.count === 1;
 
     return (
         <AgentLayout>
@@ -47,7 +62,7 @@ export default function Show({ article, related, sections, topics, homeUrl, hubU
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-600">
                             <Format section={article.section} />
                             <span aria-hidden="true">/</span>
-                            {article.minutes} min read
+                            {readingLength(article)}
                             {article.updated && <>
                                 <span aria-hidden="true">/</span>
                                 <time dateTime={article.updated}>Updated {new Date(article.updated).toLocaleDateString('en-AU', { timeZone: 'UTC', dateStyle: 'medium' })}</time>
@@ -55,25 +70,21 @@ export default function Show({ article, related, sections, topics, homeUrl, hubU
                         </div>
                         <h1 className="mb-5 mt-4 text-4xl font-semibold leading-tight tracking-tight sm:text-5xl sm:leading-[1.12]">{article.title}</h1>
                         <p className="text-xl leading-8 text-slate-700">{article.summary}</p>
+                        {article.section === 'service-faqs' && showContents && <details className="mt-4 lg:hidden">
+                            <summary className="cursor-pointer py-3 font-semibold text-brand-darker">Jump to a question</summary>
+                            <Contents article={article} />
+                        </details>}
                     </header>
                     <ArticleSections article={article} />
-                    {topic && <Link href={`${hubUrl}?topic=${encodeURIComponent(topic.key)}`}
+                    {topic && <Link href={browseServices ? section.url : `${hubUrl}?topic=${encodeURIComponent(topic.key)}`}
                         className="mt-10 inline-flex items-center gap-2 font-semibold text-brand-darker hover:underline">
-                        More on {topic.label} <ArrowRightIcon aria-hidden="true" className="h-4 w-4" />
+                        {browseServices ? 'Browse all service FAQs' : `More on ${topic.label}`} <ArrowRightIcon aria-hidden="true" className="h-4 w-4" />
                     </Link>}
                 </article>
                 <aside className="space-y-8">
                     {showContents && <nav aria-label="On this page" className="hidden lg:block">
                         <h2 className="mb-3 text-sm font-semibold">On this page</h2>
-                        <ol className="space-y-3 border-l border-stone-300 pl-4 text-sm leading-5 text-slate-600">
-                            {article.sections.map(([heading], index) => (
-                                <li key={index}>
-                                    <a href={`#section-${index + 1}`} className="hover:text-brand-darker hover:underline">
-                                        {article.section === 'how-to' && `${index + 1}. `}{heading}
-                                    </a>
-                                </li>
-                            ))}
-                        </ol>
+                        <Contents article={article} />
                     </nav>}
                     <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
                         <h2 className="text-lg font-semibold tracking-tight">{signedIn ? 'Your agent workspace' : 'Have an invitation?'}</h2>
