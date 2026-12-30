@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\ConsultationReceived;
 use App\Models\ConsultationRequest;
 use App\Models\Customer;
 use App\Models\Role;
@@ -33,7 +34,7 @@ class ConsultationRequestTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
-        config(['agent_work.enabled' => true, 'services.cloudflare.turnstile_site_key' => null]);
+        config(['agent_work.enabled' => true, 'services.cloudflare.turnstile_site_key' => null, 'mail.consultation_recipients' => '']);
         Mail::fake();
         Notification::fake();
     }
@@ -96,7 +97,7 @@ class ConsultationRequestTest extends TestCase
     {
         config(['services.cloudflare.turnstile_site_key' => 'test', 'services.cloudflare.turnstile_secret_key' => 'test']);
         Http::fake(['https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::sequence()
-            ->push(['success' => false])->push(['success' => true])]);
+            ->push(['success' => false])->push(['success' => true, 'hostname' => 'sitetospend.com', 'action' => 'consultation'])]);
         $this->postJson(self::FORM, self::DETAILS)->assertJsonValidationErrors('cf_turnstile_response');
         $this->postJson(self::FORM, self::DETAILS + ['cf_turnstile_response' => 'expired'])->assertJsonValidationErrors('cf_turnstile_response');
         $this->assertDatabaseCount('consultation_requests', 0);
@@ -104,6 +105,83 @@ class ConsultationRequestTest extends TestCase
         $this->post(self::FORM, $data + ['cf_turnstile_response' => 'valid'])->assertSessionHasNoErrors()->assertRedirect(self::FORM);
         $this->assertEquals($data, ConsultationRequest::sole()->details);
         Http::assertSentCount(2);
+    }
+
+    public function test_each_configured_staff_member_gets_one_private_replyable_alert(): void
+    {
+        config([
+            'mail.consultation_recipients' => ' ONE@example.org, two@example.org,one@example.org, ,three@example.org ',
+            'services.cloudflare.turnstile_site_key' => 'test', 'services.cloudflare.turnstile_secret_key' => 'test',
+        ]);
+        Http::fake(['https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([
+            'success' => true, 'hostname' => 'sitetospend.com', 'action' => 'consultation',
+        ])]);
+        $data = [...self::DETAILS, 'message' => '<img src=x> Is this working?'];
+        $this->post(self::FORM, $data + ['to' => 'visitor@example.org', 'cf_turnstile_response' => 'private-check'])
+            ->assertSessionHasNoErrors()->assertRedirect(self::FORM);
+        $entry = ConsultationRequest::sole();
+        $this->assertEquals($data, $entry->details);
+        Mail::assertQueuedCount(3);
+        Mail::assertNothingSent();
+        $keys = [];
+        foreach (['one@example.org', 'two@example.org', 'three@example.org'] as $to) {
+            $mail = Mail::queued(ConsultationReceived::class, fn ($m) => $m->hasTo($to))->sole();
+            $this->assertCount(1, $mail->to);
+            $this->assertEmpty($mail->cc);
+            $this->assertEmpty($mail->bcc);
+            $this->assertSame('agents', $mail->queue);
+            $this->assertTrue((new \Illuminate\Mail\SendQueuedMailable($mail))->shouldBeEncrypted);
+            $serialized = serialize($mail);
+            $this->assertStringNotContainsString($data['message'], $serialized);
+            $mail = unserialize($serialized);
+            $key = $mail->headers()->text['Resend-Idempotency-Key'];
+            $this->assertSame($key, (new ConsultationReceived($entry, $to))->headers()->text['Resend-Idempotency-Key']);
+            $keys[] = $key;
+            $mail->assertHasReplyTo($data['email']);
+            $mail->assertHasSubject('SiteToSpend consultation request #'.$entry->id);
+            $html = $mail->render();
+            foreach ([$data['name'], $data['email'], $data['business'], $data['preferred_time'], $data['message'],
+                ServiceCatalogue::SERVICES['paid-advertising']['name'], route('admin.agents.consultations.index')] as $text) {
+                $this->assertStringContainsString(e($text), $html);
+            }
+            $this->assertStringNotContainsString('<img src=x>', $html);
+            $this->assertStringNotContainsString('private-check', $html);
+        }
+        $this->assertCount(3, array_unique($keys));
+        $this->actingAs($this->operator())->post(self::INBOX.'/'.$entry->id.'/contacted')->assertRedirect();
+        Mail::assertQueuedCount(3);
+    }
+
+    public function test_missing_wrong_site_wrong_form_and_unavailable_checks_never_create_or_email_an_enquiry(): void
+    {
+        config(['mail.consultation_recipients' => 'staff@example.org',
+            'services.cloudflare.turnstile_site_key' => 'test', 'services.cloudflare.turnstile_secret_key' => 'test']);
+        $result = ['success' => true, 'action' => 'consultation', 'hostname' => 'sitetospend.com'];
+        Http::fake(['https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::sequence()
+            ->push([...$result, 'hostname' => 'realpropertyads.com'])
+            ->push([...$result, 'action' => 'login'])
+            ->push($result, 503)
+            ->pushResponse(Http::failedConnection())]);
+        foreach ([null, 'other-site', 'other-form', 'unavailable', 'offline'] as $token) {
+            $this->postJson(self::FORM, self::DETAILS + ['cf_turnstile_response' => $token])
+                ->assertJsonValidationErrors('cf_turnstile_response');
+        }
+        $this->assertDatabaseCount('consultation_requests', 0);
+        Mail::assertNothingOutgoing();
+        // Every supplied token was checked, including the one that timed out.
+        Http::assertSentCount(4);
+    }
+
+    public function test_a_queue_failure_does_not_lose_the_enquiry_or_the_other_alerts(): void
+    {
+        config(['mail.consultation_recipients' => 'one@example.org,two@example.org']);
+        Mail::shouldReceive('queue')->once()->with(\Mockery::on(fn ($m) => $m->hasTo('one@example.org')))
+            ->andThrow(new \RuntimeException('Test queue unavailable'));
+        Mail::shouldReceive('send')->once()->with(\Mockery::on(fn ($m) => $m->hasTo('one@example.org')))
+            ->andThrow(new \RuntimeException('Test provider unavailable'));
+        Mail::shouldReceive('queue')->once()->with(\Mockery::on(fn ($m) => $m->hasTo('two@example.org')));
+        $this->post(self::FORM, self::DETAILS)->assertSessionHas('success');
+        $this->assertDatabaseCount('consultation_requests', 1);
     }
 
     public function test_only_verified_full_admins_can_read_or_update_the_inbox(): void

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\ConsultationReceived;
 use App\Models\ConsultationRequest;
 use App\Rules\CloudflareTurnstile;
 use App\Services\Commercial\ServiceCatalogue;
@@ -9,6 +10,7 @@ use App\Services\Commercial\Website;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -28,7 +30,7 @@ final class ConsultationController extends Controller
             'message' => ['required', 'string', 'max:2000'],
         ];
         if (CloudflareTurnstile::enabled()) {
-            $rules['cf_turnstile_response'] = ['bail', 'required', 'string', 'max:2048', new CloudflareTurnstile];
+            $rules['cf_turnstile_response'] = ['bail', 'required', 'string', 'max:2048', new CloudflareTurnstile('consultation')];
         }
         $validator = Validator::make($request->all(), $rules, [
             'cf_turnstile_response.required' => 'Please complete the security check.',
@@ -38,10 +40,39 @@ final class ConsultationController extends Controller
             return to_route('commercial.consultation')->withErrors($validator);
         }
 
-        ConsultationRequest::create(['details' => Arr::except($validator->validated(), ['cf_turnstile_response'])]);
+        $entry = ConsultationRequest::create(['details' => Arr::except($validator->validated(), ['cf_turnstile_response'])]);
+        $this->notifyTeam($entry);
 
         return to_route('commercial.consultation')
             ->with('success', 'Your consultation request is in. We’ll email you to arrange a time.');
+    }
+
+    private function notifyTeam(ConsultationRequest $entry): void
+    {
+        $recipients = explode(',', strtolower((string) config('mail.consultation_recipients')));
+        foreach (array_unique(array_map('trim', $recipients)) as $address) {
+            if ($address === '') {
+                continue;
+            }
+            if (! filter_var($address, FILTER_VALIDATE_EMAIL)) {
+                report(new \InvalidArgumentException('Invalid consultation notification address in mail configuration.'));
+
+                continue;
+            }
+
+            // The inbox is authoritative. A queue outage must not lose the enquiry,
+            // invite a duplicate submission, or stop delivery to the next recipient.
+            try {
+                Mail::queue(new ConsultationReceived($entry, $address));
+            } catch (\Throwable $queueFailure) {
+                report($queueFailure);
+                try {
+                    Mail::send(new ConsultationReceived($entry, $address));
+                } catch (\Throwable $sendFailure) {
+                    report($sendFailure);
+                }
+            }
+        }
     }
 
     public function index(Request $request): Response

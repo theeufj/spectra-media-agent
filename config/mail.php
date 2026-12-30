@@ -16,6 +16,8 @@ return [
 
     'default' => env('MAIL_MAILER', 'log'),
 
+    'consultation_recipients' => env('CONSULTATION_RECIPIENTS', ''),
+
     /*
     |--------------------------------------------------------------------------
     | Mailer Configurations

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { router } from '@inertiajs/react';
 import AgentLayout from '@/Layouts/AgentLayout';
 import Discover from '@/Pages/Agents/Discover';
@@ -40,6 +40,36 @@ describe('agent portal navigation', () => {
         expect(screen.getByRole('alert')).toHaveTextContent('Open your invitation first.');
         expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
         expect(screen.queryByText(/register|create one free|pricing|sign in with other/i)).toBeNull();
+    });
+
+    it('requires a fresh Turnstile token after a password failure and leaves Google sign-in available', async () => {
+        page.props.turnstileSiteKey = 'test';
+        const widget = { render: vi.fn().mockReturnValue('id'), remove: vi.fn() };
+        vi.stubGlobal('turnstile', widget);
+        render(<Login enabledPlatforms={[{ slug: 'google' }]} />);
+        const submit = screen.getByRole('button', { name: 'Sign in' });
+        expect(submit).toBeDisabled();
+        expect(link('Sign in with Google')).toHaveAttribute('href', '/google.redirect');
+        expect(widget.render.mock.lastCall[1]).not.toHaveProperty('action');
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'owner@example.test' } });
+        fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'first' } });
+        act(() => widget.render.mock.lastCall[1].callback('used-token'));
+        fireEvent.click(submit);
+        const options = router.post.mock.calls[0][2];
+        await act(async () => {
+            await options.onError({ email: 'Check your credentials' });
+            options.onFinish();
+        });
+        expect(widget.remove).toHaveBeenCalledWith('id');
+        expect(widget.render).toHaveBeenCalledTimes(2);
+        expect(screen.getByLabelText('Password')).toHaveValue('');
+        expect(submit).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'second' } });
+        act(() => widget.render.mock.lastCall[1].callback('fresh-token'));
+        fireEvent.click(submit);
+        expect(router.post.mock.lastCall[1]).toMatchObject({
+            email: 'owner@example.test', password: 'second', cf_turnstile_response: 'fresh-token',
+        });
     });
 
     it('retains password recovery and confirmation without any sign-up links', () => {

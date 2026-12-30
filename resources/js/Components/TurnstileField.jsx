@@ -27,7 +27,7 @@ import CloudflareTurnstile from '@/Components/CloudflareTurnstile';
  * @param {(token: string) => void} onToken  Receives '' when the token is lost.
  * @param {string} error  Server-side validation error for the token field.
  */
-export default function TurnstileField({ onToken, error }) {
+export default function TurnstileField({ onToken, error, action }) {
     const { turnstileSiteKey } = usePage().props;
     const [failed, setFailed] = useState(false);
 
@@ -40,6 +40,7 @@ export default function TurnstileField({ onToken, error }) {
             <div className="flex justify-center">
                 <CloudflareTurnstile
                     siteKey={turnstileSiteKey}
+                    action={action}
                     onVerify={(token) => {
                         setFailed(false);
                         onToken(token);

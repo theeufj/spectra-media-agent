@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Log;
 
 class CloudflareTurnstile implements ValidationRule
 {
+    public function __construct(private readonly ?string $expectedAction = null) {}
+
     /**
      * Whether bot protection is switched on.
      *
@@ -55,7 +57,7 @@ class CloudflareTurnstile implements ValidationRule
         }
 
         try {
-            $response = Http::asForm()->post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
+            $response = Http::asForm()->connectTimeout(3)->timeout(8)->post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
                 'secret' => $secretKey,
                 'response' => $value,
                 'remoteip' => request()->ip(),
@@ -63,20 +65,25 @@ class CloudflareTurnstile implements ValidationRule
 
             $result = $response->json();
 
-            if (! ($result['success'] ?? false)) {
+            if (! $response->successful() || ($result['success'] ?? false) !== true
+                || ($this->expectedAction !== null && (
+                    ($result['action'] ?? null) !== $this->expectedAction
+                    || ($result['hostname'] ?? null) !== request()->getHost()
+                ))) {
                 Log::warning('Cloudflare Turnstile validation failed', [
+                    'action' => $this->expectedAction,
+                    'status' => $response->status(),
                     'error_codes' => $result['error-codes'] ?? [],
-                    'ip' => request()->ip(),
                 ]);
                 $fail('Security verification failed. Please try again.');
             }
         } catch (\Throwable $e) {
             report($e);
-            Log::error('Cloudflare Turnstile verification error', [
-                'error' => $e->getMessage(),
-            ]);
-            // Don't block the user if Turnstile service is down
-            // You can change this to $fail() if you want strict enforcement
+            // Keep the existing login outage policy. Never accept an unverified
+            // public enquiry that would trigger staff emails.
+            if ($this->expectedAction !== null) {
+                $fail('The security check is temporarily unavailable. Please try again.');
+            }
         }
     }
 }

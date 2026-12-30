@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import GuestLayout from '@/Layouts/GuestLayout';
 import PlatformIcon from '@/Components/PlatformIcon';
@@ -6,7 +7,9 @@ import { Field, OrDivider, OAUTH_BUTTON, SUBMIT } from '@/Components/Forms';
 
 export default function Login({ status, enabledPlatforms = [], canResetPassword = false }) {
     const google = enabledPlatforms.some(({ slug }) => slug === 'google');
-    const signInError = usePage().props.errors?.email;
+    const { turnstileSiteKey, errors: pageErrors } = usePage().props;
+    const signInError = pageErrors?.email;
+    const [challenge, setChallenge] = useState(0);
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
         password: '',
@@ -14,9 +17,17 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
         cf_turnstile_response: '',
     });
 
+    const awaitingCheck = !!turnstileSiteKey && !data.cf_turnstile_response;
     const submit = (e) => {
         e.preventDefault();
-        post(route('login'), { onFinish: () => reset('password') });
+        if (processing || awaitingCheck) return;
+        post(route('login'), {
+            onError: () => {
+                setData('cf_turnstile_response', '');
+                setChallenge(value => value + 1);
+            },
+            onFinish: () => reset('password'),
+        });
     };
 
     return (
@@ -90,11 +101,12 @@ export default function Login({ status, enabledPlatforms = [], canResetPassword 
                     </div>
 
                     <TurnstileField
+                        key={challenge}
                         onToken={(token) => setData('cf_turnstile_response', token)}
-                        error={errors.cf_turnstile_response}
+                        error={awaitingCheck ? errors.cf_turnstile_response : undefined}
                     />
 
-                    <button type="submit" disabled={processing} className={SUBMIT}>
+                    <button type="submit" disabled={processing || awaitingCheck} className={SUBMIT}>
                         {processing ? 'Signing in…' : 'Sign in'}
                     </button>
                 </form>

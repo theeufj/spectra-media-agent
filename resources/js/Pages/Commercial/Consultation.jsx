@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useForm } from '@inertiajs/react';
+import { Link, useForm, usePage } from '@inertiajs/react';
 import { ArrowRightIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
 import Layout, { Container, Kicker } from '@/Components/Commercial/Layout';
 import { Field, FIELD, SUBMIT } from '@/Components/Forms';
@@ -15,6 +15,8 @@ export default function Consultation({ services, heading, intro, interest = '' }
     const { data, setData, post, processing, errors, reset } = useForm({
         name: '', email: '', business: '', service: interest, message: '', preferred_time: '', cf_turnstile_response: '',
     });
+    const { turnstileSiteKey } = usePage().props;
+    const awaitingCheck = !!turnstileSiteKey && !data.cf_turnstile_response;
     const [sent, setSent] = useState(false);
     const [challenge, setChallenge] = useState(0);
     const confirmation = useRef(null);
@@ -32,7 +34,7 @@ export default function Consultation({ services, heading, intro, interest = '' }
 
     function submit(event) {
         event.preventDefault();
-        if (processing) return;
+        if (processing || awaitingCheck) return;
         post(route('consultations.store'), {
             preserveScroll: 'errors',
             onSuccess: () => {
@@ -99,11 +101,11 @@ export default function Consultation({ services, heading, intro, interest = '' }
                     </div>
                     <Field id="preferred_time" label="Availability and time zone (optional)" placeholder="Tuesday mornings, Sydney time"
                         maxLength={160} error={errors.preferred_time} {...bind('preferred_time')} />
-                    <TurnstileField key={challenge} onToken={token => setData('cf_turnstile_response', token)} error={errors.cf_turnstile_response} />
+                    <TurnstileField key={challenge} action="consultation" onToken={token => setData('cf_turnstile_response', token)} error={awaitingCheck ? errors.cf_turnstile_response : undefined} />
                     <p className="text-sm leading-6 text-stone-600">We’ll use your details to respond to this enquiry. Read our{' '}
                         <Link href={route('privacy')} className="font-semibold text-brand-darker underline underline-offset-2">privacy policy</Link>.
                     </p>
-                    <button type="submit" disabled={processing} className={SUBMIT}>
+                    <button type="submit" disabled={processing || awaitingCheck} className={SUBMIT}>
                         {processing ? 'Sending…' : 'Send request'} <ArrowRightIcon aria-hidden="true" className="ml-2 h-4 w-4" />
                     </button>
                 </form>}
