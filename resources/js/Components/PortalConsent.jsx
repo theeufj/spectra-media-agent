@@ -27,7 +27,7 @@ function VisitorChoices({ googleAvailable, choice, clarityChoice, save }) {
             <h2 className="pr-8 font-semibold">Choose optional analytics cookies</h2>
             <div className={`mt-3 grid gap-2 ${googleAvailable ? 'sm:grid-cols-2' : ''}`}>
                 {googleAvailable && <Option name="Google Analytics" checked={google} onChange={setGoogle}>
-                    Count public page views and how often people complete setup and use key features.
+                    Count public page views, search engine visits to articles, setup completions and use of key features.
                 </Option>}
                 <Option name="Microsoft Clarity" checked={clarity} onChange={setClarity}>
                     Record clicks and scrolling for heatmaps and session replays on public pages while you’re signed out.
@@ -56,8 +56,8 @@ function GoogleChoice({ choice, choose }) {
                     {choice === null ? 'Allow analytics cookies?' : `Analytics cookies are ${choice ? 'on' : 'off'}`}
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-slate-600">
-                    We use optional Google Analytics cookies to count public page views and see how often people
-                    finish setup and use key features. Change your choice anytime in Analytics settings.{' '}
+                    We use optional Google Analytics cookies to count public page views, search engine visits to articles,
+                    setup completions and use of key features. Change your choice anytime in Analytics settings.{' '}
                     <a href="/privacy-policy#site-analytics" className="font-medium text-brand-darker underline underline-offset-2">Privacy policy</a>
                 </p>
             </div>

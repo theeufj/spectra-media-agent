@@ -10,6 +10,7 @@ use App\Jobs\IndexAgentDocument;
 use App\Jobs\RunAgentWork;
 use App\Jobs\Scheduled\DispatchAgentWork;
 use App\Jobs\Scheduled\MaintainKnowledgeHub;
+use App\Jobs\Scheduled\MonitorHubSearch;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
@@ -26,7 +27,7 @@ class AgentScheduleTest extends TestCase
         $application = array_filter($commands, static fn ($command) => str_starts_with($command::class, 'App\\Console\\Commands\\'));
         $this->assertEqualsCanonicalizing([
             'activity:archive', 'agents:bind-gtm', 'agents:bind-search-console',
-            'agents:sync-hubspot', 'agents:sync-performance',
+            'agents:sync-hubspot', 'agents:sync-performance', 'learn:monitor',
             'agents:execution-bind', 'agents:execution-reconcile', 'agents:delivery-health',
         ], array_keys($application));
         foreach (['horizon', 'schedule:work', 'migrate', 'passport:keys', 'passport:purge', 'backup:run'] as $required) {
@@ -50,8 +51,10 @@ class AgentScheduleTest extends TestCase
         }
         $this->assertEqualsCanonicalizing([
             DispatchAgentWork::class, \App\Jobs\Scheduled\DispatchScheduledPosts::class,
-            MaintainKnowledgeHub::class, ArchiveActivityLogs::class,
+            MaintainKnowledgeHub::class, MonitorHubSearch::class, ArchiveActivityLogs::class,
         ], $jobs);
+        $monitor = collect(app(Schedule::class)->events())->sole('description', MonitorHubSearch::class);
+        $this->assertSame('*/30 * * * *', $monitor->getExpression());
         $maintenance = collect(app(Schedule::class)->events())->sole('description', MaintainKnowledgeHub::class);
         $this->assertSame('30 3 * * *', $maintenance->getExpression());
         $this->assertEqualsCanonicalizing([
@@ -87,6 +90,7 @@ class AgentScheduleTest extends TestCase
             new GenerateStudioImage(1, 1),
             new IndexAgentDocument(1, 1, 1),
             new MaintainKnowledgeHub,
+            new MonitorHubSearch,
             new DraftLearnArticle(1, 1),
             new ArchiveActivityLogs,
         ] as $job) {

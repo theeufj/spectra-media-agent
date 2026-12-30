@@ -10,6 +10,8 @@ final class PortalAnalytics
 {
     private const MILESTONES = ['invitation_accepted', 'business_setup_complete', 'source_connected'];
 
+    private const MILESTONE_OPT_INS = ['v1.yes', 'v2.yes'];
+
     private const GUEST_PAGES = [
         'landing' => ['/', 'Agents/Discover'],
         'privacy' => ['/privacy-policy', 'Legal/Privacy'],
@@ -52,7 +54,7 @@ final class PortalAnalytics
     public static function milestone(string $name): void
     {
         $request = request();
-        if (! $request->hasSession() || $request->cookie('sts_analytics') !== 'v1.yes'
+        if (! $request->hasSession() || ! in_array($request->cookie('sts_analytics'), self::MILESTONE_OPT_INS, true)
             || ! self::measurementId($request) || ! in_array($name, self::MILESTONES, true)) {
             return;
         }
@@ -65,7 +67,7 @@ final class PortalAnalytics
     {
         $name = $request->session()->get('portal_milestone');
         if (! $request->routeIs('agents.workspace') || ! in_array($name, self::MILESTONES, true)
-            || $request->cookie('sts_analytics') !== 'v1.yes' || ! self::measurementId($request)) {
+            || ! in_array($request->cookie('sts_analytics'), self::MILESTONE_OPT_INS, true) || ! self::measurementId($request)) {
             return null;
         }
 

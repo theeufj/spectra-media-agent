@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Customer;
 use App\Models\Invitation;
+use App\Models\LearnArticle;
 use App\Models\User;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\PortalAnalytics;
@@ -102,13 +103,25 @@ class PortalAnalyticsTest extends TestCase
     public function test_milestones_require_the_opted_in_visitor_and_recognised_action(): void
     {
         config(['services.portal_analytics.measurement_id' => 'G-ABCDEF1234']);
-        foreach ([null, 'v1.no', 'yes', 'v1.yes'] as $cookie) {
+        foreach ([null, 'v1.no', 'yes', 'v1.yes', 'v2.yes', 'v2.no', 'v3.yes'] as $cookie) {
             $this->get('https://sitetospend.com/')->assertOk();
+            session()->forget('portal_milestone');
             request()->cookies->set('sts_analytics', $cookie);
             PortalAnalytics::milestone('unexpected_data');
             $this->assertFalse(session()->has('portal_milestone'));
             PortalAnalytics::milestone('business_setup_complete');
-            $this->assertSame($cookie === 'v1.yes', session()->has('portal_milestone'));
+            $this->assertSame(in_array($cookie, ['v1.yes', 'v2.yes'], true), session()->has('portal_milestone'));
         }
+    }
+
+    public function test_a_published_article_has_a_clean_canonical_for_analytics_without_session_replay(): void
+    {
+        $this->app->detectEnvironment(fn () => 'production');
+        config(['services.portal_analytics.measurement_id' => 'G-ABCDEF1234', 'services.portal_analytics.clarity_project_id' => 'abc123demo']);
+        $path = LearnArticle::live()->firstOrFail()->path();
+        $url = 'https://sitetospend.com'.$path;
+        $this->get($url.'?utm_source=external')->assertOk()
+            ->assertSee('window.portalTag', false)->assertDontSee('window.portalClarityId', false)
+            ->assertInertia(fn ($page) => $page->component('Learn/Show')->where('article.url', $path)->where('meta.canonical', $url));
     }
 }

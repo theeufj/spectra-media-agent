@@ -15,6 +15,8 @@ beforeEach(async () => {
 afterEach(() => {
     analytics.chooseAnalytics(false);
     document.cookie = 'sts_analytics=; Max-Age=0; Path=/';
+    window.history.replaceState({}, '', '/');
+    vi.restoreAllMocks();
     delete window.portalTag;
     delete navigator.globalPrivacyControl;
 });
@@ -107,7 +109,7 @@ it('withdraws consent before an in-flight tag loads and only clears the site ana
     expect(document.cookie).toContain('other=ok');
 });
 
-it('keeps hub queries and article paths out of analytics and the replay allowlist', () => {
+it('keeps hub queries and unverified article paths out of analytics and the replay allowlist', () => {
     analytics.chooseAnalytics(true);
     const page = { url: '/learn?q=confidential', props: { query: 'confidential' }, component: 'Learn/Index' };
     analytics.visit(page);
@@ -119,4 +121,64 @@ it('keeps hub queries and article paths out of analytics and the replay allowlis
     expect(JSON.stringify(calls)).not.toContain('confidential');
     expect(analytics.publicPages.has('Learn/Index')).toBe(false);
     expect(analytics.publicPages.has('Learn/Show')).toBe(false);
+});
+
+function article(path, suffix = '') {
+    window.history.replaceState({}, '', path + suffix);
+    return { component: 'Learn/Show', url: path + suffix, props: {
+        auth: { user: null }, article: { url: path, title: 'confidential' },
+        meta: { canonical: 'https://sitetospend.com' + path },
+    } };
+}
+
+function pageViews() {
+    getFrame().onload();
+    return getFrame().contentWindow.dataLayer.filter(cmd => cmd[0] === 'event' && cmd[1] === 'page_view').map(cmd => cmd[2]);
+}
+
+it('measures only published canonical paths after consent and attributes just the initial landing', () => {
+    vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://www.google.com.au/search?q=confidential');
+    const first = article('/learn/faqs/search-console', '?utm_source=confidential#private');
+    analytics.visit(first);
+    expect(getFrame()).toBeNull();
+    analytics.chooseAnalytics(true);
+    analytics.visit(first);
+    const next = article('/learn/how-to/another-article');
+    analytics.visit(next);
+    analytics.visit(next);
+    const views = pageViews();
+    expect(views).toHaveLength(2);
+    expect(getFrame().contentWindow.dataLayer.find(cmd => cmd[0] === 'config')[2]).toMatchObject({
+        page_location: first.props.meta.canonical, page_referrer: 'https://www.google.com/', send_page_view: false,
+    });
+    expect(views[0]).toMatchObject({
+        page_location: first.props.meta.canonical, page_referrer: 'https://www.google.com/', ignore_referrer: false,
+    });
+    expect(views[1]).toMatchObject({
+        page_location: next.props.meta.canonical, page_referrer: '', ignore_referrer: true,
+    });
+    expect(JSON.stringify(getFrame().contentWindow.dataLayer)).not.toMatch(/private|confidential|utm_source/);
+});
+
+it.each(['v1.yes', 'signed-in', 'alternate canonical', 'private path'])('uses only the generic hub label for %s', condition => {
+    vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://www.google.com/');
+    document.cookie = 'sts_analytics=' + (condition === 'v1.yes' ? 'v1.yes' : 'v2.yes') + '; Path=/; Secure';
+    const page = article(condition === 'private path' ? '/admin/agents/learn/48' : '/learn/glossary/example');
+    if (condition === 'signed-in') page.props.auth.user = { id: 1 };
+    if (condition === 'alternate canonical') page.props.meta.canonical = 'https://example.com/';
+    analytics.visit(page);
+    expect(pageViews()[0]).toMatchObject({ page_location: 'https://sitetospend.com/learn', page_referrer: '' });
+});
+
+it.each([
+    ['https://google.com.evil.test/path', ''],
+    ['https://www.google.com/', '?gclid=secret'],
+    ['https://bing.com/', '?utm_medium=cpc'],
+    ['https://sitetospend.com/admin/agents/learn', ''],
+])('never forwards an unrecognised or paid source from %s %s', (referrer, suffix) => {
+    vi.spyOn(document, 'referrer', 'get').mockReturnValue(referrer);
+    analytics.chooseAnalytics(true);
+    const page = article('/learn/use-cases/another-example', suffix);
+    analytics.visit(page);
+    expect(pageViews()[0]).toMatchObject({ page_location: page.props.meta.canonical, page_referrer: '', ignore_referrer: true });
 });
