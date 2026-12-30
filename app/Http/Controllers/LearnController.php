@@ -23,6 +23,7 @@ final class LearnController extends Controller
         $query = mb_substr(Str::squish($query), 0, 100);
         $page = (int) $page;
         $catalogue = $hub->catalogue();
+        abort_if($section !== null && ! $catalogue->contains('section', $section), 404);
         $results = $hub->results($catalogue, $section, $topic, $query);
         $path = route('learn.index', ['section' => $section], false);
         $pages = new LengthAwarePaginator($results->forPage($page, 12)->values(), $results->count(), 12, $page, [
@@ -30,14 +31,20 @@ final class LearnController extends Controller
         ]);
         abort_if($page > $pages->lastPage(), 404);
 
+        $browseServices = $page === 1 && $query === '' && $topic === null && ($section === null || $section === 'faqs');
+
         return Inertia::render('Learn/Index', $hub->navigation($catalogue, $section) + [
             'section' => $section, 'topic' => $topic, 'query' => $query,
+            'serviceFaqs' => $browseServices ? $catalogue->where('section', 'service-faqs')
+                ->map(fn ($entry) => $entry->card($entry->published))->values()->all() : [],
             'items' => $pages->getCollection()->map(fn ($entry) => $entry->card($entry->published))->all(),
             'pagination' => ['page' => $page, 'last' => $pages->lastPage(), 'total' => $pages->total(),
                 'prev' => $pages->previousPageUrl(), 'next' => $pages->nextPageUrl()],
             'meta' => [
                 'title' => (LearnArticle::SECTIONS[$section] ?? 'Knowledge hub').($page > 1 ? " – Page {$page}" : '').' | SiteToSpend',
-                'description' => 'Explore practical answers, how-to guides, definitions and business examples for using AI agents with your marketing tools.',
+                'description' => $section === 'service-faqs'
+                    ? 'Compare marketing services, from AI integration and ad management to tracking, search, ecommerce and local listings. See what each needs to get started.'
+                    : 'Explore practical answers, how-to guides, definitions and business examples for using AI agents with your marketing tools.',
                 'canonical' => PublicSeo::sharedUrl($path).($page > 1 ? "?page={$page}" : ''),
                 'noindex' => $topic !== null || $query !== '',
             ],
@@ -58,10 +65,10 @@ final class LearnController extends Controller
     public function sitemap(): \Illuminate\Http\Response
     {
         $paths = ['/', '/privacy-policy', '/terms-of-service', '/learn'];
-        foreach (array_keys(LearnArticle::SECTIONS) as $section) {
+        $entries = LearnArticle::live()->orderBy('id')->get(['section', 'slug', 'published_at']);
+        foreach ($entries->pluck('section')->unique() as $section) {
             $paths[] = '/learn/'.$section;
         }
-        $entries = LearnArticle::live()->orderBy('id')->get(['section', 'slug', 'published_at']);
 
         return response()->view('learn.sitemap', compact('paths', 'entries'))->header('Content-Type', 'application/xml; charset=UTF-8');
     }

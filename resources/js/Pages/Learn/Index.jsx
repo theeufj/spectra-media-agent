@@ -1,12 +1,13 @@
 import { Link, router } from '@inertiajs/react';
-import { ArrowLeftIcon, ArrowRightIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
+import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import AgentLayout from '@/Layouts/AgentLayout';
 import PageTitle from '@/Components/PageTitle';
 import HubIllustration from '@/Components/Learn/HubIllustration';
-import ReadingList from '@/Components/Learn/ReadingList';
+import ReadingList, { readingLength } from '@/Components/Learn/ReadingList';
 
 const intros = {
     faqs: 'Quick answers about your marketing tools, account access and what agents can do.',
+    'service-faqs': 'Explore what each service covers, what access your team controls and what to check before you start.',
     'how-to': 'Step-by-step instructions for connecting tools, checking results and using your agents.',
     glossary: 'Plain English definitions of the terms you’ll see in marketing reports and AI tools.',
     'use-cases': 'See how a marketing team could investigate a business question and decide what to do next.',
@@ -15,6 +16,27 @@ const intros = {
 function withFilters(url, filters) {
     const params = new URLSearchParams(filters).toString();
     return params ? `${url}?${params}` : url;
+}
+
+function BrowseServices({ items }) {
+    return (
+        <details className="group mt-6 rounded-xl border border-stone-200 bg-white [overflow-wrap:anywhere]">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-5 py-4 font-semibold hover:text-brand-darker [&::-webkit-details-marker]:hidden">
+                Browse FAQs by service
+                <ChevronDownIcon aria-hidden="true" className="h-5 w-5 shrink-0 text-brand-darker group-open:rotate-180" />
+            </summary>
+            <ul className="grid gap-x-8 px-5 pb-2 sm:grid-cols-2">
+                {items.map(item => (
+                    <li key={item.url}>
+                        <Link href={item.url} className="flex min-h-12 items-center justify-between gap-3 border-t border-stone-200 py-3 hover:underline">
+                            <span className="font-semibold text-brand-darker">{item.title}</span>{' '}
+                            <span className="shrink-0 text-sm text-slate-600">{readingLength(item)}</span>
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+        </details>
+    );
 }
 
 function Pagination({ page, last, prev, next }) {
@@ -34,8 +56,14 @@ function Pagination({ page, last, prev, next }) {
     );
 }
 
-export default function Index({ sections, topics, hubUrl, section, topic, query, items, pagination }) {
+export default function Index({ sections, topics, hubUrl, section, topic, query, items, pagination, serviceFaqs = [] }) {
     const active = sections.find(({ key }) => key === section);
+    const serviceIndex = section === 'service-faqs';
+    const questionTotal = serviceIndex && !query && pagination.total === items.length
+        ? items.reduce((total, item) => total + item.questionCount, 0) : 0;
+    const resultLabel = serviceIndex
+        ? (pagination.total === 1 ? 'service category' : 'service categories')
+        : (pagination.total === 1 ? 'article' : 'articles');
     const path = active?.url ?? hubUrl;
     const filters = { ...(query && { q: query }), ...(topic && { topic }) };
 
@@ -67,7 +95,7 @@ export default function Index({ sections, topics, hubUrl, section, topic, query,
                         <MagnifyingGlassIcon aria-hidden="true" className="ml-3 h-5 w-5 shrink-0 text-slate-500" />
                         <input type="search" name="q" key={query} defaultValue={query} maxLength={100}
                             aria-label={active ? `Search ${active.label}` : 'Search the knowledge hub'}
-                            placeholder="Search articles"
+                            placeholder={serviceIndex ? 'Search service FAQs' : 'Search articles'}
                             className="min-w-0 flex-1 border-0 bg-transparent text-base placeholder:text-slate-500 focus:ring-0" />
                         {topic && <input type="hidden" name="topic" value={topic} />}
                         <button className="min-h-11 rounded-lg bg-brand-dark px-4 font-semibold text-white hover:bg-brand-darker sm:px-6" type="submit">Search</button>
@@ -86,10 +114,12 @@ export default function Index({ sections, topics, hubUrl, section, topic, query,
                     </Link>
                 ))}
             </nav>
+            {serviceFaqs.length > 0 && <BrowseServices items={serviceFaqs} />}
             <section aria-labelledby="results-heading" className="[overflow-wrap:anywhere]">
                 <div className="my-6 flex flex-wrap items-center justify-between gap-3">
                     <h2 id="results-heading" aria-live="polite" className="text-lg font-semibold">
-                        {pagination.total} {pagination.total === 1 ? 'article' : 'articles'}{query && <> for “{query}”</>}
+                        {pagination.total} {resultLabel}{query && <> for “{query}”</>}
+                        {questionTotal > 0 && <> <span className="font-normal text-slate-600">· {questionTotal} questions</span></>}
                     </h2>
                     <div className="flex max-w-full flex-wrap items-center gap-4">
                         {(topic || query) && <Link href={path} className="text-sm font-semibold text-brand-darker hover:underline">Clear filters</Link>}
@@ -102,7 +132,7 @@ export default function Index({ sections, topics, hubUrl, section, topic, query,
                 </div>
                 {items.length ? <ReadingList items={items} topics={topics} /> : (
                     <div className="rounded-2xl border border-stone-200 bg-white px-6 py-12 text-center">
-                        <h3 className="text-xl font-semibold">No matching articles</h3>
+                        <h3 className="text-xl font-semibold">{serviceIndex ? 'No matching service FAQs' : 'No matching articles'}</h3>
                         <p className="my-3 text-slate-600">Try a shorter phrase or choose another topic.</p>
                         <Link href={hubUrl} className="font-semibold text-brand-darker underline underline-offset-4">Browse all articles</Link>
                     </div>

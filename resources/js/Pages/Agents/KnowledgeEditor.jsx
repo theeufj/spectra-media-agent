@@ -97,13 +97,16 @@ function NewArticle({ sections, topics }) {
                 title="Use lowercase letters, numbers and single hyphens." placeholder="check-funnel-results"
                 hint={'/learn/' + form.data.section + '/' + (form.data.slug || 'check-funnel-results')}
                 value={form.data.slug} onChange={event => form.setData('slug', event.target.value)} />
+            {form.data.section === 'service-faqs' && <p className="text-slate-600">
+                Include the service scope, eligibility and approval requirements. The agent will draft six to eight buyer questions and answers.
+            </p>}
             <Brief form={form} />
             <div className="w-fit"><button className={SUBMIT}>Generate first draft</button></div>
         </fieldset>
     </form>;
 }
 
-function CopyFields({ copy, set, minimum }) {
+function CopyFields({ copy, set, minimum, service }) {
     const change = (index, column, value) => {
         const rows = [...copy.sections];
         rows[index] = [...rows[index]];
@@ -120,19 +123,22 @@ function CopyFields({ copy, set, minimum }) {
         </label>
         {copy.sections.map(([heading, body], index) => <div key={index} className="space-y-3 border-t border-stone-200 pt-4">
             <div className="flex justify-between gap-3">
-                <h3 className="font-semibold">{minimum === 3 ? 'Step' : 'Section'} {index + 1}</h3>
-                {copy.sections.length > minimum && <button type="button" className="text-red-800 underline" aria-label={'Remove section ' + (index + 1)}
+                <h3 className="font-semibold">{service ? 'FAQ' : minimum === 3 ? 'Step' : 'Section'} {index + 1}</h3>
+                {copy.sections.length > minimum && <button type="button" className="text-red-800 underline"
+                    aria-label={(service ? 'Remove question ' : 'Remove section ') + (index + 1)}
                     onClick={() => set({ ...copy, sections: copy.sections.filter((_, i) => i !== index) })}>Remove</button>}
             </div>
-            <Field id={'draft.sections.' + index + '.0'} label={'Heading ' + (index + 1)} required maxLength={85} value={heading}
+            <Field id={'draft.sections.' + index + '.0'} label={(service ? 'Question ' : 'Heading ') + (index + 1)}
+                required maxLength={service ? 105 : 85} pattern={service ? '.+[?]' : undefined}
+                title={service ? 'End the question with a question mark.' : undefined} value={heading}
                 onChange={event => change(index, 0, event.target.value)} />
-            <label className="block font-medium">Paragraph {index + 1}
+            <label className="block font-medium">{service ? 'Answer' : 'Paragraph'} {index + 1}
                 <textarea id={'draft.sections.' + index + '.1'} rows={4} required minLength={20} maxLength={520} className={area}
                     value={body} onChange={event => change(index, 1, event.target.value)} />
             </label>
         </div>)}
         {copy.sections.length < 8 && <button className={secondary} type="button"
-            onClick={() => set({ ...copy, sections: [...copy.sections, ['', '']] })}>Add section</button>}
+            onClick={() => set({ ...copy, sections: [...copy.sections, ['', '']] })}>{service ? 'Add question' : 'Add section'}</button>}
     </>;
 }
 
@@ -175,6 +181,7 @@ function Preview({ entry, publish, back, busy }) {
     return <div className={panel}>
         <h2 className="text-lg font-semibold">Review the saved draft</h2>
         <p>Confirm the facts, permissions and product limits. Approval makes this exact version public at {entry.url}.</p>
+        {entry.section === 'service-faqs' && <p>Check each answer against the current service offering and official provider guidance. Confirm regional availability and any work that needs a separate quote.</p>}
         {!entry.live && <p>Publishing turns on automatic refresh. The agent can prepare private drafts when a review is due. You can turn this off under Maintenance. Every revision still needs approval.</p>}
         <SeoCheck seo={entry.seo} />
         <PublishedVersion entry={entry} />
@@ -187,7 +194,8 @@ function Preview({ entry, publish, back, busy }) {
 }
 
 function ArticleEditor({ entry, sections, topics, errors }) {
-    const minimum = entry.section === 'how-to' ? 3 : 1;
+    const service = entry.section === 'service-faqs';
+    const minimum = service ? 6 : entry.section === 'how-to' ? 3 : 1;
     const original = entry.draft ?? entry.published ?? {
         title: '', summary: '', sections: Array.from({ length: minimum }, () => ['', '']),
     };
@@ -266,9 +274,11 @@ function ArticleEditor({ entry, sections, topics, errors }) {
                             onClick={() => act('generate')}>Generate draft</button>}
                         <div className="border-t border-stone-200 pt-4">
                             <h3 className="text-lg font-semibold">{entry.draft ? 'Edit private draft' : 'Write a draft'}</h3>
-                            <p className="mt-1 text-slate-600">Keep each field to one paragraph without links or HTML. Include {minimum}–8 {minimum === 3 ? 'steps' : 'sections'} with 20–520 characters per paragraph.</p>
+                            <p className="mt-1 text-slate-600">Keep each field to one paragraph without links or HTML. {service
+                                ? 'Include 6–8 different questions. End each with a question mark and write 20–520 characters per answer.'
+                                : `Include ${minimum}–8 ${minimum === 3 ? 'steps' : 'sections'} with 20–520 characters per paragraph.`}</p>
                         </div>
-                        <CopyFields copy={draft} set={copy => form.setData('draft', copy)} minimum={minimum} />
+                        <CopyFields copy={draft} set={copy => form.setData('draft', copy)} minimum={minimum} service={service} />
                         <div className="flex flex-wrap items-center gap-3 border-t border-stone-200 pt-4">
                             <div><button className={SUBMIT} disabled={form.processing || (!form.isDirty && !!entry.draft)}>Save private draft</button></div>
                             {form.isDirty && <button type="button" className={secondary} onClick={() => form.resetAndClearErrors()}>Undo unsaved edits</button>}
@@ -284,6 +294,7 @@ function ArticleEditor({ entry, sections, topics, errors }) {
                         <h3 className="text-lg font-semibold">Maintenance</h3>
                         {entry.review_due_at && <p className="mt-1">Review due {entry.review_due_at}</p>}
                         <p className="mt-1 text-slate-600">Automatic refresh can request a private draft when the 90-day review is due. An administrator still approves publication.</p>
+                        {service && <p className="mt-1 text-slate-600">The agent keeps the published questions in order and revises the answers. Edit questions manually to change them.</p>}
                     </div>
                     <div className="flex flex-wrap gap-3">
                         <button className={secondary} disabled={locked} onClick={() => act('toggle')}>

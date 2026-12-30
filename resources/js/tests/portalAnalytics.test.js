@@ -136,13 +136,14 @@ function pageViews() {
     return getFrame().contentWindow.dataLayer.filter(cmd => cmd[0] === 'event' && cmd[1] === 'page_view').map(cmd => cmd[2]);
 }
 
-it('measures only published canonical paths after consent and attributes just the initial landing', () => {
+it.each(['faqs', 'service-faqs'])('measures only published canonical %s paths after consent and attributes just the initial landing', section => {
     vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://www.google.com.au/search?q=confidential');
-    const first = article('/learn/faqs/search-console', '?utm_source=confidential#private');
+    const first = article(`/learn/${section}/search-console`, '?utm_source=confidential#private');
     analytics.visit(first);
     expect(getFrame()).toBeNull();
     analytics.chooseAnalytics(true);
     analytics.visit(first);
+    analytics.visit(article(first.props.article.url, '#another-question'));
     const next = article('/learn/how-to/another-article');
     analytics.visit(next);
     analytics.visit(next);
@@ -157,7 +158,7 @@ it('measures only published canonical paths after consent and attributes just th
     expect(views[1]).toMatchObject({
         page_location: next.props.meta.canonical, page_referrer: '', ignore_referrer: true,
     });
-    expect(JSON.stringify(getFrame().contentWindow.dataLayer)).not.toMatch(/private|confidential|utm_source/);
+    expect(JSON.stringify(getFrame().contentWindow.dataLayer)).not.toMatch(/private|confidential|utm_source|another-question/);
 });
 
 it.each(['v1.yes', 'signed-in', 'alternate canonical', 'private path'])('uses only the generic hub label for %s', condition => {

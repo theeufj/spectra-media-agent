@@ -17,7 +17,7 @@ final class GoogleToolReader
 
     private const SITES = 'https://www.googleapis.com/webmasters/v3/sites';
 
-    private const HUB_PAGE = '^https://sitetospend\.com/learn/(faqs|glossary|how-to|use-cases)/[a-z0-9]+(-[a-z0-9]+)*$';
+    private const HUB_PAGE = '^https://sitetospend\.com/learn/(faqs|service-faqs|glossary|how-to|use-cases)/[a-z0-9]+(-[a-z0-9]+)*$';
 
     private const SCOPES = [
         'ga4' => GoogleReportingAccess::SCOPES['ga4'],

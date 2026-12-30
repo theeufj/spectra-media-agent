@@ -8,6 +8,19 @@ Visitors can browse, filter and search at `/learn`. The hub and its sitemap are 
 | How-to guides | `/learn/how-to` | 15 |
 | Glossary | `/learn/glossary` | 30 |
 | Business use cases | `/learn/use-cases` | 10 |
+| Service FAQs | `/learn/service-faqs` | 7 categories with 53 answers |
+
+## Service FAQs
+
+After the first category is published, use **Browse FAQs by service** on the main Hub or FAQs page. The service index covers MCP, paid advertising, bringing marketing in-house, analytics and tracking, SEO and AI search, agentic commerce and business profiles. Each category has one permanent address. Its questions are headings, so a visitor can jump to an answer and share the link. Each published category gets one sitemap entry and one row in article reports.
+
+In **Manage knowledge hub**, search for “Service FAQs” to see these pages. Open a category to review the questions, answers, SEO checks and next review date. Use the same editor for corrections or a new category. Include six to eight distinct questions ending in question marks. The public FAQ schema comes from exactly the same approved answers as the page. Related reading links resolve only to live Hub articles.
+
+The release stages seven private drafts without changing existing articles. After all web instances and workers have updated, use **Review for publication** and **Approve and publish** for each category. Publication enables automatic refresh. If reverting to a release without Service FAQs support, first withdraw the published categories. Rolling back the migration removes only untouched release drafts.
+
+The daily job checks named agent descriptions and queues due reviews using the shared limit of three per day. The SEO Auditor assesses the current page. The Content Marketing Manager uses those findings and the approved copy to propose updated answers, preserving the questions and their order. A failed check leaves the published page in place. Edit the questions manually if they need to change.
+
+An administrator must approve each revision. Check official guidance for regional availability, access, costs and privacy changes and distinguish supported functions from custom projects. The writing agent has no live provider research in this workflow. Give it verified changes in a new brief. Keep internal rates, margin assumptions and customer details out of public answers.
 
 ## Publish a new article
 
@@ -31,6 +44,6 @@ Cancellation prevents a late response from replacing work and turns off automati
 
 The normal migration installs the launch content in `resources/learn` once, as published articles. Review those files before the first deployment. Later releases leave stored articles alone. Use the editor to make changes. Rolling back the migration drops the library, so preserve the table when rolling back the application.
 
-The existing scheduler and supervised agents queue handle `MaintainKnowledgeHub` and `DraftLearnArticle`. No new provider credentials or customer permissions are required. The sitemap at `/sitemap.xml` includes public articles and section pages. Search and topic filters are excluded from indexing. With analytics consent the hub sends a generic `/learn` page view. Session replay stays off the hub.
+The existing scheduler and supervised agents queue handle `MaintainKnowledgeHub` and `DraftLearnArticle`. No new provider credentials or customer permissions are required. The sitemap at `/sitemap.xml` includes public articles and section pages. Search and topic filters are excluded from indexing. With the current analytics consent, public article visits by guests can use canonical paths without queries or question anchors. Session replay stays off the hub. The connected SEO Auditor picks up published categories on its next daily scan. Open **View article results** to see indexing, impressions, clicks, average position and organic landing sessions.
 
 Check `/learn` as a visitor, search for “How do I connect ChatGPT to Google Analytics?”, and open a guide with JavaScript disabled. In a test environment, save a revision, confirm that a guest still sees the earlier version, approve it and verify the updated article. Check withdrawal from the sitemap and confirm that guest access to the editor redirects to sign-in.
