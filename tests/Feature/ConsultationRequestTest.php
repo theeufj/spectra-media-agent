@@ -152,6 +152,18 @@ class ConsultationRequestTest extends TestCase
         Mail::assertQueuedCount(3);
     }
 
+    public function test_queued_email_links_to_the_protected_get_route_even_on_another_default_host(): void
+    {
+        $entry = ConsultationRequest::create(['details' => self::DETAILS]);
+        $mail = new ConsultationReceived($entry, 'staff@example.org');
+        $this->get('https://realpropertyads.com/login');
+        $html = $mail->render();
+        $this->assertStringContainsString('href="https://sitetospend.com'.self::INBOX.'"', $html);
+        $route = app('router')->getRoutes()->match(\Illuminate\Http\Request::create('https://sitetospend.com'.self::INBOX, 'GET'));
+        $this->assertSame('admin.agents.consultations.index', $route->getName());
+        $this->assertContains('admin', $route->gatherMiddleware());
+    }
+
     public function test_missing_wrong_site_wrong_form_and_unavailable_checks_never_create_or_email_an_enquiry(): void
     {
         config(['mail.consultation_recipients' => 'staff@example.org',

@@ -12,7 +12,7 @@
     @endif
     <p><strong>Message from the visitor</strong></p>
     <blockquote style="margin:0 0 24px;padding:12px 16px;background:#faf9f7;border-left:3px solid #eb510b;white-space:pre-wrap;overflow-wrap:anywhere">{{ $details['message'] }}</blockquote>
-    <p>Check the <a href="{{ route('admin.agents.consultations.index') }}" style="color:#ae3600">consultation inbox</a> to see if a teammate has already responded. Reply to this email to contact the visitor, then mark the request as contacted.</p>
+    <p>Check the <a href="{{ $inboxUrl }}" style="color:#ae3600">consultation inbox</a> to see if a teammate has already responded. Reply to this email to contact the visitor, then mark the request as contacted.</p>
 </div>
 </body>
 </html>

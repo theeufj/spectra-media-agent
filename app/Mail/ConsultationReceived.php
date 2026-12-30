@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use App\Models\ConsultationRequest;
 use App\Services\Commercial\ServiceCatalogue;
+use App\Support\PublicSeo;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Mail\Mailables\Address;
@@ -56,6 +57,8 @@ final class ConsultationReceived extends AppMailable implements ShouldBeEncrypte
         $details = $this->entry->details;
 
         return new Content(view: 'emails.consultation-received', with: [
+            // Mail workers have no request host. Always use the SiteToSpend admin portal.
+            'inboxUrl' => PublicSeo::sharedUrl(route('admin.agents.consultations.index', [], false)),
             'reference' => $this->entry->id,
             'details' => $details,
             'service' => ServiceCatalogue::SERVICES[$details['service'] ?? '']['name'] ?? 'Help me choose',
