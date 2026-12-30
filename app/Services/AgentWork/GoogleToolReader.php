@@ -328,7 +328,7 @@ final class GoogleToolReader
             try {
                 $response = $this->request($token, 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
                     'siteUrl' => $grant->resource_id, 'inspectionUrl' => $url, 'languageCode' => 'en-US',
-                ], 5);
+                ], 15);
                 $status = $response['inspectionResult']['indexStatusResult'] ?? null;
                 $reason = $status['coverageState'] ?? null;
                 $crawl = $status['lastCrawlTime'] ?? null;

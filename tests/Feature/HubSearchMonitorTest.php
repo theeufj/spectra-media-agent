@@ -109,6 +109,8 @@ class HubSearchMonitorTest extends TestCase
         $this->assertSame('No data', $initial['metrics'][0]['value']);
         $this->assertStringNotContainsString('last week', $initial['findings'][0]['detail']);
         $this->tick();
+        $this->assertCount(4, $this->inspected);
+        $this->tick();
         $this->assertCount(8, $this->inspected);
         $this->assertSame('collecting', $monitor->latest()['status']);
         $this->tick();
