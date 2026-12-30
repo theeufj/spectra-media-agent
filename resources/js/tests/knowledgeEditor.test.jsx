@@ -58,6 +58,26 @@ describe('Knowledge hub editor', () => {
             { section: 'how-to', topic: 'agents', slug: 'read-a-report', brief: live.brief }, expect.any(Object));
     });
 
+    it.each([
+        [0, '0 checks to review'],
+        [1, '1 check to review'],
+        [2, '2 checks to review'],
+    ])('formats an SEO count of %i in the editor and publication preview', (count, label) => {
+        const issues = Array(count).fill(draft.seo.issues[0]);
+        render(page({ ...draft, seo: { score: 95, issues } }));
+        const summary = `SEO Auditor · 95/100 · ${label}`;
+        expect(screen.getByText(summary)).toBeVisible();
+        fireEvent.click(button('Review for publication'));
+        expect(screen.getByText(summary)).toBeVisible();
+    });
+
+    it('explains automatic draft refresh before a new article goes live', () => {
+        render(page({ ...draft, live: false, published: null }));
+        fireEvent.click(button('Review for publication'));
+        expect(screen.getByText(/Publishing turns on automatic refresh/)).toBeVisible();
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
     it('previews only the saved draft and requires a separate approval that sends the version alone', () => {
         render(page(draft));
         expect(screen.queryByText('Generate draft')).toBeNull();
@@ -67,6 +87,7 @@ describe('Knowledge hub editor', () => {
         fireEvent.click(button('Review for publication'));
         expect(screen.getByRole('heading', { name: draft.draft.title })).toBeVisible();
         expect(screen.getByText('Published version')).toBeVisible();
+        expect(screen.queryByText(/Publishing turns on automatic refresh/)).toBeNull();
         expect(screen.getAllByText(copy.sections[0][1]).some(element => element.closest('details') === null)).toBeTruthy();
         fireEvent.click(button('Back to editing'));
         expect(router.post).not.toHaveBeenCalled();

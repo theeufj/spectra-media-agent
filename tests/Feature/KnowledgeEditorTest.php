@@ -108,6 +108,9 @@ class KnowledgeEditorTest extends TestCase
         $this->get($entry->path())->assertNotFound();
         $this->writer(function ($model, $prompt, $config, $instruction, $thinking, $search, $retries, $image, $mime, $context) {
             $this->assertSame(config('ai.models.default'), $model);
+            $fields = $config['responseJsonSchema']['properties'];
+            $this->assertSame(44, $fields['title']['maxLength']);
+            $this->assertSame(150, $fields['summary']['maxLength']);
             $this->assertEquals(['section' => 'faqs', 'topic' => 'AI agents', 'brief' => self::BRIEF,
                 'published' => null, 'suggestions' => [], 'currentRoles' => []], json_decode($prompt, true));
             $this->assertTrue($context['private_input']);
@@ -135,6 +138,7 @@ class KnowledgeEditorTest extends TestCase
         $this->post($url, ['version' => $entry->version, 'action' => 'publish'])->assertSessionHasNoErrors();
         $this->get($entry->path())->assertOk()->assertSee($copy['title'])->assertDontSee(self::BRIEF);
         $this->assertNull($entry->refresh()->draft);
+        $this->assertTrue($entry->auto_refresh);
         $this->assertNull($entry->brief);
         $this->assertTrue($entry->review_due_at->isAfter(now()->addDays(89)));
         $log = ActivityLog::where('subject_type', LearnArticle::class)->where('subject_id', $entry->id)->get()->toJson();
@@ -144,6 +148,7 @@ class KnowledgeEditorTest extends TestCase
         $this->post($url, ['version' => $entry->version, 'action' => 'withdraw'])->assertSessionHasNoErrors();
         $this->get($entry->path())->assertNotFound();
         $this->assertEquals($copy, $entry->refresh()->draft);
+        $this->assertFalse($entry->auto_refresh);
         Http::assertNothingSent();
     }
 
@@ -189,6 +194,41 @@ class KnowledgeEditorTest extends TestCase
         $this->assertEquals($original, $entry->published);
         $this->post($url, ['version' => $entry->version, 'action' => 'generate'])->assertSessionHasNoErrors();
         Queue::assertPushed(DraftLearnArticle::class, 2);
+    }
+
+    public function test_unchanged_and_truncated_revisions_never_reach_the_review_queue(): void
+    {
+        $this->admin();
+        foreach ([self::COPY['summary'], str_repeat('a', 150)] as $summary) {
+            $entry = LearnArticle::live()->firstOrFail();
+            $entry->forceFill(['published' => self::COPY])->save();
+            $this->post(self::URL.'/'.$entry->id, ['version' => $entry->version, 'action' => 'generate'])
+                ->assertSessionHasNoErrors();
+            $this->writer(function () use ($summary) {
+                $copy = json_decode($this->generated()['text'], true);
+                $copy['summary'] = $summary;
+
+                return ['text' => json_encode($copy, JSON_THROW_ON_ERROR)];
+            });
+            $this->runDraft(new DraftLearnArticle($entry->id, $entry->refresh()->version));
+            $this->assertTrue($entry->refresh()->generation_failed);
+            $this->assertNull($entry->draft);
+            $this->assertEquals(self::COPY, $entry->published);
+        }
+    }
+
+    public function test_publishing_a_revision_preserves_the_editors_refresh_preference(): void
+    {
+        $this->admin();
+        foreach ([false, true] as $enabled) {
+            $entry = LearnArticle::live()->firstOrFail();
+            $entry->forceFill(['draft' => self::COPY, 'auto_refresh' => $enabled])->save();
+            $this->post(self::URL.'/'.$entry->id, ['version' => $entry->version, 'action' => 'publish'])
+                ->assertSessionHasNoErrors();
+            $this->assertSame($enabled, $entry->refresh()->auto_refresh);
+            $this->assertEquals(self::COPY, $entry->published);
+        }
+        Queue::assertNothingPushed();
     }
 
     public function test_daily_maintenance_is_bounded_and_skips_opted_out_private_edited_and_failed_pages(): void
