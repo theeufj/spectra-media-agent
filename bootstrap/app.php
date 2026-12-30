@@ -78,8 +78,13 @@ $app = Application::configure(basePath: dirname(__DIR__))
 
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief', 'code', 'code_verifier', 'refresh_token', 'client_secret']);
+        $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief', 'draft', 'code', 'code_verifier', 'refresh_token', 'client_secret']);
         $exceptions->render(function (\Illuminate\Validation\ValidationException $error, \Illuminate\Http\Request $request) {
+            if ($request->routeIs('admin.learn.*') && ! $request->expectsJson()) {
+                $article = $request->route('article');
+
+                return ($article ? to_route('admin.learn.edit', $article) : to_route('admin.learn.index'))->withErrors($error->errors());
+            }
             if ($request->routeIs('agents.studio.*', 'agents.knowledge.*') && ! $request->expectsJson()) {
                 // Private pages suppress referrers. Return to the editor without flashing private inputs.
                 $index = $request->routeIs('agents.knowledge.*') ? 'agents.knowledge.index' : 'agents.studio.index';
@@ -125,6 +130,8 @@ $app = Application::configure(basePath: dirname(__DIR__))
                 }
 
                 $redactedUrl = match (true) {
+                    $request->is('admin/agents/learn*') => '/admin/agents/learn',
+                    $request->is('learn', 'learn/*') => '/learn',
                     $request->is('mcp', 'mcp/*', 'businesses/*/agents/connections*', 'businesses/*/agents/investigations/*/review', 'businesses/*/agents/execution*', 'businesses/*/agents/content*', 'auth/publishing/*', 'agent-post-image.jpg') => '/mcp/[redacted]',
                     $request->is('agent-invitations/*') => '/agent-invitations/[redacted]',
                     $request->is('businesses/*/agents/studio', 'businesses/*/agents/studio/*') => '/businesses/[redacted]/agents/studio',
@@ -133,7 +140,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
                     default => CloudPrivacy::redactedPath($request->getPathInfo()),
                 };
                 $referer = (string) $request->header('referer');
-                $sensitiveReferer = str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agents/investigations/') || str_contains($referer, '/agents/execution') || str_contains($referer, '/agents/content') || str_contains($referer, '/auth/publishing/') || str_contains($referer, '/agent-post-image.jpg') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback') || CloudPrivacy::redactedPath($referer) !== null;
+                $sensitiveReferer = str_contains($referer, '/learn') || str_contains($referer, '/mcp') || str_contains($referer, '/agents/connections') || str_contains($referer, '/agents/investigations/') || str_contains($referer, '/agents/execution') || str_contains($referer, '/agents/content') || str_contains($referer, '/auth/publishing/') || str_contains($referer, '/agent-post-image.jpg') || str_contains($referer, '/agent-invitations/') || str_contains($referer, '/auth/google/callback') || str_contains($referer, '/auth/hubspot/callback') || CloudPrivacy::redactedPath($referer) !== null;
 
                 \App\Models\ExceptionLog::create([
                     'type' => get_class($e),

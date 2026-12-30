@@ -33,6 +33,7 @@ export default function Discover() {
                         className="inline-flex items-center gap-4 rounded-xl bg-brand-dark px-6 py-4 font-semibold text-white hover:bg-brand-darker">
                         {user?.isAdmin ? 'Manage businesses' : user ? 'Open workspace' : 'Sign in'} <ArrowRightIcon className="h-5 w-5" />
                     </Link>
+                    <Link href={route('learn.index')} className="font-semibold text-brand-darker underline underline-offset-4">Explore the knowledge hub</Link>
                     {!user && <Link href={route('privacy')} className="font-semibold text-brand-darker underline underline-offset-4">Privacy policy</Link>}
                 </div>}
             </section>

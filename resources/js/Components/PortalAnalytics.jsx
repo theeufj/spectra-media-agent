@@ -4,7 +4,7 @@ import { chooseAnalytics, preference, visit } from '@/utils/portalAnalytics';
 import { chooseClarity, clarityPreference, showClarityChoice, syncClarity } from '@/utils/portalClarity';
 import PortalConsent from './PortalConsent';
 
-const screens = ['Agents/Discover', 'Agents/Workspace', 'Agents/Invitation', 'Auth/Login', 'Legal/Terms', 'Legal/Privacy'];
+const screens = ['Learn/Index', 'Learn/Show', 'Agents/Discover', 'Agents/Workspace', 'Agents/Invitation', 'Auth/Login', 'Legal/Terms', 'Legal/Privacy'];
 
 function broadcastChoice() {
     if (typeof window.BroadcastChannel === 'function') {

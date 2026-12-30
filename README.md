@@ -5,7 +5,7 @@ SiteToSpend is an invite-only workspace for businesses that use AI agents. Staff
 ## Getting started
 
 1. Sign in as a verified full administrator and open **Businesses** at `/admin/agents`.
-2. Choose **Invite a business**, enter the owner's Google email and select one or more agents. **Select all** includes all seven.
+2. Choose **Invite a business**, enter the owner's Google email and select one or more agents. **Select all** includes all available roles.
 3. The owner follows the emailed link using the same verified Google address. Tool access is requested separately from sign-in.
 4. Review the assignment and its inputs. Owners can view work, respond to requests, manage shared knowledge and revoke access. Staff can run or pause individual assignments.
 
@@ -15,7 +15,8 @@ Invoicing is handled separately. The portal has no checkout, public registration
 
 | Area | Documentation |
 | --- | --- |
-| All seven agents, business knowledge, Creative Studio and invitations | [Agent workspaces](docs/agent-work.md) |
+| Public FAQs, guides, glossary, business examples and agent-assisted reviews | [Knowledge hub](docs/knowledge-hub.md) |
+| Agent roles, business knowledge, Creative Studio and invitations | [Agent workspaces](docs/agent-work.md) |
 | SEO Auditor and Tag Manager | [Site monitoring and approvals](docs/agent-monitoring.md) |
 | Reporting Analyst, Conversion Manager, Paid Media Manager and connected data | [Data sources](docs/agent-sources.md) |
 | Claude, ChatGPT and other MCP clients | [MCP reports and optional investigations](docs/agent-mcp.md) |

@@ -30,6 +30,7 @@ if (! function_exists('notifyAdminOnFailure')) {
 // DispatchAgentWork also picks up scheduled source imports, delayed reports
 // and interrupted site checks. No external requests run in the scheduler.
 Schedule::job(new DispatchAgentWork)->everyFiveMinutes()->withoutOverlapping();
+Schedule::job(new \App\Jobs\Scheduled\MaintainKnowledgeHub)->dailyAt('03:30')->withoutOverlapping();
 Schedule::job(new \App\Jobs\Scheduled\DispatchScheduledPosts)->everyMinute()->withoutOverlapping();
 
 // Maintenance runs separately from the five-minute agent dispatch.

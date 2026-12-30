@@ -1,10 +1,15 @@
 # SiteToSpend
 
-SiteToSpend provides invitation-only business workspaces for seven agents. The SEO Auditor, Tag Manager, Conversion Manager, Reporting Analyst, Paid Media Manager, Competitor Analyst and Ad Creative Producer work with the tools and business knowledge their owners share.
+SiteToSpend provides invitation-only workspaces for marketing teams. The public knowledge hub explains how to use AI agents with marketing tools and how to check their work.
 
+- [Knowledge hub](https://sitetospend.com/learn)
+- [Frequently asked questions](https://sitetospend.com/learn/faqs)
+- [How-to guides](https://sitetospend.com/learn/how-to)
+- [Glossary](https://sitetospend.com/learn/glossary)
+- [Business use cases](https://sitetospend.com/learn/use-cases)
+- [Public sitemap](https://sitetospend.com/sitemap.xml)
 - [SiteToSpend](https://sitetospend.com/)
-- [Sign in](https://sitetospend.com/login)
 - [Privacy policy](https://sitetospend.com/privacy-policy)
 - [Terms](https://sitetospend.com/terms-of-service)
 
-Business owners can use Connect your AI to give an MCP client read-only access to selected agents, work history and reports. Access requires an approved connection.
+Business owners choose which agents and reports to share with their AI tools through MCP. Workspaces, Business Knowledge, reports, drafts and approvals are private.

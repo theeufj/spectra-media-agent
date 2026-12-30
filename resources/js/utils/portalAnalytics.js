@@ -118,7 +118,9 @@ export function visit(page, acceptMilestone = true) {
         stop();
         return;
     }
-    const route = publicPages.get(page.component);
+    // Searches and article paths stay out of product analytics and replay.
+    const route = ['Learn/Index', 'Learn/Show'].includes(page.component)
+        ? ['/learn', 'Knowledge hub'] : publicPages.get(page.component);
     if (route && lastPage !== page.component) send('page_view', route);
     lastPage = page.component;
     const action = page.props.portalMilestone;

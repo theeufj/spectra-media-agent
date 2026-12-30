@@ -30,6 +30,21 @@ final class AgentCatalogue
         };
     }
 
+    /** Only public role descriptions. Do not resolve hires, sources, permissions or customer data. */
+    public function descriptionsIn(string $text): array
+    {
+        $text = str_ireplace('Google Tag Manager', 'GTM', $text);
+        $references = [];
+        foreach (self::DESCRIPTIONS as $key => $description) {
+            $name = $this->name($key);
+            if (mb_stripos($text, $name) !== false) {
+                $references[$name] = $description;
+            }
+        }
+
+        return $references;
+    }
+
     public function options(): array
     {
         $options = [];

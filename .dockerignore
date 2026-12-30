@@ -50,5 +50,7 @@ resources/js/Pages/*
 resources/js/Pages/Auth/Register.jsx
 !resources/js/Pages/Legal/
 !resources/js/Pages/Legal/**
+!resources/js/Pages/Learn/
+!resources/js/Pages/Learn/**
 resources/js/landingPageV2.jsx
 resources/js/visibleHomepage.js

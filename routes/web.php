@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AgentOperationsController;
 use App\Http\Controllers\Admin\AgentSourceController;
+use App\Http\Controllers\Admin\LearnEditorController;
 use App\Http\Controllers\AgentConnectionController;
 use App\Http\Controllers\AgentFollowUpController;
 use App\Http\Controllers\AgentHubSpotController;
@@ -19,11 +20,13 @@ use App\Http\Controllers\CreativeReviewController;
 use App\Http\Controllers\CreativeStudioController;
 use App\Http\Controllers\KnowledgeCloudController;
 use App\Http\Controllers\LandingController;
+use App\Http\Controllers\LearnController;
 use App\Http\Controllers\LegalController;
 use App\Http\Controllers\MarketingExecutionController;
 use App\Http\Controllers\MarketingPlanController;
 use App\Http\Controllers\PublishingAccessController;
 use App\Http\Middleware\RequireAgentMcp;
+use App\Models\LearnArticle;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/auth.php';
@@ -39,6 +42,19 @@ if (config('agent_work.legacy')) {
     require __DIR__.'/legacy/web.php';
 } else {
     Route::get('/', [AgentPortalController::class, 'home'])->name('landing');
+    Route::get('/robots.txt', [LearnController::class, 'robots'])->name('robots');
+    Route::get('/sitemap.xml', [LearnController::class, 'sitemap'])->name('sitemap');
+    Route::get('/learn/{section?}', [LearnController::class, 'index'])
+        ->whereIn('section', array_keys(LearnArticle::SECTIONS))->name('learn.index');
+    Route::get('/learn/{section}/{slug}', [LearnController::class, 'show'])
+        ->whereIn('section', array_keys(LearnArticle::SECTIONS))->where('slug', '[a-z0-9-]+')->name('learn.show');
+
+    Route::middleware(['auth', 'verified', 'admin'])->prefix('admin/agents/learn')->name('admin.learn.')->group(function () {
+        Route::get('/', [LearnEditorController::class, 'index'])->name('index');
+        Route::get('/{article}', [LearnEditorController::class, 'index'])->whereNumber('article')->name('edit');
+        Route::post('/', [LearnEditorController::class, 'store'])->middleware('throttle:10,1,learn-create')->name('store');
+        Route::post('/{article}', [LearnEditorController::class, 'update'])->whereNumber('article')->middleware('throttle:30,1,learn-edit')->name('update');
+    });
     Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/dashboard', [AgentPortalController::class, 'dashboard'])->name('dashboard');
         Route::post('/customers/switch/{customer}', [AgentPortalController::class, 'switchBusiness'])
