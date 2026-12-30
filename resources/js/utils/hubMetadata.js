@@ -1,7 +1,7 @@
 // Inertia keeps the same document across visits. Keep the server's canonical,
 // sharing tags and indexing instructions in sync with the visible page.
 export function trackHubMetadata(initialPage, router) {
-    const isHub = page => ['Learn/Index', 'Learn/Show'].includes(page.component);
+    const isHub = page => page.props?.commercial === true || ['Learn/Index', 'Learn/Show'].includes(page.component);
     let wasHub = isHub(initialPage);
     return router.on('navigate', ({ detail: { page } }) => {
         const hub = isHub(page);
@@ -27,7 +27,7 @@ export function trackHubMetadata(initialPage, router) {
         add('meta', { property: 'og:title', content: meta.title });
         add('meta', { property: 'og:description', content: meta.description });
         add('meta', { property: 'og:url', content: meta.canonical });
-        add('meta', { property: 'og:type', content: meta.schema ? 'article' : 'website' });
+        add('meta', { property: 'og:type', content: meta.ogType ?? (meta.schema ? 'article' : 'website') });
         if (meta.schema) add('script', { type: 'application/ld+json' }).textContent = JSON.stringify(meta.schema);
     });
 }

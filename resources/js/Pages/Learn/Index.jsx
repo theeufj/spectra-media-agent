@@ -1,7 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
-import AgentLayout from '@/Layouts/AgentLayout';
-import PageTitle from '@/Components/PageTitle';
+import HubLayout from '@/Components/Learn/HubLayout';
 import HubIllustration from '@/Components/Learn/HubIllustration';
 import ReadingList, { readingLength } from '@/Components/Learn/ReadingList';
 
@@ -70,7 +69,7 @@ function Pagination({ page, last, prev, next, pages = [] }) {
     );
 }
 
-export default function Index({ sections, topics, hubUrl, section, topic, query, items, pagination, serviceFaqs = [] }) {
+export default function Index({ websiteServices, sections, topics, hubUrl, section, topic, query, items, pagination, serviceFaqs = [] }) {
     const active = sections.find(({ key }) => key === section);
     const serviceIndex = section === 'service-faqs';
     const questionTotal = serviceIndex && !query && pagination.total === items.length
@@ -93,8 +92,7 @@ export default function Index({ sections, topics, hubUrl, section, topic, query,
     }
 
     return (
-        <AgentLayout>
-            <PageTitle />
+        <HubLayout services={websiteServices}>
             <header className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[1fr_32%]">
                 <div>
                     {active && <Link href={hubUrl} className="mb-3 inline-flex items-center gap-2 font-semibold text-brand-darker hover:underline">
@@ -153,6 +151,6 @@ export default function Index({ sections, topics, hubUrl, section, topic, query,
                 )}
                 <Pagination {...pagination} />
             </section>
-        </AgentLayout>
+        </HubLayout>
     );
 }

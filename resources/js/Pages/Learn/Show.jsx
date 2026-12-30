@@ -1,7 +1,6 @@
 import { Link, usePage } from '@inertiajs/react';
 import { ArrowRightIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
-import AgentLayout from '@/Layouts/AgentLayout';
-import PageTitle from '@/Components/PageTitle';
+import HubLayout from '@/Components/Learn/HubLayout';
 import ReadingList, { Format, readingLength } from '@/Components/Learn/ReadingList';
 
 function Contents({ article }) {
@@ -39,7 +38,7 @@ function ArticleSections({ article }) {
     );
 }
 
-export default function Show({ article, related, explore = [], sections, topics, homeUrl, hubUrl, signInUrl }) {
+export default function Show({ websiteServices, servicePage, article, related, explore = [], sections, topics, homeUrl, hubUrl, signInUrl }) {
     const section = sections.find(({ key }) => key === article.section);
     const topic = topics.find(({ key }) => key === article.topic);
     const signedIn = !!usePage().props.auth?.user;
@@ -47,8 +46,7 @@ export default function Show({ article, related, explore = [], sections, topics,
     const browseServices = article.section === 'service-faqs' && topic?.count === 1;
 
     return (
-        <AgentLayout>
-            <PageTitle />
+        <HubLayout services={websiteServices}>
             <nav aria-label="Breadcrumb" className="mb-9 flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-600">
                 <Link href={homeUrl} className="hover:underline">Home</Link>
                 <ChevronRightIcon aria-hidden="true" className="h-3.5 w-3.5" />
@@ -96,6 +94,9 @@ export default function Show({ article, related, explore = [], sections, topics,
                             </li>)}
                         </ul>
                     </nav>}
+                    {servicePage && <Link href={servicePage.url} className="flex items-center justify-between gap-3 rounded-2xl bg-[#eeeafa] p-5 font-bold hover:underline">
+                        Explore {servicePage.name} <ArrowRightIcon aria-hidden="true" className="h-5 w-5 shrink-0" />
+                    </Link>}
                     <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
                         <h2 className="text-lg font-semibold tracking-tight">{signedIn ? 'Your agent workspace' : 'Have an invitation?'}</h2>
                         <p className="mb-4 mt-2 text-sm leading-6 text-slate-600">
@@ -111,6 +112,6 @@ export default function Show({ article, related, explore = [], sections, topics,
                 <h2 id="related-reading" className="mb-6 text-2xl font-semibold tracking-tight">Related reading</h2>
                 <ReadingList items={related} topics={topics} />
             </section>}
-        </AgentLayout>
+        </HubLayout>
     );
 }

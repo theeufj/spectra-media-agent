@@ -59,7 +59,7 @@ export default function TurnstileField({ onToken, error }) {
                     <a className="font-medium underline" href="mailto:support@sitetospend.com">
                         support@sitetospend.com
                     </a>{' '}
-                    and we will let you in.
+                    for help.
                 </p>
             )}
 

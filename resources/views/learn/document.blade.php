@@ -2,6 +2,11 @@
     <nav class="flex flex-wrap gap-5 underline">
         <a href="{{ $homeUrl }}">SiteToSpend</a>
         <a href="{{ $hubUrl }}">Knowledge hub</a>
+        @if(!empty($websiteServices))
+            <a href="{{ route('commercial.services') }}">Services</a>
+            <a href="{{ route('commercial.agents') }}">Meet our agents</a>
+            <a href="{{ route('commercial.consultation') }}">Book a consultation</a>
+        @endif
         @foreach($sections as $format)
             <a href="{{ $format['url'] }}">{{ $format['label'] }}</a>
         @endforeach
@@ -15,6 +20,9 @@
                 <p>{{ $body }}</p>
             @endforeach
         </article>
+        @if(!empty($servicePage))
+            <a class="underline" href="{{ $servicePage['url'] }}">Explore {{ $servicePage['name'] }}</a>
+        @endif
         @if(!empty($explore))
             <nav aria-label="More on this subject" class="space-y-2">
                 <h2 class="text-xl font-semibold">More on this subject</h2>

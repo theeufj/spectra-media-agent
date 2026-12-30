@@ -13,6 +13,10 @@ final class AgentCloudPrivacyTest extends TestCase
     public static function sensitivePaths(): array
     {
         return [
+            ['/book-a-consultation?service=paid-advertising', '/book-a-consultation'],
+            ['/book-a-consultation/', '/book-a-consultation'],
+            ['/admin/agents/consultations?status=pending', '/admin/agents/consultations'],
+            ['/admin/agents/consultations/15/contacted', '/admin/agents/consultations'],
             ['/auth/agents/ads/microsoft_ads/callback?code=secret&state=private', '/auth/agents/ads/[redacted]/callback'],
             ['/auth/agents/ads/google_ads/callback?code=secret', '/auth/agents/ads/[redacted]/callback'],
             ['/businesses/acme/agents/ads/microsoft_ads/select', '/businesses/[redacted]/agents/ads'],

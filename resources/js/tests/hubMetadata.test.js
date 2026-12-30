@@ -9,7 +9,7 @@ it('switches between filtered lists, articles and private pages without leaving 
         trackHubMetadata({ component: 'Auth/Login' }, {
             on: (event, handler) => {
                 expect(event).toBe('navigate');
-                navigate = (component, meta) => handler({ detail: { page: { component, props: { meta } } } });
+                navigate = (component, meta, commercial = false) => handler({ detail: { page: { component, props: { meta, commercial } } } });
             },
         });
         const list = { canonical: 'https://sitetospend.com/learn', title: 'Knowledge hub', description: 'Explore the hub' };
@@ -25,6 +25,11 @@ it('switches between filtered lists, articles and private pages without leaving 
         expect(document.head.querySelector('meta[name="description"]').content).toBe(article.description);
         expect(JSON.parse(document.head.querySelector('script').textContent)).toEqual(article.schema);
         expect(document.querySelector('img')).toBeNull();
+        const service = { ...list, canonical: 'https://sitetospend.com/services/paid-advertising', ogType: 'website', schema: { '@type': 'Service' } };
+        navigate('Commercial/Service', service, true);
+        expect(document.head.querySelector('meta[property="og:type"]').content).toBe('website');
+        expect(document.head.querySelector('link[rel="canonical"]').href).toBe(service.canonical);
+        expect(JSON.parse(document.head.querySelector('script').textContent)).toEqual(service.schema);
         navigate('Learn/Index', list);
         expect(document.head.querySelector('script')).toBeNull();
         navigate('Agents/KnowledgeEditor');

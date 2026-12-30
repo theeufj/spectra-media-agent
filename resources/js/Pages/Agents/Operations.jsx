@@ -149,7 +149,7 @@ function ClientOnboarding({ businesses, pilot }) {
     </section>;
 }
 
-export default function Operations({ businesses, exceptions = [], operators, weeklyDeliveries, recoverySettings, worker, flash, roles = [], pilot = {} }) {
+export default function Operations({ businesses, exceptions = [], operators, weeklyDeliveries, recoverySettings, worker, flash, roles = [], pilot = {}, pendingConsultations }) {
     const [creating, setCreating] = useState(businesses.length ? null : 'invite');
     const [search, setSearch] = useState('');
     const { data, setData, post, processing, errors } = useForm({
@@ -166,7 +166,12 @@ export default function Operations({ businesses, exceptions = [], operators, wee
                     <h1 className="text-4xl font-semibold tracking-tight">Businesses</h1>
                     <p className="mt-2 text-slate-600">Invite businesses, manage their agents and review work that needs attention.</p>
                 </div>
-                <Link href={route('admin.learn.index')} className="text-sm font-semibold text-brand-darker hover:underline">Manage knowledge hub</Link>
+                <div className="flex flex-wrap items-center gap-4 text-sm font-semibold text-brand-darker">
+                    {pendingConsultations != null && <Link href={route('admin.agents.consultations.index')} className="hover:underline">
+                        Consultation requests{pendingConsultations > 0 && <span className="ml-1 rounded-full bg-orange-100 px-2 py-1">{pendingConsultations} new</span>}
+                    </Link>}
+                    <Link href={route('admin.learn.index')} className="hover:underline">Manage knowledge hub</Link>
+                </div>
                 {!creating && <button onClick={() => setCreating('invite')} className="flex items-center gap-2 rounded-xl bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker">
                     <UserPlusIcon className="h-5 w-5" /> Invite a business
                 </button>}

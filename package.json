@@ -34,6 +34,7 @@
         "vitest": "^4.1.11"
     },
     "dependencies": {
+        "@fontsource-variable/figtree": "^6.0.0",
         "@heroicons/react": "^2.2.0",
         "@stripe/react-stripe-js": "^5.4.1",
         "@stripe/stripe-js": "^8.5.3",

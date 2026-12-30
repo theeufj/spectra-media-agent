@@ -60,6 +60,7 @@ RUN mkdir -p bootstrap/cache storage/app/private storage/app/public \
         storage/framework/chromium/cache storage/logs \
     && COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --no-dev --optimize \
     && npm run build \
+    && node infrastructure/railway/check-commercial-pages.cjs \
     && ln -s ../storage/app/public public/storage \
     && chown -R www-data:www-data bootstrap/cache storage
 

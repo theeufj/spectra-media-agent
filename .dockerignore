@@ -19,6 +19,7 @@
 !database/migrations/**
 !database/seeders/**
 !infrastructure/
+!infrastructure/railway/
 !infrastructure/railway/**
 !lang/
 !lang/**
@@ -48,6 +49,8 @@ resources/js/Pages/*
 !resources/js/Pages/Auth/
 !resources/js/Pages/Auth/**
 resources/js/Pages/Auth/Register.jsx
+!resources/js/Pages/Commercial/
+!resources/js/Pages/Commercial/**
 !resources/js/Pages/Legal/
 !resources/js/Pages/Legal/**
 !resources/js/Pages/Learn/

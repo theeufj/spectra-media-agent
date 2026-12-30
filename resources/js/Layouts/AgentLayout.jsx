@@ -1,25 +1,19 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import TenantTheme from '@/Components/TenantTheme';
-import { useTenant } from '@/hooks/useTenant';
+import AgentWordmark from '@/Components/AgentWordmark';
 
 export default function AgentLayout({ children, account = false, businessUuid }) {
     const { auth } = usePage().props;
     const user = auth?.user;
     const memberships = user?.customers ?? [];
     const business = memberships.find(({ uuid }) => uuid === businessUuid);
-    const tenant = useTenant();
 
     return (
         <div className="flex min-h-screen flex-col bg-[#faf9f6] text-slate-950">
             <TenantTheme />
             <header className="border-b border-stone-200">
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-10">
-                    <Link href={route('landing')} className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-                        <svg aria-hidden="true" viewBox="0 0 32 32" className="h-8 w-8 text-brand-primary" fill="none" stroke="currentColor" strokeWidth="4">
-                            <path d="M2 16h28M16 2v28M6 6l20 20M6 26 26 6" />
-                        </svg>
-                        {tenant.logo_text}
-                    </Link>
+                    <AgentWordmark />
                     {!account && <nav aria-label="Workspace navigation" className="flex flex-wrap items-center gap-4 text-sm font-semibold">
                         {user ? <>
                             {user.isAdmin && <Link href={route('admin.agents.index')}>Businesses</Link>}

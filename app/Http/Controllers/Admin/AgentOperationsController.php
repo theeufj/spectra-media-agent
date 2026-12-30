@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\RunAgentWork;
 use App\Models\AgentHire;
 use App\Models\AgentWorkItem;
+use App\Models\ConsultationRequest;
 use App\Models\Customer;
 use App\Rules\SafePublicUrl;
 use App\Services\AgentWork\AgentCatalogue;
@@ -39,6 +40,7 @@ final class AgentOperationsController extends Controller
 
         return Inertia::render('Agents/Operations', [
             ...compact('businesses', 'roles'),
+            'pendingConsultations' => fn () => config('agent_work.legacy') ? null : ConsultationRequest::whereNull('contacted_at')->count(),
             ...app(\App\Services\AgentWork\DeliveryQueue::class)->dashboard(),
             'operators' => \App\Models\User::admins()->map->only(['id', 'name'])->values(),
             'pilot' => fn () => $onboarding->progress(),

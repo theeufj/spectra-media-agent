@@ -45,14 +45,20 @@ final class AgentCatalogue
         return $references;
     }
 
-    public function options(): array
+    /** No hire, connector or action details belong in the public directory. */
+    public function publicRoles(): array
     {
         $options = [];
         foreach (self::DESCRIPTIONS as $key => $description) {
-            $options[] = ['key' => $key, 'name' => $this->name($key), 'description' => $description, 'actions' => $this->role($key)->actions()];
+            $options[] = ['key' => $key, 'name' => $this->name($key), 'description' => $description];
         }
 
         return $options;
+    }
+
+    public function options(): array
+    {
+        return array_map(fn ($role) => $role + ['actions' => $this->role($role['key'])->actions()], $this->publicRoles());
     }
 
     public function enabledFor(int $customerId): bool

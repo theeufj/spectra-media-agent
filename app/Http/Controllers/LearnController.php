@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\LearnArticle;
+use App\Services\Commercial\Website;
 use App\Services\Learn\KnowledgeHub;
 use App\Support\PublicSeo;
 use Illuminate\Http\Request;
@@ -39,6 +40,7 @@ final class LearnController extends Controller
         $browseServices = $page === 1 && $query === '' && $topic === null && ($section === null || $section === 'faqs');
 
         return Inertia::render('Learn/Index', $hub->navigation($catalogue, $section) + [
+            'websiteServices' => $this->websiteServices($request),
             'section' => $section, 'topic' => $topic, 'query' => $query,
             'serviceFaqs' => $browseServices ? $catalogue->where('section', 'service-faqs')
                 ->map(fn ($entry) => $entry->card($entry->published))->values()->all() : [],
@@ -59,13 +61,22 @@ final class LearnController extends Controller
         ]);
     }
 
-    public function show(KnowledgeHub $hub, string $section, string $slug): Response
+    private function websiteServices(Request $request): array
+    {
+        return ! $request->user() && Website::available($request) ? Website::cards() : [];
+    }
+
+    public function show(Request $request, KnowledgeHub $hub, string $section, string $slug): Response
     {
         $catalogue = $hub->catalogue();
         $entry = $catalogue->where('section', $section)->firstWhere('slug', '===', $slug);
         abort_unless($entry instanceof LearnArticle, 404);
 
+        $services = $this->websiteServices($request);
+
         return Inertia::render('Learn/Show', $hub->navigation($catalogue) + $hub->article($entry, $entry->published) + [
+            'websiteServices' => $services,
+            'servicePage' => $section === 'service-faqs' ? collect($services)->firstWhere('slug', $slug) : null,
             'related' => $hub->related($catalogue, $entry),
             'explore' => $hub->explore($catalogue, $entry),
         ]);
@@ -73,7 +84,7 @@ final class LearnController extends Controller
 
     public function sitemap(): \Illuminate\Http\Response
     {
-        $paths = ['/', '/privacy-policy', '/terms-of-service', '/learn'];
+        $paths = ['/', '/privacy-policy', '/terms-of-service', '/learn', ...Website::paths()];
         $entries = LearnArticle::live()->orderBy('id')->get(['section', 'slug', 'published_at']);
         foreach ($entries->pluck('section')->unique() as $section) {
             $paths[] = '/learn/'.$section;

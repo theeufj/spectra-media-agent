@@ -79,6 +79,11 @@ $app = Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['tool_token', 'events_csv', 'performance_csv', 'brief', 'draft', 'code', 'code_verifier', 'refresh_token', 'client_secret']);
+        $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $error, \Illuminate\Http\Request $request) {
+            if ($request->routeIs('consultations.store') && $request->hasHeader('X-Inertia')) {
+                return to_route('commercial.consultation')->withErrors(['request' => 'Too many requests. Please wait a minute before trying again.']);
+            }
+        });
         $exceptions->render(function (\Illuminate\Validation\ValidationException $error, \Illuminate\Http\Request $request) {
             if ($request->routeIs('admin.learn.*') && ! $request->expectsJson()) {
                 $article = $request->route('article');

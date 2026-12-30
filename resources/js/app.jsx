@@ -21,6 +21,7 @@ router.on('invalid', (event) => {
 
 const pages = import.meta.glob([
     './Pages/Agents/*.jsx',
+    './Pages/Commercial/*.jsx',
     './Pages/Learn/*.jsx',
     './Pages/Auth/*.jsx',
     '!./Pages/Auth/Register.jsx',

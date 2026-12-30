@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Services\Commercial\Website;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -10,8 +11,16 @@ use Inertia\Response;
 
 final class AgentPortalController extends Controller
 {
-    public function home(): Response
+    public function home(Request $request): Response
     {
+        if (! $request->user() && Website::available($request)) {
+            return Inertia::render('Agents/Discover', Website::page(
+                'AI agents for marketing teams', 'AI agents for your marketing team.',
+                'Connect the tools you already use. Our agents check ad spend, investigate lost leads and prepare marketing work for your team to approve.',
+                '/', 'WebSite'
+            ));
+        }
+
         return Inertia::render('Agents/Discover', [
             'meta' => [
                 'title' => 'SiteToSpend | Agent workspace',

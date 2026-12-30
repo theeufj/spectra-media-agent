@@ -297,7 +297,10 @@ class KnowledgeHubTest extends TestCase
         foreach ($xml->getElementsByTagNameNS('http://www.sitemaps.org/schemas/sitemap/0.9', 'loc') as $node) {
             $locations[] = $node->textContent;
         }
-        $expected = ['/', '/terms-of-service', '/privacy-policy', '/learn'];
+        $expected = ['/', '/terms-of-service', '/privacy-policy', '/learn', '/services', '/meet-our-agents', '/book-a-consultation'];
+        foreach (array_keys(\App\Services\Commercial\Website::SERVICES) as $slug) {
+            $expected[] = '/services/'.$slug;
+        }
         foreach (array_keys(self::COUNTS) as $section) {
             $expected[] = '/learn/'.$section;
         }

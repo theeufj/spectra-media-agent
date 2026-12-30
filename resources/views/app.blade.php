@@ -24,7 +24,7 @@
         @endphp
         <title inertia>{{ $meta['title'] ?? 'Agent workspace | SiteToSpend' }}</title>
         <meta name="description" content="{{ $metaDescription }}">
-        @if(request()->routeIs('learn.*'))
+        @if(request()->routeIs('learn.*') || data_get($page, 'props.commercial'))
             @include('learn.head')
         @elseif(request()->routeIs('landing', 'privacy', 'terms'))
             <link rel="canonical" href="{{ url()->current() }}">
@@ -55,7 +55,11 @@
         @inertiaHead
     </head>
     <body class="font-sans antialiased">
-        @if(($page['component'] ?? '') === 'Agents/Discover' && !data_get($page, 'props.auth.user'))
+        @if(data_get($page, 'props.commercial'))
+            <div id="app" data-page="{{ json_encode($page) }}">
+                @include('commercial.document', $page['props'])
+            </div>
+        @elseif(($page['component'] ?? '') === 'Agents/Discover' && !data_get($page, 'props.auth.user'))
             {{-- Serve product and consent information even when the visitor cannot load the app bundle. --}}
             <div id="app" data-page="{{ json_encode($page) }}">
                 <main class="mx-auto max-w-2xl px-6 py-16 text-slate-800">

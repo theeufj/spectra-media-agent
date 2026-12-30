@@ -16,6 +16,7 @@ use App\Http\Controllers\AgentPortalController;
 use App\Http\Controllers\AgentSuggestionsController;
 use App\Http\Controllers\AgentToolAccessController;
 use App\Http\Controllers\AgentToolsController;
+use App\Http\Controllers\CommercialController;
 use App\Http\Controllers\CreativeReviewController;
 use App\Http\Controllers\CreativeStudioController;
 use App\Http\Controllers\KnowledgeCloudController;
@@ -27,6 +28,7 @@ use App\Http\Controllers\MarketingPlanController;
 use App\Http\Controllers\PublishingAccessController;
 use App\Http\Middleware\RequireAgentMcp;
 use App\Models\LearnArticle;
+use App\Services\Commercial\Website;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/auth.php';
@@ -42,6 +44,13 @@ if (config('agent_work.legacy')) {
     require __DIR__.'/legacy/web.php';
 } else {
     Route::get('/', [AgentPortalController::class, 'home'])->name('landing');
+    Route::controller(CommercialController::class)->name('commercial.')->group(function () {
+        Route::get('/services', 'services')->name('services');
+        Route::get('/services/{slug}', 'service')->whereIn('slug', array_keys(Website::SERVICES))->name('service');
+        Route::get('/meet-our-agents', 'agents')->name('agents');
+        Route::get('/book-a-consultation', 'consultation')->name('consultation');
+    });
+    require __DIR__.'/consultations.php';
     Route::get('/robots.txt', [LearnController::class, 'robots'])->name('robots');
     Route::get('/sitemap.xml', [LearnController::class, 'sitemap'])->name('sitemap');
     Route::get('/learn/{section?}', [LearnController::class, 'index'])
