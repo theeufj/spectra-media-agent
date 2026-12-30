@@ -41,7 +41,8 @@ export default function AgentLayout({ children, account = false, businessUuid })
             <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-5 py-12 sm:px-10 sm:py-20">
                 {children}
             </main>
-            <footer className="mx-auto flex w-full max-w-6xl gap-5 px-5 py-6 text-sm text-slate-600 sm:px-10">
+            <footer className="mx-auto flex w-full max-w-6xl flex-wrap gap-5 px-5 py-6 text-sm text-slate-600 sm:px-10">
+                <Link href={route('learn.index')} className="hover:underline">Knowledge hub</Link>
                 <Link href={route('privacy')} className="hover:underline">Privacy</Link>
                 <Link href={route('terms')} className="hover:underline">Terms</Link>
             </footer>

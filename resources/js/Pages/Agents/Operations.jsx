@@ -166,6 +166,7 @@ export default function Operations({ businesses, exceptions = [], operators, wee
                     <h1 className="text-4xl font-semibold tracking-tight">Businesses</h1>
                     <p className="mt-2 text-slate-600">Invite businesses, manage their agents and review work that needs attention.</p>
                 </div>
+                <Link href={route('admin.learn.index')} className="text-sm font-semibold text-brand-darker hover:underline">Manage knowledge hub</Link>
                 {!creating && <button onClick={() => setCreating('invite')} className="flex items-center gap-2 rounded-xl bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker">
                     <UserPlusIcon className="h-5 w-5" /> Invite a business
                 </button>}

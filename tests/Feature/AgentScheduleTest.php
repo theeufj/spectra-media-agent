@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Jobs\ArchiveActivityLogs;
+use App\Jobs\DraftLearnArticle;
 use App\Jobs\GenerateStudioImage;
 use App\Jobs\ImportAgentSource;
 use App\Jobs\IndexAgentDocument;
 use App\Jobs\RunAgentWork;
 use App\Jobs\Scheduled\DispatchAgentWork;
+use App\Jobs\Scheduled\MaintainKnowledgeHub;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
@@ -46,7 +48,12 @@ class AgentScheduleTest extends TestCase
             $this->assertTrue($event->runInBackground);
             $commands[] = explode(' ', Event::normalizeCommand($event->command))[2];
         }
-        $this->assertEqualsCanonicalizing([DispatchAgentWork::class, \App\Jobs\Scheduled\DispatchScheduledPosts::class, ArchiveActivityLogs::class], $jobs);
+        $this->assertEqualsCanonicalizing([
+            DispatchAgentWork::class, \App\Jobs\Scheduled\DispatchScheduledPosts::class,
+            MaintainKnowledgeHub::class, ArchiveActivityLogs::class,
+        ], $jobs);
+        $maintenance = collect(app(Schedule::class)->events())->sole('description', MaintainKnowledgeHub::class);
+        $this->assertSame('30 3 * * *', $maintenance->getExpression());
         $this->assertEqualsCanonicalizing([
             'backup:run', 'backup:clean', 'backup:monitor', 'queue:prune-failed',
             'queue:prune-batches', 'passport:purge', 'auth:clear-resets', 'model:prune',
@@ -79,6 +86,8 @@ class AgentScheduleTest extends TestCase
             new RunAgentWork(1, 1, 1),
             new GenerateStudioImage(1, 1),
             new IndexAgentDocument(1, 1, 1),
+            new MaintainKnowledgeHub,
+            new DraftLearnArticle(1, 1),
             new ArchiveActivityLogs,
         ] as $job) {
             $this->assertSame($queue, $job->queue ?? $queue, $job::class);

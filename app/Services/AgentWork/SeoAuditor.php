@@ -109,15 +109,36 @@ final class SeoAuditor implements RunnableAgent
     public function inspectPage(AgentHire $hire, PublicPage $page): array
     {
         $customer = $this->business($hire);
+        $monitored = ! empty($hire->settings['monitor']);
+        $source = $this->sourceChecks(new SeoAuditService($customer), $page, $monitored, ! empty($hire->settings['invited']));
+        $signals = SeoIndexability::google($customer, $page->url, $monitored && ($hire->settings['search_console'] ?? false));
+
+        return [
+            ...$source,
+            'issues' => array_merge($source['issues'], $signals['issues']),
+            'checks' => array_merge(array_keys(self::PAGE_CHECKS), $signals['checks']),
+            'indexing' => $signals['indexing'],
+            'clicks' => $signals['clicks'],
+            'impressions' => $signals['impressions'],
+        ];
+    }
+
+    /** Check an unpublished document locally, without a website fetch, customer or Google connection. */
+    public function reviewDraft(PublicPage $page): array
+    {
+        return $this->sourceChecks(app(SeoAuditService::class), $page, true, false);
+    }
+
+    private function sourceChecks(SeoAuditService $engine, PublicPage $page, bool $monitored, bool $invited): array
+    {
         $document = $page->readableDocument();
         $url = $page->url;
-        $audit = (new SeoAuditService($customer))->assessPage($page->html, $url, [
+        $audit = $engine->assessPage($page->html, $url, [
             'is_https' => str_starts_with(strtolower($url), 'https://'),
         ]);
 
         $details = $audit['details'];
         $findings = [];
-        $monitored = ! empty($hire->settings['monitor']);
         if (SeoIndexability::restricted($page, $document)) {
             $findings[] = [
                 'code' => 'indexing_restriction',
@@ -158,21 +179,16 @@ final class SeoAuditor implements RunnableAgent
         if ($monitored && ($canonical = SeoIndexability::canonicalIssue($page, $document))) {
             $findings[] = $canonical;
         }
-        $signals = SeoIndexability::google($customer, $page->url, $monitored && ($hire->settings['search_console'] ?? false));
 
         return [
             'score' => (int) $audit['score'],
-            ...(! empty($hire->settings['invited']) && ! $monitored ? ['headings_text' => [
+            ...($invited && ! $monitored ? ['headings_text' => [
                 Str::limit($document->filter('head title')->first()->text(''), 250),
                 Str::limit($document->filter('h1')->first()->text(''), 250),
             ]] : []),
             'headings' => $details['headings']['h1_count'],
             'missing_alt' => $details['images']['missing_alt_count'],
-            'issues' => array_merge($findings, $signals['issues']),
-            'checks' => array_merge(array_keys(self::PAGE_CHECKS), $signals['checks']),
-            'indexing' => $signals['indexing'],
-            'clicks' => $signals['clicks'],
-            'impressions' => $signals['impressions'],
+            'issues' => $findings,
         ];
     }
 

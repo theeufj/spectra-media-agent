@@ -66,6 +66,7 @@ class MonitorAgentHealth implements ShouldQueue
         'RetryOfflineConversions' => 3,
         'SyncProductFeeds' => 3,
         'DispatchCrmConversionSyncs' => 9,
+        'MaintainKnowledgeHub' => 30,
         'RecordSevenDayReturnConversions' => 30,
         'OpenRouterLowCreditCheck' => 30,
         'PendingAdminDeploymentOverdue' => 30,

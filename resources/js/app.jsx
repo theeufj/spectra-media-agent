@@ -6,6 +6,7 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
 import PortalAnalytics from './Components/PortalAnalytics';
 import { isolatePublicDocument } from './utils/portalClarity';
+import { trackHubMetadata } from './utils/hubMetadata';
 import ErrorBoundary from './Components/ErrorBoundary';
 import { ToastProvider } from './Components/Toast';
 
@@ -20,6 +21,7 @@ router.on('invalid', (event) => {
 
 const pages = import.meta.glob([
     './Pages/Agents/*.jsx',
+    './Pages/Learn/*.jsx',
     './Pages/Auth/*.jsx',
     '!./Pages/Auth/Register.jsx',
     './Pages/Legal/*.jsx',
@@ -30,6 +32,7 @@ createInertiaApp({
     resolve: (name) => resolvePageComponent('./Pages/' + name + '.jsx', pages),
     setup({ el, App, props }) {
         isolatePublicDocument(el, props.initialPage, router);
+        trackHubMetadata(props.initialPage, router);
         const root = createRoot(el);
 
         root.render(

@@ -24,7 +24,9 @@
         @endphp
         <title inertia>{{ $meta['title'] ?? 'Agent workspace | SiteToSpend' }}</title>
         <meta name="description" content="{{ $metaDescription }}">
-        @if(request()->routeIs('landing', 'privacy', 'terms'))
+        @if(request()->routeIs('learn.*'))
+            @include('learn.head')
+        @elseif(request()->routeIs('landing', 'privacy', 'terms'))
             <link rel="canonical" href="{{ url()->current() }}">
         @else
             <meta name="robots" content="noindex, nofollow">
@@ -62,10 +64,15 @@
                     <p class="mt-4">Use your invitation to sign in with Google. You can then share one Google Analytics property, Search Console site or Tag Manager container with your agents for reports.</p>
                     <nav class="mt-6 flex gap-6 underline">
                         <a href="{{ route('login') }}">Sign in</a>
+                        <a href="{{ route('learn.index') }}">Knowledge hub</a>
                         <a href="{{ route('privacy') }}">Privacy policy</a>
                         <a href="{{ route('terms') }}">Terms of service</a>
                     </nav>
                 </main>
+            </div>
+        @elseif(request()->routeIs('learn.*'))
+            <div id="app" data-page="{{ json_encode($page) }}">
+                @include('learn.document', $page['props'])
             </div>
         @elseif(request()->routeIs('privacy', 'terms'))
             {{-- Everyone receives readable public content; React replaces it on mount. --}}

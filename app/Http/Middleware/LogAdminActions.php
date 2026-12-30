@@ -28,7 +28,7 @@ class LogAdminActions
 {
     /** Never record these, whatever else the payload contains. */
     private const REDACT = [
-        'performance_csv', 'delivery_costs', 'events_csv', 'brief', 'password', 'password_confirmation', 'token', 'refresh_token', 'access_token',
+        'performance_csv', 'delivery_costs', 'events_csv', 'brief', 'draft', 'password', 'password_confirmation', 'token', 'refresh_token', 'access_token',
         'client_secret', 'api_key', 'secret', 'developer_token', 'stripe_secret',
     ];
 

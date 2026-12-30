@@ -106,3 +106,17 @@ it('withdraws consent before an in-flight tag loads and only clears the site ana
     expect(document.cookie).not.toContain('sts_ga');
     expect(document.cookie).toContain('other=ok');
 });
+
+it('keeps hub queries and article paths out of analytics and the replay allowlist', () => {
+    analytics.chooseAnalytics(true);
+    const page = { url: '/learn?q=confidential', props: { query: 'confidential' }, component: 'Learn/Index' };
+    analytics.visit(page);
+    const frame = getFrame();
+    frame.onload();
+    analytics.visit({ ...page, component: 'Learn/Show', url: '/learn/faqs/confidential' });
+    const calls = frame.contentWindow.dataLayer.filter(command => command[0] === 'event');
+    expect(calls.map(call => call[2].page_location)).toEqual(Array(2).fill('https://sitetospend.com/learn'));
+    expect(JSON.stringify(calls)).not.toContain('confidential');
+    expect(analytics.publicPages.has('Learn/Index')).toBe(false);
+    expect(analytics.publicPages.has('Learn/Show')).toBe(false);
+});

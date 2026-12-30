@@ -15,6 +15,14 @@ use Illuminate\Support\Str;
 /** Draft from a single verified page. Calendar records and knowledge stay out of writing requests. */
 abstract class EditorialAgent implements RunnableAgent
 {
+    protected function writer(): ?GeminiService
+    {
+        $writer = app(GeminiService::class);
+
+        return $writer->isVertexConfigured() || app(OpenRouterService::class)->isConfigured()
+            || (config('ai.text_provider') === 'xai' && app(XaiService::class)->isConfigured()) ? $writer : null;
+    }
+
     public function settings(array $input): array
     {
         return Validator::make($input, ['url' => PublicPage::rules()])->validate();
@@ -93,9 +101,7 @@ abstract class EditorialAgent implements RunnableAgent
     {
         $local = [$examples, 'Template drafts'];
         $elapsed = $item->started_at ? now()->diffInSeconds($item->started_at, absolute: true) : 0;
-        $writer = app(GeminiService::class);
-        if ($elapsed > 45 || ! ($writer->isVertexConfigured() || app(OpenRouterService::class)->isConfigured()
-            || (config('ai.text_provider') === 'xai' && app(XaiService::class)->isConfigured()))) {
+        if ($elapsed > 45 || ! ($writer = $this->writer())) {
             return $local;
         }
 
