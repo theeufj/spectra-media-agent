@@ -220,6 +220,33 @@ final class AgentWork
         });
     }
 
+    /** Called with the business, assignment and failed request locked by delivery recovery. */
+    public function recoverScheduled(Customer $business, AgentHire $hire, AgentWorkItem $failed): ?AgentWorkItem
+    {
+        if ($hire->customer_id !== $business->id || $failed->customer_id !== $business->id || $failed->agent_hire_id !== $hire->id
+            || ! $this->catalogue->enabledFor($business->id) || ! $hire->operator_managed || ! $business->agent_recovery_admin_id
+            || ! $business->agent_recovery_enabled_at || $failed->created_at?->lt($business->agent_recovery_enabled_at)
+            || ! $failed->created_at?->gt(now()->subDay()) || ! $failed->deadline_at->isFuture()
+            || $failed->trigger !== 'scheduled' || $failed->status !== 'failed' || $failed->approved_at || $failed->approved_by
+            || ! in_array($hire->recurrence, ['daily', 'weekly', 'monthly'], true)
+            || ! preg_match('/^'.$hire->recurrence.':'.$hire->scope_version.':\d+$/D', $failed->request_key)
+            || ! in_array($failed->action, ['audit', 'inspect', 'compare', 'report', 'reconcile', 'review', 'review_pipeline'], true)
+            // A failed site fetch can follow a separate throttled import in the same report.
+            || (($failed->failure['code'] ?? null) === 'page_unavailable' && ! empty($hire->settings['tool_ids']))
+            || $failed->period_end || $hire->connected() || $hire->monitored() || ! $failed->canRetryReport()
+            || $this->mode($hire, $failed->scope_version, $failed->action, $failed->target, true) !== 'automatic'
+            || $this->busy($hire) || $hire->workItems()->where('id', '>', $failed->id)->exists()
+            || ! $failed->events()->forCustomer($business)->where('event', 'requested')->where('evidence->mode', 'automatic')->exists()
+            || ! $failed->events()->forCustomer($business)->where('event', 'failed')->where('evidence->temporary_read', true)->exists()) {
+            return null;
+        }
+        $key = DeliveryRecovery::prefix($business).$failed->uuid;
+        $next = $this->createItem($hire, $failed->action, $failed->target, 'automatic', $key, null);
+        $next->record('delivery_retry', null, ['previous' => $failed->uuid, 'automatic' => true]);
+
+        return $next;
+    }
+
     public function revisit(AgentWorkItem $snapshot): ?AgentWorkItem
     {
         return DB::transaction(function () use ($snapshot) {
@@ -388,14 +415,14 @@ final class AgentWork
         return $this->finish($attempt, $persist);
     }
 
-    public function fail(AgentWorkItem $attempt, AgentIssue $issue): bool
+    public function fail(AgentWorkItem $attempt, AgentIssue $issue, bool $temporaryRead = false): bool
     {
-        return $this->finish($attempt, $issue);
+        return $this->finish($attempt, $issue, $temporaryRead);
     }
 
-    private function finish(AgentWorkItem $attempt, callable|AgentIssue $result): bool
+    private function finish(AgentWorkItem $attempt, callable|AgentIssue $result, bool $temporaryRead = false): bool
     {
-        return DB::transaction(function () use ($attempt, $result) {
+        return DB::transaction(function () use ($attempt, $result, $temporaryRead) {
             $item = $this->lockRunnable($attempt->customer_id, $attempt->agent_hire_id, $attempt->id, 'running');
             if (! $item || $item->attempts !== $attempt->attempts) {
                 return false;
@@ -409,6 +436,9 @@ final class AgentWork
                 }
                 $item->status = 'failed';
                 $evidence = ['code' => $result->code];
+                if ($temporaryRead) {
+                    $evidence['temporary_read'] = true;
+                }
             } else {
                 if ($item->needs_refresh && isset($item->source_versions['feeds'])) {
                     throw new WorkUnavailable('feed_changed', 'A business feed changed during this report. Run again to include the latest figures.');
@@ -470,6 +500,15 @@ final class AgentWork
         }
 
         $mode = $this->mode($hire, $item->scope_version, $item->action, $item->target);
+        if ($item->trigger === 'scheduled' && str_starts_with($item->request_key, 'recovery:')
+            && ($mode !== 'automatic' || ! $hire->customer instanceof Customer || ! DeliveryRecovery::authorised($hire->customer, $item))) {
+            $item->status = 'cancelled';
+            $item->finished_at = now();
+            $item->save();
+            $item->record('cancelled', null, ['reason' => 'recovery_disabled']);
+
+            return null;
+        }
         if (! $this->planAllows($item, $hire, $item->approved_by)) {
             $mode = 'blocked';
         }

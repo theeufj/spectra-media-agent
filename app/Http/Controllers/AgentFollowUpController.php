@@ -15,11 +15,12 @@ final class AgentFollowUpController extends Controller
     public function show(Request $request, Customer $customer, AgentInvestigation $investigation, DelegateFollowUps $delegate): Response
     {
         ['grant' => $grant, 'brief' => $brief] = $delegate->review($request->user(), $customer, $investigation);
-        $channels = app(\App\Services\AgentWork\Execution\Destinations::class)->options($customer);
+        $destinations = app(\App\Services\AgentWork\Execution\Destinations::class);
+        $channels = [];
         foreach ($brief['priorities'] as $index => $row) {
             $followUp = $row['follow_up'] ?? null;
             if ($row['status'] === 'approved' && in_array($followUp['status'] ?? null, ['completed', 'needs_input'], true)
-                && array_any(array_keys($channels), fn ($key) => \App\Services\AgentWork\Execution\Destinations::CHANNELS[$key]['agent'] === $row['role'])) {
+                && ($channels[$row['role']] ??= $destinations->options($customer, role: $row['role']))) {
                 $brief['priorities'][$index]['action_url'] = route('agents.execution.index', [$customer, 'task' => $followUp['task_uuid']]);
             }
         }

@@ -153,12 +153,17 @@ Route::middleware(['auth', 'verified', \App\Http\Middleware\EnsureAgentBusiness:
             Route::post('/', 'store')->name('store');
             Route::put('/{post}', 'update')->whereUuid('post')->name('update');
             Route::delete('/{post}', 'destroy')->whereUuid('post')->name('destroy');
+            Route::post('/prepare-week', 'prepareWeek')->name('prepare-week');
+            Route::post('/{post}/performance', 'performance')->whereUuid('post')->middleware('throttle:12,1,content-performance')->name('performance');
             Route::post('/{post}/preview', 'preview')->whereUuid('post')->middleware('throttle:12,1,content-preview')->name('preview');
             Route::get('/{post}/review-image/{executionUuid}', 'reviewImage')->whereUuid(['post', 'executionUuid'])->name('review-image');
             Route::post('/{post}/decision', 'decide')->whereUuid('post')->name('decide');
         });
     Route::prefix('/businesses/{customer}/agents/execution')->name('agents.execution.')->middleware('throttle:35,1,marketing-execution')->group(function () {
         Route::get('/', [MarketingExecutionController::class, 'index'])->name('index');
+        Route::get('/hubspot/deals', [\App\Http\Controllers\HubSpotDealsController::class, 'index'])->middleware('throttle:12,1,hubspot-deals')->name('hubspot.deals');
+        Route::get('/wordpress/{execution}/experiment', [\App\Http\Controllers\WordPressExperimentController::class, '__invoke'])->whereUuid('execution')->middleware('throttle:12,1,wordpress-experiment')->name('wordpress.experiment');
+        Route::get('/google-ads/performance/{execution?}', [MarketingExecutionController::class, 'performance'])->whereUuid('execution')->middleware('throttle:12,1,paid-performance')->name('google.performance');
         Route::get('/mailchimp/drafts', [MarketingExecutionController::class, 'drafts'])->middleware('throttle:12,1,mailchimp-reads')->name('mailchimp.drafts');
         Route::get('/mailchimp/{execution}/results', [MarketingExecutionController::class, 'results'])->whereUuid('execution')->middleware('throttle:12,1,mailchimp-reads')->name('mailchimp.results');
         Route::post('/', [MarketingExecutionController::class, 'preview'])->middleware('throttle:6,1,marketing-previews')->name('preview');
@@ -197,6 +202,7 @@ Route::middleware(['auth', 'verified', 'admin', \App\Http\Middleware\EnsureAgent
     Route::post('/', [AgentOperationsController::class, 'store'])->name('store');
     Route::post('/invitations', [AgentOperationsController::class, 'invite'])->middleware('throttle:10,1')->name('invitations.store');
     Route::post('/{customer}/brief', [\App\Http\Controllers\AgentPilotController::class, 'record'])->middleware('throttle:30,1')->name('brief');
+    Route::post('/{customer}/delivery-recovery', [\App\Http\Controllers\Admin\AgentDeliveryController::class, 'recovery'])->middleware('throttle:20,1')->name('delivery.recovery');
     Route::post('/{customer}/delivery-deadline', [\App\Http\Controllers\Admin\AgentDeliveryController::class, 'deadline'])->name('delivery.deadline');
     Route::post('/{customer}/deliveries/{delivery}', [\App\Http\Controllers\Admin\AgentDeliveryController::class, 'update'])
         ->where('delivery', '[a-f0-9]{64}')->middleware('throttle:30,1')->name('delivery.update');

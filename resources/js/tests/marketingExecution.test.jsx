@@ -193,6 +193,54 @@ describe('Owner live actions', () => {
         expect(router.post).not.toHaveBeenCalled();
     });
 
+    it('checks one campaign on request and keeps a suggested reduction separate from owner permission', async () => {
+        const week = {from:'2027-01-01', to:'2027-01-07', clicks:35, conversions:0, cost:'128.61'};
+        const read = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({
+            campaign:'Studio leads', budget:'50.00', currency:'AUD', timezone:'Australia/Sydney', status:'ENABLED',
+            windows:{before:week, after:{...week, from:'2027-01-08', to:'2027-01-14'}},
+            recommendation:'Check tracking.', suggest:'45.00',
+        }));
+        render(page({paid:{google_ads:{currency:'AUD', budget_limit:'60.00', performanceUrl:'/performance'}}}));
+        expect(read).not.toHaveBeenCalled();
+        fireEvent.click(button('Review the last two weeks'));
+        await screen.findByText('Check tracking.');
+        expect(read).toHaveBeenCalledWith('/performance', expect.objectContaining({cache: 'no-store'}));
+        fireEvent.click(button('Use AUD 45.00 in the form'));
+        expect(screen.getByLabelText(/^New daily/)).toHaveValue('45.00');
+        expect(screen.getByLabelText(/^Maximum acceptable/)).toHaveValue('');
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
+    it('only offers separately permitted adjustments and drops incompatible fields', () => {
+        const { rerender } = render(page());
+        expect(screen.queryByText('Change average daily budget')).toBeNull();
+        rerender(page({paid: {google_ads: {currency: 'AUD', budget_limit: '100', bid_limit: '2', ad_group_id: '55'}}}));
+        change(/^Campaign change/, 'BID');
+        change(/^Default bid/, '1.22');
+        change(/^Maximum acceptable/, '29');
+        change(/^Campaign change/, 'BUDGET');
+        expect(screen.queryByLabelText(/^Default bid/)).toBeNull();
+        expect(screen.getByLabelText(/^Maximum acceptable/)).toHaveValue('');
+        change(/^New daily/, '45.15');
+        change(/^Maximum acceptable/, '50');
+        change(/^Expected result/, 'Test delivery');
+        fireEvent.click(button('Preview only'));
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/preview', {
+            channel: 'google_ads', input: {status:'BUDGET', daily_budget:'45.15', max_daily_budget:'50', hypothesis:'Test delivery'}, task:null,
+        }, expect.anything());
+    });
+
+    it('brings current Search copy into a paused campaign without preauthorising spending or declarations', () => {
+        const copy = {headlines:'Visit us\nOur offer\nBook today', descriptions:'Our first line\nOur second line'};
+        render(page({channels: {google_search:'New Google Search campaign'}, paid: {google_search:{copy}}}));
+        fireEvent.click(button('Use the latest copy from Ad Creative Producer'));
+        expect(screen.getByLabelText(/^Headlines/)).toHaveValue(copy.headlines);
+        expect(screen.getByLabelText(/^Descriptions/)).toHaveValue(copy.descriptions);
+        expect(screen.getByLabelText(/^Average daily/)).toHaveValue('');
+        expect(screen.getByRole('checkbox')).not.toBeChecked();
+        expect(router.post).not.toHaveBeenCalled();
+    });
+
     it('requires the budget for enabling and drops it when switching back to pause', () => {
         render(page());
         change(/^Campaign change/, 'ENABLED');
@@ -257,7 +305,7 @@ describe('Owner live actions', () => {
 
     it('allows cancellation while queued and never offers a retry when the outcome is unknown', () => {
         const { rerender } = render(page({ history: [{ ...review, status: 'queued' }] }));
-        expect(usePoll).toHaveBeenCalledWith(5000, { only: ['history', 'channels'] });
+        expect(usePoll).toHaveBeenCalledWith(5000, { only: ['history', 'channels', 'paid', 'landingEnabled'] });
         expect(screen.queryByRole('checkbox')).toBeNull();
         fireEvent.click(button('Cancel'));
         expect(router.post).toHaveBeenCalledExactlyOnceWith(review.url, { decision: 'cancel', confirm: false }, expect.anything());

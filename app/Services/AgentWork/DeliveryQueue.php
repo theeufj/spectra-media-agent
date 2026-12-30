@@ -20,7 +20,9 @@ final readonly class DeliveryQueue
     {
         $rows = [];
         $weekly = [];
-        foreach (Customer::agentBusinesses()->orderBy('name')->get(['id', 'uuid', 'name', 'agent_pilot_started_at', 'timezone', 'agent_weekly_deadline']) as $business) {
+        $recovery = [];
+        foreach (Customer::agentBusinesses()->orderBy('name')->get(['id', 'uuid', 'name', 'agent_pilot_started_at', 'timezone', 'agent_weekly_deadline', 'agent_recovery_admin_id']) as $business) {
+            $recovery[] = ['business' => $business->uuid, 'name' => $business->name, 'admin' => $business->agent_recovery_admin_id];
             $issues = $this->current($business);
             if ($business->agent_pilot_started_at) {
                 $weekly[] = $this->weekly($business);
@@ -33,6 +35,7 @@ final readonly class DeliveryQueue
                 $ticket = $tickets->get($key);
                 $rows[] = [
                     'business' => $business->uuid, 'name' => $business->name, 'key' => $key,
+                    'recoveryReason' => $ticket?->recovery_reason,
                     'version' => $ticket->version ?? 0, 'assignee' => $ticket?->assignee_id,
                     'due_at' => $ticket?->due_at, 'acknowledged_by' => $ticket?->acknowledged_by,
                     'acknowledged_at' => $ticket?->acknowledged_at, 'retries' => $ticket->retries ?? [],
@@ -40,7 +43,7 @@ final readonly class DeliveryQueue
             }
         }
 
-        return ['exceptions' => $rows, 'weeklyDeliveries' => $weekly, 'worker' => DeliveryHealth::check()];
+        return ['exceptions' => $rows, 'recoverySettings' => $recovery, 'weeklyDeliveries' => $weekly, 'worker' => DeliveryHealth::check()];
     }
 
     /** Derive issues from live work. Never persist or expose report content on the support board. */

@@ -3,6 +3,7 @@
 namespace App\Services\AgentWork;
 
 use App\Models\Customer;
+use App\Models\MarketingDestination;
 use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Knowledge\BusinessKnowledge;
 use App\Services\AgentWork\Outcomes\ActionPlan;
@@ -19,7 +20,7 @@ final readonly class EditorialDrafts
         foreach ($this->latest($business, 'social_media_manager', 'plan_social', $work) as $finding) {
             if (in_array($finding['draft_for'] ?? null, Destinations::SOCIAL, true)) {
                 $day = $finding['suggested_day'] ?? null;
-                $result[] = ['channel' => $finding['draft_for'], 'message' => $finding['detail'],
+                $result[] = ['work' => $finding['source_work'], 'channel' => $finding['draft_for'], 'message' => $finding['detail'],
                     'day' => $day && $day >= $today ? $day : null];
             }
         }
@@ -27,11 +28,32 @@ final readonly class EditorialDrafts
         return $result;
     }
 
+    /** Only offer current copy for this site. Ignore all non-copy findings and never suggest spend. */
+    public function search(Customer $business): array
+    {
+        $copy = ['headlines' => [], 'descriptions' => []];
+        foreach ($this->latest($business, 'ad_creative_producer', 'draft', null) as $finding) {
+            if (preg_match('/^(Headline|Description) [1-9]\d*$/D', $finding['title'] ?? '', $match) && is_string($finding['detail'] ?? null)) {
+                $copy[strtolower($match[1]).'s'][] = $finding['detail'];
+            }
+        }
+        if (count($copy['headlines']) < 3 || count($copy['descriptions']) < 2) {
+            return [];
+        }
+
+        return array_map(fn ($lines) => implode("\n", $lines), $copy);
+    }
+
     public function page(Customer $business, ?string $work = null): array
     {
         $result = [];
+        $fields = ['title', 'excerpt'];
+        $destination = MarketingDestination::forCustomer($business)->where('channel', 'wordpress')->first();
+        if (($destination?->binding['allow_landing'] ?? false) === true) {
+            $fields[] = 'landing_copy';
+        }
         foreach ($this->latest($business, 'content_marketing_manager', 'plan_content', $work) as $finding) {
-            if (in_array($finding['draft_for'] ?? null, ['title', 'excerpt'], true)) {
+            if (in_array($finding['draft_for'] ?? null, $fields, true)) {
                 $result[$finding['draft_for']] = $finding['detail'];
             }
         }
@@ -68,6 +90,6 @@ final readonly class EditorialDrafts
             return [];
         }
 
-        return $report['findings'] ?? [];
+        return array_map(fn (array $finding) => ['source_work' => $item->uuid] + $finding, $report['findings'] ?? []);
     }
 }

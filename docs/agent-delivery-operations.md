@@ -13,6 +13,14 @@ Open **Admin → Businesses → Needs attention** as a full administrator. The p
 
 A repeat failure on the same assignment, action and reporting period keeps the original issue and deadline. An active request stays visible while the replacement is pending. Valid completion ends the issue. Pausing, revoking access or changing the assignment can take it out of the current workload without implying success. Past requests remain in work history. A later failure after a successful delivery starts a new issue.
 
+## Automatic report recovery
+
+Recovery starts off. In **Admin → Agents → Needs attention → Automatic report recovery**, a full administrator can nominate another current administrator or themselves for each business. Save to enable. Select **Off** to stop future recovery. A queued recovery checks this permission again before reading. If the nominated administrator loses access, choose a new administrator.
+
+The existing five-minute dispatcher queues a separate check for each opted-in business. After a five-minute cooldown it can retry a newly scheduled automatic report once. The latest assignment, action, website, source access and automatic permission must still match. The failure must be less than a day old, within its deadline, and explicitly identified as a temporary read failure. Eligible reads include public page connection failures and gateway outages, and a single-source Analytics read interrupted by a connection failure or a busy shared import. A later request, changed permission, active work or human handling prevents automatic replay.
+
+Rate limits, manual work, delegated investigations, approval requests, closed-period imports, multi-page scans, creative generation and live changes have no automatic retry. Other provider failures need human review. Failed, incomplete or otherwise unresolved deliveries are assigned on this board with a reason and a four-hour follow-up. This includes existing unresolved incidents, which never trigger historical replay. New assignments do not send email. Human assignments, acknowledgements and retry histories stay intact. A successful replacement clears the issue through the same completion checks as a manual retry. The worker changes at most 20 tickets per business in one pass.
+
 ## Weekly reviews
 
 **Weekly review deadlines** applies to businesses on the pilot tracker. The default deadline for the previous Monday to Sunday is the following Monday at noon in the business’s time zone. Change the day and time for each business as agreed. The recurring deadline follows local daylight saving. Changing it does not schedule new reports or authorise changes.

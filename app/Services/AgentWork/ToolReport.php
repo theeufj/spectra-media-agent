@@ -63,6 +63,7 @@ final class ToolReport
         };
         $coverageByTool = $websiteWarnings = [];
         $excluded = [];
+        $temporaryRead = false;
         foreach ($grants as $tool => $grant) {
             $coverage = SourceCoverage::snapshot($tool, $today);
             $readStarted = CarbonImmutable::now();
@@ -247,6 +248,8 @@ final class ToolReport
 
                     continue;
                 }
+                // A mixed report may also have a throttled or permanently denied source.
+                $temporaryRead = count($grants) === 1 && $readIssue === null && ! $websiteWarnings && $e->temporaryRead;
                 ConnectorRegistry::record($grant, $readStarted, 'error');
                 $findings[] = ['severity' => 'warning', 'title' => 'Could not read '.$grant->resource_name,
                     'detail' => $e->getMessage(), 'recommendation' => 'Check the selected resource and renew access if needed.'];
@@ -291,7 +294,7 @@ final class ToolReport
                 if (isset($coverageByTool['clarity']['retry_at'])) {
                     throw new WorkUnavailable('missing_metrics', 'Clarity reached its export limit and no other primary data was available. Retry after '.$coverageByTool['clarity']['retry_at'].'.');
                 }
-                throw new WorkUnavailable('missing_metrics', 'No connected data was available. Check your tool permissions and retry.');
+                throw new WorkUnavailable('missing_metrics', 'No connected data was available. Check your tool permissions and retry.', $temporaryRead);
             }
             $report = ['title' => $hire->role === 'conversion_manager' ? 'Conversion signals' : 'Weekly performance report',
                 'summary' => $hire->role === 'conversion_manager'

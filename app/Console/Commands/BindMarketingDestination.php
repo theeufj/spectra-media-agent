@@ -18,7 +18,7 @@ final class BindMarketingDestination extends Command
         $channel = $this->argument('channel');
         $uuid = $this->argument('business');
         if (! Str::isUuid($uuid) || ! isset(Destinations::CHANNELS[$channel]) || (! $this->option('revoke') && ! $this->option('confirm-ownership'))) {
-            $this->error('Use a workspace UUID and google_ads, instagram, facebook, google_business_profile, mailchimp or wordpress. Verify ownership before --confirm-ownership.');
+            $this->error('Use a workspace UUID and google_ads, google_search, hubspot, instagram, facebook, google_business_profile, mailchimp or wordpress. Verify ownership before --confirm-ownership.');
 
             return self::FAILURE;
         }

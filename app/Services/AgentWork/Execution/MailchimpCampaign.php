@@ -3,6 +3,9 @@
 namespace App\Services\AgentWork\Execution;
 
 use App\Models\Customer;
+use App\Models\MarketingDestination;
+use App\Models\MarketingExecution;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -14,9 +17,19 @@ final class MailchimpCampaign implements ExecutionChannel
     private const PAGE = 25;
 
     /** Only draft metadata is needed here. Preparing a preview still checks content, readiness and audience membership. */
-    public function drafts(#[\SensitiveParameter] array $binding, int $page): array
+    public function drafts(#[\SensitiveParameter] array $binding, int $page, ?Customer $business = null): array
     {
         [$api, $list, $limit] = $this->connection($binding);
+        if (array_key_exists('series', $binding)) {
+            if (! $business) {
+                throw new ExecutionBlocked('Select the business for this email series.');
+            }
+            $step = $this->seriesStep($business, $binding, $api);
+            $next = $step['next'];
+            $drafts = $next ? [['id' => $next['id'], 'subject' => $next['settings']['subject_line'], 'count' => $next['recipients']['recipient_count']]] : [];
+
+            return ['drafts' => $drafts, 'series' => $step['note'], 'limit' => $limit, 'page' => 1, 'more' => false];
+        }
         $offset = ($page - 1) * self::PAGE;
         $response = $this->read($api, 'campaigns', [
             'list_id' => $list, 'status' => 'save', 'type' => 'regular', 'sort_field' => 'create_time', 'sort_dir' => 'DESC',
@@ -44,6 +57,90 @@ final class MailchimpCampaign implements ExecutionChannel
         }
 
         return ['drafts' => $drafts, 'limit' => $limit, 'page' => $page, 'more' => $offset + self::PAGE < $total];
+    }
+
+    public function validateSeries(#[\SensitiveParameter] array $binding): void
+    {
+        $ids = $binding['series'] ?? null;
+        if (! is_array($ids) || ! array_is_list($ids) || count($ids) < 2 || count($ids) > 5
+            || ! array_all($ids, $this->validId(...)) || count(array_unique(array_map('strtolower', $ids))) !== count($ids)) {
+            throw new ExecutionBlocked('Choose two to five different Mailchimp draft IDs in send order.');
+        }
+    }
+
+    /** Only a completed, individually approved send under this exact binding can unlock a later step. */
+    private function seriesStep(Customer $business, #[\SensitiveParameter] array $binding, #[\SensitiveParameter] PendingRequest $api): array
+    {
+        $this->validateSeries($binding);
+        $destination = MarketingDestination::forCustomer($business)->where('channel', 'mailchimp')->first();
+        if (! $destination || $destination->binding !== $binding) {
+            throw new ExecutionBlocked('The email series changed. Refresh the connection.');
+        }
+        $receipts = [];
+        $sent = MarketingExecution::forCustomer($business)->where('marketing_destination_id', $destination->id)
+            ->where('revision', $destination->revision)->where('channel', 'mailchimp')->where('status', 'succeeded')
+            ->where('agent_hire_id', $destination->agent_hire_id)->whereNotNull('approved_at')->whereNotNull('finished_at')
+            ->latest('id')->limit(5)->get();
+        foreach ($sent as $send) {
+            $receipts[$send->receipt['reference'] ?? ''] = $send;
+        }
+        $ids = $binding['series'];
+        $total = count($ids);
+        $completed = [];
+        $next = $available = null;
+        foreach ($ids as $id) {
+            $campaign = $this->read($api, "campaigns/{$id}");
+            $receipt = $receipts[$id] ?? null;
+            if (! $receipt) {
+                $this->checkDraft($campaign, $id, $binding['list_id'], $binding['max_recipients']);
+                $next ??= $campaign;
+
+                continue;
+            }
+            $count = $campaign['recipients']['recipient_count'] ?? null;
+            if ($next || ! is_int($count) || $count < 1 || $count > $binding['max_recipients']
+                || ($receipt->preview['Mailchimp campaign'] ?? null) !== '#'.$id
+                || ($receipt->preview['Recipients'] ?? null) !== $this->recipientSummary($count, $binding['max_recipients'])
+                || ($receipt->preview['Subject'] ?? null) !== ($campaign['settings']['subject_line'] ?? null)) {
+                throw new ExecutionBlocked('The email series no longer matches its approvals. Review the campaigns in Mailchimp.');
+            }
+            $this->checkTarget($campaign, $id, $binding['list_id'], $count);
+            if (($campaign['status'] ?? null) === 'sending') {
+                return ['next' => null, 'note' => "Mailchimp is sending #{$id}. Wait for confirmation before continuing."];
+            }
+            $time = $this->timestamp($campaign['send_time'] ?? null);
+            if (($campaign['status'] ?? null) !== 'sent' || ($campaign['emails_sent'] ?? null) !== $count
+                || $time < $receipt->approved_at->timestamp || ($available && $time < $available)) {
+                throw new ExecutionBlocked('Mailchimp has not confirmed the earlier sends in order. Check the series before continuing.');
+            }
+            $completed[] = $time;
+            $available = max($time, $receipt->finished_at->timestamp) + 86400;
+        }
+        if (! $next) {
+            return ['next' => null, 'note' => "Series complete. Mailchimp marked all {$total} emails sent."];
+        }
+        $number = count($completed) + 1;
+        if ($available && $available > now()->timestamp) {
+            return ['next' => null, 'note' => "Email {$number} of {$total} can be reviewed after ".gmdate('d M Y H:i:s', $available).' UTC. Each email requires your approval.'];
+        }
+        $note = "Email {$number} of {$total}. Approving sends only this email. Review the next step separately after at least 24 hours.";
+
+        return compact('next', 'note', 'completed');
+    }
+
+    private function timestamp(mixed $value): int
+    {
+        if (is_string($value) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/D', $value)) {
+            try {
+                $date = CarbonImmutable::parse($value);
+                if ($date->format('Y-m-d\TH:i:s') === substr($value, 0, 19) && ! $date->isFuture()) {
+                    return $date->timestamp;
+                }
+            } catch (Throwable) {
+                // A partial or invalid date must never unlock another send.
+            }
+        }
+        throw new ExecutionBlocked('Mailchimp could not confirm the series dates. Check the campaigns and subscribers.');
     }
 
     /** A read never retries a send, changes the receipt or fetches a recipient-level activity feed. */
@@ -209,7 +306,15 @@ final class MailchimpCampaign implements ExecutionChannel
         if (! $this->validId($id)) {
             throw new ExecutionBlocked('Choose a Mailchimp draft.');
         }
-        $campaign = $this->read($api, "campaigns/{$id}");
+        if (array_key_exists('series', $binding)) {
+            $step = $this->seriesStep($business, $binding, $api);
+            if (($step['next']['id'] ?? null) !== $id) {
+                throw new ExecutionBlocked('Only the next eligible email can be sent. '.$step['note']);
+            }
+            $campaign = $step['next'];
+        } else {
+            $campaign = $this->read($api, "campaigns/{$id}");
+        }
         $count = $this->checkDraft($campaign, $id, $list, $limit);
         $settings = $campaign['settings'];
         $content = $this->read($api, "campaigns/{$id}/content");
@@ -236,6 +341,9 @@ final class MailchimpCampaign implements ExecutionChannel
             'Effect' => 'Send immediately. This cannot be undone. Check the rendered email in Mailchimp, including merge tags and links.',
             'Send limit' => 'Mailchimp can include changes made after the final check. Approve only if the draft and audience will stay unchanged until Mailchimp confirms the send.',
         ];
+        if (isset($step)) {
+            $preview['Email series'] = $step['note'];
+        }
         if (strlen(json_encode($preview, JSON_THROW_ON_ERROR)) >= 120000) {
             throw new ExecutionBlocked('This email is too large to review in full. Use a smaller draft.');
         }
@@ -246,11 +354,22 @@ final class MailchimpCampaign implements ExecutionChannel
 
         // Check the exact membership last. A count alone misses same-size recipient substitutions.
         $audience = $this->subscribers($api, $list, $limit, $count);
+        // A later step can drop unsubscribers, but cannot introduce new or changed subscribers.
+        if (isset($step['completed'][0])) {
+            foreach ($audience as $changed) {
+                if ($this->timestamp($changed) >= $step['completed'][0]) {
+                    throw new ExecutionBlocked('A subscription was added or changed after the series began. Review the audience before starting a new series.');
+                }
+            }
+        }
         $snapshot = hash('sha256', json_encode([
             $business->getKey(), $region, $id, $list, $limit, $campaign['recipients'], $settings,
             $campaign['tracking'] ?? null, $content['html'], $content['plain_text'] ?? null, $audience,
         ], JSON_THROW_ON_ERROR));
         $payload = ['campaign_id' => $id, 'list_id' => $list, 'count' => $count, 'snapshot' => $snapshot];
+        if (isset($step)) {
+            $payload['series'] = hash('sha256', json_encode([$binding['series'], $step['completed']], JSON_THROW_ON_ERROR));
+        }
 
         return [compact('preview', 'payload'), $api];
     }

@@ -8,17 +8,20 @@ The Marketing Manager can recommend work in an MCP investigation or a [recurring
 
 | Assigned agent | Destination | Change available in this version |
 | --- | --- | --- |
-| Paid Media Manager | [Google Ads](execution-google.md) | Pause or enable one existing campaign at its current budget |
+| Paid Media Manager | [Google Ads](execution-google.md) | Create a paused Search campaign or review one existing campaign. Approve a status change, daily budget or manual Search bid and compare results |
+| CRM & Lifecycle Manager | [HubSpot and Mailchimp](execution-outreach.md) | Assign an open deal to the designated owner, create an internal follow-up task or approve the next draft in an ordered email series |
 | Ad Creative Producer | [Mailchimp](execution-outreach.md) | Send one unsent regular draft to one subscribed audience with an operator limit of 1–500 |
 | Ad Creative Producer | [Facebook Page and Instagram](content-meta.md) | Publish a Page update or Instagram feed photo |
 | SEO Auditor | [Google Business Profile](content-google.md) | Publish a standard local update |
-| SEO Auditor | [WordPress](execution-wordpress.md) | Change the title or excerpt on one published page |
+| SEO Auditor | [WordPress](execution-wordpress.md) | Change the title or excerpt, append an approved landing section, compare conversion results or remove that exact section |
+
+A business can opt into [automatic recovery](agent-delivery-operations.md) through its operator. Recovery is limited to an eligible scheduled report. A failed or uncertain write always needs investigation.
 
 For social posts, use the [Content Studio and publishing calendar](content-studio.md). The original Facebook text action remains available in Live actions.
 
 ## Standing permissions
 
-Automatic follow-ups and campaign pauses are disabled by default. A verified owner selects tasks, sets the number of automatic follow-ups per investigation and reviews brand rules for drafts and publishing. The active rules also apply to WordPress edits, social posts and Mailchimp sends. The owner confirms each enabled permission group separately when activating or resuming the plan. Saving edits stops the current schedule. The new draft needs fresh approval.
+Automatic follow-ups and campaign pauses are disabled by default. A verified owner selects tasks, sets the number of automatic follow-ups per investigation and reviews brand rules for drafts and publishing. The active rules also apply to Search ad copy, WordPress edits, social posts and Mailchimp sends. The owner confirms each enabled permission group separately when activating or resuming the plan. Saving edits stops the current schedule. The new draft needs fresh approval.
 
 The optional [weekly pause](execution-google.md#optional-weekly-pause) requires an automatic Paid Media Manager and one campaign bound through SiteToSpend’s Google Ads manager account. The check reads the configured average daily budget at each investigation, including a check brought forward by the owner. Only an enabled campaign above the agreed threshold can be paused. A planning budget, reported spend, missing activity or a read-only connection cannot trigger a change. The check cannot enable ads or edit budgets. **Actual charges can exceed the threshold between checks.**
 
@@ -28,7 +31,7 @@ Pausing the plan or saving a replacement cancels unclaimed automatic pauses. The
 
 1. Open **Live actions** in the business workspace, or **Preview a separate live action** on a matching investigation task. If the task needs evidence, resolve that gap before proceeding.
 2. Choose the destination and change. When the agent has prepared an SEO snippet or headline comparison, the owner can copy candidate text into editable fields. A WordPress excerpt and an SEO description can appear in different places. Check the theme. For email, check Mailchimp’s rendered draft and audience.
-3. Select **Preview only**. Check the target and every field. Review the ceiling on an ad’s existing average daily budget. Enabling a campaign can start spending immediately and the ceiling does not cap actual charges.
+3. Select **Preview only**. Check the target and every field. Review the resulting average daily budget, any proposed bid and the applicable limits. Enabling a campaign can start spending immediately and the ceiling does not cap actual charges.
 4. Tick the authorisation and choose the specific live action. Only the verified owner who created the preview can approve it. A preview expires after 15 minutes, including queue time. Cancel before the worker claims it to stop the action.
 5. Check the result. A successful send request can still be processing at Mailchimp. Verify delivery separately. For actions linked to an MCP investigation, the originating connection can read the channel, status and finish time. It cannot see credentials, previews, audiences or provider receipts. Standalone actions and recurring plan actions stay outside MCP.
 
@@ -43,7 +46,21 @@ php artisan agents:execution-bind "$BUSINESS_UUID" "$CHANNEL" --confirm-ownershi
 php artisan agents:execution-bind "$BUSINESS_UUID" "$CHANNEL" --revoke
 ```
 
-Use the first command to bind and the second only to revoke. Channels are `google_ads`, `mailchimp`, `facebook`, `instagram`, `google_business_profile` and `wordpress`. Binding credentials and action content are encrypted in the database. Replacing a binding cancels outstanding previews, scheduled posts and queued requests. Revoking clears credentials immediately. A worker already in flight may finish. Check the provider before moving a reserved target to another workspace.
+Use the first command to bind and the second only to revoke. Channels are `google_ads`, `google_search`, `hubspot`, `mailchimp`, `facebook`, `instagram`, `google_business_profile` and `wordpress`. Binding credentials and action content are encrypted in the database. Replacing a binding cancels outstanding previews, scheduled posts and queued requests. Revoking clears credentials immediately. A worker already in flight may finish. Check the provider before moving a reserved target to another workspace.
+
+## Measuring coverage in a pilot
+
+Use [Weekly Review](agent-delivery-operations.md#weekly-reviews) to compare four equivalent weeks of junior marketing work with the time the whole team still spends. Include approval, operator setup, follow-up, rework, manual delivery and exception handling. Count a task once across agents. If work went unfinished, record the shortfall.
+
+| Work | Evidence of completion | Time to include |
+| --- | --- | --- |
+| Paid campaigns | Verified change and readback, subsequent performance review | Account checks, ad review, approvals, optimisation and reconciliation |
+| CRM and email | Verified assignment or task, confirmed email activity for each approved step | Pipeline triage, follow-up, audience and delivery checks |
+| Content | Reviewed calendar and verified publications where authorised | Copy edits, creative review, moderation and performance review |
+| Website | Verified page revision, measurement and decision to retain or remove | Review, theme and cache checks, measurement and restoration |
+| Exceptions | Resolved delivery or an administrator’s completed follow-up | Investigation, coordination and manual repair |
+
+For a 160-hour baseline the target is at most 32 remaining hours at the same quality, volume and deadlines. A paused campaign counts as staging only. Neither a private draft nor an approval counts as a completed publication. Simulated provider checks establish software behaviour and cannot establish a labour saving.
 
 ## Verification and recovery
 

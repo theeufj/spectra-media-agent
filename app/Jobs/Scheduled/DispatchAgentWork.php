@@ -102,6 +102,14 @@ final class DispatchAgentWork implements ShouldQueue
             });
 
         RunMarketingPlan::dispatchDue();
+        \App\Models\Customer::agentBusinesses()->whereNotNull('agent_recovery_admin_id')->select('id')
+            ->eachById(function ($business) {
+                try {
+                    \App\Jobs\RecoverAgentDelivery::dispatch($business->id);
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            });
         \App\Services\AgentWork\DeliveryHealth::heartbeat();
     }
 

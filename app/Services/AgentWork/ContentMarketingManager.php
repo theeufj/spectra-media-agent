@@ -36,7 +36,7 @@ final class ContentMarketingManager extends EditorialAgent
         return [
             'title' => 'Editorial brief and website drafts',
             'summary' => $mode.' for the week of '.$today->startOfWeek()->format('j M Y').'. '
-                .'Review the brief against your offer and brand rules. If WordPress is connected, open Live actions to try the title or excerpt. No page or email has changed.',
+                .'Review the brief against your offer and brand rules. If WordPress is connected, open Live actions to try the title, excerpt or permitted landing page copy. No page or email has changed.',
             'metrics' => [
                 ['label' => 'Source topics', 'value' => (string) count($topics)],
                 ['label' => 'Contact path detected', 'value' => $hasContact ? 'Yes' : 'No'],
@@ -49,7 +49,7 @@ final class ContentMarketingManager extends EditorialAgent
                     'recommendation' => 'Use only if the target page actually answers this question.'],
                 ['title' => 'Page excerpt', 'detail' => $copy['excerpt'], 'draft_for' => 'excerpt', 'severity' => 'info',
                     'recommendation' => 'Check the preview and confirm that the theme displays this excerpt.'],
-                ['title' => 'Article opening', 'detail' => $copy['introduction'], 'severity' => 'info',
+                ['title' => 'Article opening', 'detail' => $copy['introduction'], 'draft_for' => 'landing_copy', 'severity' => 'info',
                     'recommendation' => 'Add a concrete example from the business and verify the details with the service owner.'],
                 ['title' => 'Editorial image brief', 'severity' => 'info', 'draft_for' => 'image',
                     'detail' => "Create a natural editorial photograph for an article about “{$topic}”. Show a detail customers would examine before deciding. Use soft daylight and a simple background. Leave room for a headline. Avoid text, logos and identifiable people.",

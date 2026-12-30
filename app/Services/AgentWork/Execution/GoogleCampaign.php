@@ -23,15 +23,18 @@ use Google\Protobuf\FieldMask;
 use RuntimeException;
 use Throwable;
 
-/** Only a status change on the single operator-bound, existing advertiser campaign. */
+/** All existing-campaign writes and reads use the same operator-bound advertiser checks. */
 final class GoogleCampaign implements ExecutionChannel
 {
     public const ALREADY_PAUSED = 1;
 
-    private const RPC = ['retrySettings' => ['retriesEnabled' => false, 'noRetriesRpcTimeoutMillis' => 12000]];
+    public const RPC = ['retrySettings' => ['retriesEnabled' => false, 'noRetriesRpcTimeoutMillis' => 12000]];
 
     public function prepare(Customer $business, array $binding, array $input): array
     {
+        if (in_array($input['status'] ?? null, ['BID', 'BUDGET'], true)) {
+            return (new GoogleAdjustment($this))->prepare($business, $binding, $input);
+        }
         [, $payload] = $this->preflight($business, $binding, $input);
         $state = $payload['snapshot'];
         $preview = [
@@ -43,6 +46,10 @@ final class GoogleCampaign implements ExecutionChannel
             'Campaign schedule' => ($state['start'] ?: 'Existing start').' to '.($state['end'] ?: 'No end date returned').' (account time)',
         ];
         if ($payload['input']['status'] === 'ENABLED') {
+            if (isset($state['bid'])) {
+                $preview['Ad group default bid'] = $state['group_name'].' (#'.$binding['ad_group_id'].') · '.$this->amount($state['currency'], $state['bid']);
+                $preview['Operator bid limit'] = $state['currency'].' '.$binding['bid_limit'].' for the default bid only. Keyword overrides and modifiers still apply.';
+            }
             $preview['Approved budget ceiling'] = $state['currency'].' '.$payload['input']['max_daily_budget'];
             $preview['Spend risk'] = 'Enabling can start paid delivery immediately. The ceiling checks the current average daily budget only. Google can spend more on an individual day. The budget and schedule stay unchanged.';
         } else {
@@ -54,6 +61,9 @@ final class GoogleCampaign implements ExecutionChannel
 
     public function execute(Customer $business, array $binding, array $payload, \Closure $beforeWrite): array
     {
+        if (in_array($payload['input']['status'] ?? null, ['BID', 'BUDGET'], true)) {
+            return (new GoogleAdjustment($this))->execute($business, $binding, $payload, $beforeWrite);
+        }
         [$client, $current] = $this->preflight($business, $binding, is_array($payload['input'] ?? null) ? $payload['input'] : []);
         if ($payload !== $current) {
             throw new ExecutionBlocked('The Google Ads campaign changed. Review a new preview.');
@@ -82,8 +92,12 @@ final class GoogleCampaign implements ExecutionChannel
             $response = $writer->mutateCampaigns($request, self::RPC);
             $results = $response->getResults();
             $state['status'] = $status;
+            $confirmed = $this->snapshot($client, $business, $binding);
+            if (isset($state['bid'])) {
+                $confirmed = GoogleAdjustment::withGroup($client, $binding, $confirmed);
+            }
             if ($response->hasPartialFailureError() || count($results) !== 1 || $results[0]->getResourceName() !== $resource
-                || $this->snapshot($client, $business, $binding) !== $state) {
+                || $confirmed !== $state) {
                 throw new RuntimeException;
             }
         } catch (Throwable) {
@@ -116,6 +130,27 @@ final class GoogleCampaign implements ExecutionChannel
             throw new ExecutionBlocked('A pause does not accept budget changes.');
         }
 
+        [$client, $state] = $this->read($business, $binding);
+        if ($status === 'ENABLED' && isset($binding['budget_limit'])) {
+            PaidLimits::check($state['micros'], $binding);
+            if (isset($binding['bid_limit'])) {
+                $state = GoogleAdjustment::withGroup($client, $binding, $state);
+                PaidLimits::check($state['micros'], $binding, $state['bid']);
+            }
+        }
+        if ($state['status'] === $status) {
+            throw new ExecutionBlocked('The campaign already has this status.', $status === 'PAUSED' ? self::ALREADY_PAUSED : 0);
+        }
+        if (isset($maximum) && $state['micros'] > $maximum) {
+            throw new ExecutionBlocked('The existing average daily budget exceeds the approved ceiling.');
+        }
+
+        return [$client, ['input' => $approved, 'snapshot' => $state]];
+    }
+
+    /** @return array{GoogleAdsClient, array} */
+    public function read(Customer $business, array $binding): array
+    {
         try {
             // Reuse the platform MCC client. The reporting OAuth grant is never consulted.
             $client = app(UpdateCampaignStatus::class, ['customer' => $business])->getClient();
@@ -128,28 +163,31 @@ final class GoogleCampaign implements ExecutionChannel
         } catch (Throwable) {
             throw new ExecutionBlocked('Could not verify the bound campaign in Google Ads.');
         }
-        if ($state['status'] === $status) {
-            throw new ExecutionBlocked('The campaign already has this status.', $status === 'PAUSED' ? self::ALREADY_PAUSED : 0);
-        }
-        if (isset($maximum) && $state['micros'] > $maximum) {
-            throw new ExecutionBlocked('The existing average daily budget exceeds the approved ceiling.');
-        }
 
-        return [$client, ['input' => $approved, 'snapshot' => $state]];
+        return [$client, $state];
     }
 
-    private function snapshot(GoogleAdsClient $client, Customer $business, array $binding): array
+    public static function account(GoogleAdsClient $client, Customer $business, array $binding): array
     {
         $account = $binding['customer_id'] ?? null;
-        $id = $binding['campaign_id'] ?? null;
         $currency = $binding['currency'] ?? null;
         $manager = (string) $client->getLoginCustomerId();
         if (! is_string($account) || ! preg_match('/^[1-9][0-9]{9}$/D', $account) || $account !== AgentTools::managedAccount($business)
-            || ! is_string($id) || ! preg_match('/^[1-9][0-9]{0,18}$/D', $id) || (string) (int) $id !== $id
             || ! is_string($currency) || ! preg_match('/^[A-Z]{3}$/D', $currency) || $currency !== $business->billingCurrency()
             || ! preg_match('/^[1-9][0-9]{9}$/D', $manager) || $manager === $account
             || ($business->google_ads_manager_customer_id && str_replace('-', '', $business->google_ads_manager_customer_id) !== $manager)) {
             throw new ExecutionBlocked('The campaign binding, advertiser currency or manager link is invalid.');
+        }
+
+        return [$account, $currency, $manager];
+    }
+
+    private function snapshot(GoogleAdsClient $client, Customer $business, array $binding): array
+    {
+        [$account, $currency, $manager] = self::account($client, $business, $binding);
+        $id = $binding['campaign_id'] ?? null;
+        if (! is_string($id) || ! preg_match('/^[1-9][0-9]{0,18}$/D', $id) || (string) (int) $id !== $id) {
+            throw new ExecutionBlocked('Invalid campaign.');
         }
         $resource = "customers/{$account}/campaigns/{$id}";
         // Never bypass legacy campaign-specific funding, launch and spend checks.
@@ -159,7 +197,7 @@ final class GoogleCampaign implements ExecutionChannel
 
         $rows = $client->getGoogleAdsServiceClient()->search(new SearchGoogleAdsRequest([
             'customer_id' => $account,
-            'query' => "SELECT customer.id, customer.manager, customer.status, customer.currency_code,
+            'query' => "SELECT customer.id, customer.manager, customer.status, customer.currency_code, customer.time_zone,
                 campaign.resource_name, campaign.name, campaign.status, campaign.experiment_type,
                 campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.campaign_budget,
                 campaign.start_date_time, campaign.end_date_time, campaign_budget.resource_name,
@@ -202,14 +240,12 @@ final class GoogleCampaign implements ExecutionChannel
             'resource' => $resource, 'campaign' => $id, 'name' => $campaign->getName(), 'status' => CampaignStatus::name($campaign->getStatus()),
             'channel' => AdvertisingChannelType::name($campaign->getAdvertisingChannelType()), 'bidding' => BiddingStrategyType::name($campaign->getBiddingStrategyType()),
             'start' => $campaign->getStartDateTime(), 'end' => $campaign->getEndDateTime(),
-            'budget' => $budget->getResourceName(), 'micros' => (int) $budget->getAmountMicros(), 'currency' => $currency,
+            'timezone' => $advertiser->getTimeZone(), 'budget' => $budget->getResourceName(), 'micros' => (int) $budget->getAmountMicros(), 'currency' => $currency,
         ];
     }
 
     private function amount(string $currency, int $micros): string
     {
-        $fraction = rtrim(str_pad((string) ($micros % 1000000), 6, '0', STR_PAD_LEFT), '0');
-
-        return $currency.' '.intdiv($micros, 1000000).'.'.str_pad($fraction, 2, '0');
+        return $currency.' '.PaidLimits::display($micros);
     }
 }

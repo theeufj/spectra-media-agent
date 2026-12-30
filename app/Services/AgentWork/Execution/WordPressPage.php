@@ -14,6 +14,16 @@ use Throwable;
 /** Only the operator can bind a host and page. An approval covers one exact published revision. */
 final class WordPressPage implements ExecutionChannel
 {
+    public const INPUT_RULES = [
+        'title' => 'sometimes|required|string|max:160',
+        'excerpt' => 'sometimes|required|string|max:500',
+        'landing_copy' => 'sometimes|required|string|max:1000',
+        'cta_label' => 'sometimes|required|string|max:80',
+        'cta_path' => 'sometimes|required|string|max:240',
+        'experiment_goal' => 'sometimes|required|string|max:240',
+        'restore_uuid' => 'sometimes|required|uuid',
+    ];
+
     private const LIMITS = ['title' => 160, 'excerpt' => 500];
 
     private const RESPONSE_LIMIT = 131072;
@@ -21,12 +31,23 @@ final class WordPressPage implements ExecutionChannel
     public function prepare(Customer $business, #[\SensitiveParameter] array $binding, array $input): array
     {
         $target = $this->target($business, $binding);
-        $changes = $this->changes($input);
-        $page = $this->read($target, $binding);
+        $landing = (bool) array_diff_key($input, self::LIMITS);
+        $changes = $landing ? WordPressLanding::validate($binding, $input) : $this->changes($input);
+        $page = $this->read($target, $binding, $landing);
         $preview = [
             'Published WordPress page' => '#'.$target['page_id'].' · '.$page['link'],
             'Last modified (UTC)' => $page['modified_gmt'],
         ];
+        if ($landing) {
+            $edit = WordPressLanding::plan($business, $target, $page, $changes);
+
+            return ['preview' => $preview + $edit['preview'], 'payload' => $target + [
+                // Only the new visible text is copy for the existing marketing plan checks.
+                'changes' => array_intersect_key($changes, ['landing_copy' => true, 'cta_label' => true]),
+                'experiment' => array_diff_key($changes, ['landing_copy' => true, 'cta_label' => true]),
+                'snapshot' => $this->snapshot($business, $target, $page, $changes),
+            ]];
+        }
         foreach ($changes as $name => $text) {
             $previous = $page[$name];
             if (! is_string($previous) || mb_strlen($previous) > 1000 || $this->hasMarkup($previous)) {
@@ -51,13 +72,22 @@ final class WordPressPage implements ExecutionChannel
         $target = $this->target($business, $binding);
         if (($payload['host'] ?? null) !== $target['host'] || ($payload['page_id'] ?? null) !== $target['page_id']
             || ! is_string($payload['snapshot'] ?? null) || ! is_array($payload['changes'] ?? null)
-            || array_diff(array_keys($payload), ['host', 'page_id', 'snapshot', 'changes'])) {
+            || ! is_array($payload['experiment'] ?? [])
+            || array_diff(array_keys($payload), ['host', 'page_id', 'snapshot', 'changes', 'experiment'])) {
             throw new ExecutionBlocked('The WordPress destination changed. Request a new preview.');
         }
-        $changes = $this->changes($payload['changes']);
-        $page = $this->read($target, $binding);
+        $landing = isset($payload['experiment']);
+        $changes = $landing
+            ? WordPressLanding::validate($binding, $payload['changes'] + $payload['experiment'])
+            : $this->changes($payload['changes']);
+        $page = $this->read($target, $binding, $landing);
         if (! hash_equals($this->snapshot($business, $target, $page, $changes), $payload['snapshot'])) {
             throw new ExecutionBlocked('The page or proposed edit changed after review. Request a new preview.');
+        }
+
+        if ($landing) {
+            $edit = WordPressLanding::plan($business, $target, $page, $changes);
+            $changes = ['content' => $edit['body']];
         }
 
         // WordPress may ignore conditional headers. Check the approved state above regardless.
@@ -70,8 +100,9 @@ final class WordPressPage implements ExecutionChannel
             if (! $response->ok() || $response->json('id') !== $target['page_id']) {
                 throw new RuntimeException;
             }
-            $actual = $this->read($target, $binding);
+            $actual = $this->read($target, $binding, $landing);
             if ($actual['link'] !== $page['link'] || $actual['modified_gmt'] < $page['modified_gmt']
+                || ($landing && $actual['content'] !== $changes['content'])
                 || $actual['title'] !== ($changes['title'] ?? $page['title'])
                 || $actual['excerpt'] !== ($changes['excerpt'] ?? $page['excerpt'])) {
                 throw new RuntimeException;
@@ -146,12 +177,12 @@ final class WordPressPage implements ExecutionChannel
         return hash('sha256', json_encode([$business->getKey(), $target, $page, $changes], JSON_THROW_ON_ERROR));
     }
 
-    private function read(array $target, #[\SensitiveParameter] array $binding): array
+    private function read(array $target, #[\SensitiveParameter] array $binding, bool $landing): array
     {
         try {
             $response = $this->client($target, $binding)->get($this->endpoint($target), [
                 'context' => 'edit',
-                '_fields' => 'id,type,status,password,link,modified_gmt,title.raw,excerpt.raw',
+                '_fields' => 'id,type,status,password,link,modified_gmt,title.raw,excerpt.raw'.($landing ? ',content.raw' : ''),
             ]);
             $page = $response->ok() ? $response->json() : null;
         } catch (Throwable) {
@@ -166,11 +197,13 @@ final class WordPressPage implements ExecutionChannel
             || ! $timestamp || $timestamp->format('Y-m-d\TH:i:s') !== $date
             || ! is_string($link) || strlen($link) > 1024 || ! $this->sameOrigin($link, $target['host'])
             || str_contains($link, '#') || ! in_array(parse_url($link, PHP_URL_QUERY), [null, 'page_id='.$target['page_id']], true)
+            || ($landing && ! is_string($page['content']['raw'] ?? null))
             || ! is_string($page['title']['raw'] ?? null) || (isset($page['excerpt']) && ! is_string($page['excerpt']['raw'] ?? null))) {
             throw new ExecutionBlocked('WordPress must return the selected public, unprotected page on the approved host with editable fields.');
         }
 
-        return ['link' => $link, 'modified_gmt' => $date, 'title' => $page['title']['raw'], 'excerpt' => $page['excerpt']['raw'] ?? null];
+        return ['link' => $link, 'modified_gmt' => $date, 'title' => $page['title']['raw'], 'excerpt' => $page['excerpt']['raw'] ?? null]
+            + ($landing ? ['content' => $page['content']['raw']] : []);
     }
 
     private function endpoint(array $target): string

@@ -31,7 +31,7 @@ final class SharedToolRead
                 $key, 300, fn () => Crypt::encrypt($read()),
             )));
         } catch (LockTimeoutException) {
-            throw new WorkUnavailable('import_busy', 'Another agent is still importing this source. Refresh in a few minutes.');
+            throw new WorkUnavailable('import_busy', 'Another agent is still importing this source. Refresh in a few minutes.', temporaryRead: true);
         }
     }
 }

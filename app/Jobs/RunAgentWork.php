@@ -73,7 +73,7 @@ final class RunAgentWork implements ShouldQueue
                 return $report;
             });
         } catch (WorkUnavailable $e) {
-            $work->fail($item, new AgentIssue($e->issueCode, $e->getMessage()));
+            $work->fail($item, new AgentIssue($e->issueCode, $e->getMessage()), $e->temporaryRead);
         } catch (Throwable $e) {
             $work->fail($item, $item->action === 'publish_tag'
                 ? new AgentIssue('gtm_unverified', 'The outcome of this change is unknown. Review the live container before any further action.')

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property array $content
+ * @property array|null $engagement
  * @property \Carbon\CarbonImmutable|null $publish_at
  * @property-read MarketingExecution|null $execution
  */
@@ -22,7 +23,7 @@ final class ContentPost extends Model
 
     protected function casts(): array
     {
-        return ['content' => 'encrypted:array', 'publish_at' => 'immutable_datetime'];
+        return ['content' => 'encrypted:array', 'engagement' => 'encrypted:array', 'publish_at' => 'immutable_datetime'];
     }
 
     /** @return HasOne<MarketingExecution, $this> */
