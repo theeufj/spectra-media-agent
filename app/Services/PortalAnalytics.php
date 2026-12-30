@@ -10,6 +10,37 @@ final class PortalAnalytics
 {
     private const MILESTONES = ['invitation_accepted', 'business_setup_complete', 'source_connected'];
 
+    private const GUEST_PAGES = [
+        'landing' => ['/', 'Agents/Discover'],
+        'privacy' => ['/privacy-policy', 'Legal/Privacy'],
+        'terms' => ['/terms-of-service', 'Legal/Terms'],
+    ];
+
+    /** Only a clean, signed-out document can offer session replay. Consent is checked separately in the browser. */
+    public static function clarityProjectId(Request $request, array $page): ?string
+    {
+        $id = config('services.portal_analytics.clarity_project_id');
+        if (! is_string($id) || ! preg_match('/^[a-z0-9]{6,32}$/D', $id)
+            || ! app()->environment('production') || config('agent_work.legacy')
+            || $request->getSchemeAndHttpHost() !== 'https://sitetospend.com'
+            || $request->getRealMethod() !== 'GET' || $request->hasHeader('X-Inertia') || $request->ajax()
+            || $request->user() !== null) {
+            return null;
+        }
+
+        // Match the raw URI too, so a query string (even a token on a legal page)
+        // and any unexpected component or user-specific message fail closed.
+        $expected = self::GUEST_PAGES[$request->route()?->getName()] ?? null;
+        $props = $page['props'] ?? [];
+        if ($expected !== [$request->getRequestUri(), $page['component'] ?? null]
+            || isset($props['auth']['user']) || ! empty((array) ($props['errors'] ?? []))
+            || array_filter($props['flash'] ?? [], static fn ($value) => $value !== null)) {
+            return null;
+        }
+
+        return $id;
+    }
+
     public static function measurementId(Request $request): ?string
     {
         $id = config('services.portal_analytics.measurement_id');
