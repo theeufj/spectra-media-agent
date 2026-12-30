@@ -5,6 +5,7 @@ namespace App\Services\AgentWork;
 use App\Models\AgentHire;
 use App\Models\AgentToolGrant;
 use App\Models\Customer;
+use App\Services\Learn\HubSearchAccess;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -15,6 +16,8 @@ final class GoogleToolReader
     private const GTM = 'https://tagmanager.googleapis.com/tagmanager/v2';
 
     private const SITES = 'https://www.googleapis.com/webmasters/v3/sites';
+
+    private const HUB_PAGE = '^https://sitetospend\.com/learn/(faqs|glossary|how-to|use-cases)/[a-z0-9]+(-[a-z0-9]+)*$';
 
     private const SCOPES = [
         'ga4' => GoogleReportingAccess::SCOPES['ga4'],
@@ -205,6 +208,150 @@ final class GoogleToolReader
             'ctr_percent' => round(100 * $row['ctr'], 2), 'average_position' => round($row['position'], 2)];
     }
 
+    private function requireHubAccess(AgentToolGrant $grant): void
+    {
+        if (! app(HubSearchAccess::class)->allows($grant)) {
+            throw new WorkUnavailable('hub_access', 'Check the Knowledge Hub reporting connection.');
+        }
+    }
+
+    /** The Knowledge Hub monitor supplies its approved publication list. Never accept hosts, queries or customer pages. */
+    private function hubPages(AgentToolGrant $grant, array $urls, int $limit = 1000): array
+    {
+        $this->requireHubAccess($grant);
+        if (! $urls || count($urls) > $limit) {
+            throw new WorkUnavailable('hub_access', 'Check the Knowledge Hub reporting connection.');
+        }
+
+        $pages = [];
+        foreach ($urls as $url) {
+            if (! is_string($url) || strlen($url) > 256 || ! preg_match('~'.self::HUB_PAGE.'~D', $url) || isset($pages[$url])) {
+                throw new WorkUnavailable('hub_access', 'Check the Knowledge Hub article addresses.');
+            }
+            $pages[$url] = substr($url, strlen(HubSearchAccess::SITE));
+        }
+
+        return $pages;
+    }
+
+    /** @return array<string, array{clicks:int,impressions:int,position:float|null}> */
+    public function hubSearch(AgentToolGrant $grant, string $start, string $end, array $urls): array
+    {
+        $pages = $this->hubPages($grant, $urls);
+        $data = $this->read($grant, 'search_console', [
+            'startDate' => $start, 'endDate' => $end, 'type' => 'web', 'dataState' => 'final',
+            'dimensions' => ['page'], 'aggregationType' => 'byPage', 'rowLimit' => 2500,
+            'dimensionFilterGroups' => [['filters' => [[
+                'dimension' => 'page', 'operator' => 'includingRegex', 'expression' => self::HUB_PAGE,
+            ]]]],
+        ], hub: true);
+        $invalid = new WorkUnavailable('hub_search', 'Search Console returned incomplete article metrics.');
+        $rows = $data['rows'] ?? [];
+        if (! is_array($rows) || ! array_is_list($rows) || count($rows) >= 2500 || ($data['responseAggregationType'] ?? 'byPage') !== 'byPage'
+            || (! isset($data['rows']) && ! isset($data['responseAggregationType']))) {
+            throw $invalid;
+        }
+
+        $totals = [];
+        foreach ($rows as $row) {
+            $url = $row['keys'][0] ?? null;
+            if (! is_string($url) || ($row['keys'] ?? null) !== [$url] || isset($totals[$url])) {
+                throw $invalid;
+            }
+            if (! isset($pages[$url])) {
+                continue;
+            }
+            $clicks = $row['clicks'] ?? null;
+            $impressions = $row['impressions'] ?? null;
+            $position = $row['position'] ?? null;
+            if (! is_numeric($clicks) || $clicks < 0 || (int) $clicks != $clicks
+                || ! is_numeric($impressions) || $impressions < 0 || (int) $impressions != $impressions
+                || ($position !== null && (! is_numeric($position) || ! is_finite((float) $position) || $position < 0))) {
+                throw $invalid;
+            }
+            $totals[$url] = ['clicks' => (int) $clicks, 'impressions' => (int) $impressions,
+                'position' => $impressions > 0 && $position > 0 ? (float) $position : null];
+        }
+
+        return $totals;
+    }
+
+    /**
+     * Organic sessions by first page, without query strings or visitor identifiers.
+     *
+     * @return array<string,int>
+     */
+    public function hubOrganic(AgentToolGrant $grant, string $start, string $end, array $urls): array
+    {
+        $pages = $this->hubPages($grant, $urls);
+        $data = $this->read($grant, 'ga4', [
+            'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+            'dimensions' => [['name' => 'landingPage']], 'metrics' => [['name' => 'sessions']], 'limit' => count($pages),
+            'dimensionFilter' => ['andGroup' => ['expressions' => [
+                ['filter' => ['fieldName' => 'hostName', 'stringFilter' => ['matchType' => 'EXACT', 'value' => 'sitetospend.com']]],
+                ['filter' => ['fieldName' => 'sessionDefaultChannelGroup', 'stringFilter' => ['matchType' => 'EXACT', 'value' => 'Organic Search']]],
+                ['filter' => ['fieldName' => 'landingPage', 'inListFilter' => ['values' => array_values($pages), 'caseSensitive' => true]]],
+            ]]],
+        ], hub: true);
+        $invalid = new WorkUnavailable('hub_organic', 'Google Analytics returned incomplete organic landing data.');
+        $rows = $data['rows'] ?? [];
+        if (! is_array($rows) || ! array_is_list($rows) || ($data['rowCount'] ?? count($rows)) !== count($rows) || count($rows) > count($pages)
+            || ! is_array($data['dimensionHeaders'] ?? null) || array_column($data['dimensionHeaders'], 'name') !== ['landingPage']
+            || ! is_array($data['metricHeaders'] ?? null) || array_column($data['metricHeaders'], 'name') !== ['sessions']
+            || ! empty($data['metadata']['samplingMetadatas']) || ! empty($data['metadata']['subjectToThresholding'])
+            || ! empty($data['metadata']['dataLossFromOtherRow'])) {
+            throw $invalid;
+        }
+
+        $totals = [];
+        foreach ($rows as $row) {
+            $path = $row['dimensionValues'][0]['value'] ?? null;
+            $sessions = $row['metricValues'][0]['value'] ?? null;
+            if (! is_string($path) || ! isset($pages[HubSearchAccess::SITE.$path]) || isset($totals[HubSearchAccess::SITE.$path])
+                || ! is_string($sessions) || ! preg_match('/^\d{1,15}$/D', $sessions)) {
+                throw $invalid;
+            }
+            $totals[HubSearchAccess::SITE.$path] = (int) $sessions;
+        }
+
+        return $totals;
+    }
+
+    /** @return array<string, array{indexing:string,reason:?string,crawled:?string}> */
+    public function hubInspections(AgentToolGrant $grant, array $urls): array
+    {
+        $pages = $this->hubPages($grant, $urls, 8);
+        $token = $this->access($grant, 'search_console', 5);
+        $this->requireHubAccess($grant);
+        $results = [];
+        foreach (array_keys($pages) as $url) {
+            try {
+                $response = $this->request($token, 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
+                    'siteUrl' => $grant->resource_id, 'inspectionUrl' => $url, 'languageCode' => 'en-US',
+                ], 5);
+                $status = $response['inspectionResult']['indexStatusResult'] ?? null;
+                $reason = $status['coverageState'] ?? null;
+                $crawl = $status['lastCrawlTime'] ?? null;
+                $results[$url] = [
+                    'indexing' => match ($status['verdict'] ?? null) {
+                        'PASS' => 'indexed',
+                        'FAIL', 'NEUTRAL' => 'excluded',
+                        default => is_array($status) ? 'unknown' : 'error',
+                    },
+                    'reason' => is_string($reason) && preg_match('/^[\pL\pN ,.–:()’\x27"\-]{1,160}$/uD', $reason) ? $reason : null,
+                    'crawled' => is_string($crawl) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/D', $crawl) ? $crawl : null,
+                ];
+            } catch (WorkUnavailable) {
+                $results[$url] = ['indexing' => 'error', 'reason' => null, 'crawled' => null];
+            }
+            // Revocation invalidates the entire chunk, including earlier responses.
+            $this->requireCurrent($grant, 'search_console');
+            $this->requireHubAccess($grant);
+        }
+
+        return $results;
+    }
+
     public function gtm(AgentToolGrant $grant): array
     {
         $result = $this->read($grant, 'gtm');
@@ -266,10 +413,13 @@ final class GoogleToolReader
         return $access;
     }
 
-    private function read(AgentToolGrant $grant, string $tool, array $parameters = []): array
+    private function read(AgentToolGrant $grant, string $tool, array $parameters = [], bool $hub = false): array
     {
         $funnel = $tool === 'ga4' && isset($parameters['funnel']);
         $access = $this->access($grant, $tool, $funnel ? 4 : 7);
+        if ($hub) {
+            $this->requireHubAccess($grant);
+        }
         $resource = $grant->resource_id;
         $url = match ($tool) {
             'ga4' => $funnel
@@ -281,6 +431,9 @@ final class GoogleToolReader
         };
         $data = $this->request($access, $url, $tool === 'gtm' ? null : $parameters, $funnel ? 5 : 7);
         $this->requireCurrent($grant, $tool);
+        if ($hub) {
+            $this->requireHubAccess($grant);
+        }
 
         return $data;
     }

@@ -98,3 +98,17 @@ npm test -- agentAssignment agentOnboarding
 node --test infrastructure/crawler/agent.test.cjs
 (cd infrastructure/crawler && python3 -m unittest test_proxy)
 ```
+
+## Daily monitoring of SiteToSpend’s own Knowledge Hub
+
+The portal operator can enable article reporting for one active, automatically authorised SEO Auditor. The same verified workspace owner must be a full SiteToSpend admin and share both the Search Console domain property for sitetospend.com and a matching GA4 property with this hire. Confirm the owner's approval for daily article metrics and run the following once in the deployed environment.
+
+```sh
+php artisan learn:monitor <hire-uuid> <owner-email> properties/<number> --confirm
+```
+
+This queues the first check. The scheduler starts a new snapshot at 07:00 Australia/Sydney. A half-hourly check resumes missed work, and the default worker inspects up to eight URLs per job. Completed snapshots are idempotent for that day. The monitor retries failed checks once. Inspect the “Knowledge Hub SEO Auditor” log entries and the failed jobs list if checks stall. No Google write scope is involved. Submit the sitemap separately as a Search Console owner.
+
+Open **Knowledge Hub → Search performance → View article results** in the admin editor. The roster comes from live articles each day. The index result is Google's most recent known state. A page can pass the HTML audit before Google discovers it. The performance window spans seven calendar days ending three days before the snapshot, using each provider's own reporting dates. A dash means a missing measurement. Position is the impression-weighted average of reported page positions. Organic sessions count GA4 Organic Search landings on the public article paths. Article paths and recognised search origins require the updated visitor opt-in. Older generic visits cannot be reassigned. Weekly comparisons need a snapshot from seven days earlier. The assigned SEO Auditor includes dated totals in its ordinary reports.
+
+Pausing the hire or removing automatic audit permission stops further collection. Disconnecting or replacing either grant clears this opt-in and its encrypted snapshots. Confirm the new grants and re-enable monitoring after a reconnect. During normal operation snapshots older than 90 days are pruned when a new snapshot starts.

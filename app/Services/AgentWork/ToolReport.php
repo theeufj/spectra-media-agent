@@ -357,6 +357,10 @@ final class ToolReport
             $report['summary'] .= ' Website mismatch. Excluded '.implode(' and ', $excluded).' from this report.';
         }
 
+        if ($role instanceof SeoAuditor && ! $excluded) {
+            $report = $role->withHubPerformance($hire, $report);
+        }
+
         // These reports can be built entirely from aggregate tool data, without
         // calling the CSV role. Compare goals only after all metrics are present.
         if (in_array($hire->role, ['reporting_analyst', 'conversion_manager', 'paid_media_manager'], true)) {

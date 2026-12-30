@@ -3,6 +3,7 @@ import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import AgentLayout from '@/Layouts/AgentLayout';
 import { FIELD, Field, SUBMIT } from '@/Components/Forms';
 import FormErrorSummary from '@/Components/FormErrorSummary';
+import KnowledgeSearchMonitor from './KnowledgeSearchMonitor';
 
 const panel = 'min-w-0 space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6';
 const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -298,7 +299,7 @@ function ArticleEditor({ entry, sections, topics, errors }) {
     </div>;
 }
 
-export default function KnowledgeEditor({ entries, selected, sections, topics }) {
+export default function KnowledgeEditor({ entries, selected, sections, topics, monitor }) {
     const { flash, errors } = usePage().props;
     const error = flash?.error || (flash?.type === 'error' && flash.message);
     const message = flash?.success || flash?.message;
@@ -311,6 +312,7 @@ export default function KnowledgeEditor({ entries, selected, sections, topics })
         </div>
         {error ? <p role="alert" className="mb-4 text-red-800">{typeof error === 'string' ? error : 'We could not complete this request. Refresh and check the saved version.'}</p>
             : typeof message === 'string' && <p role="status" className="mb-4 text-emerald-800">{message}</p>}
+        {monitor && <KnowledgeSearchMonitor monitor={monitor} />}
         <div className="grid items-start gap-6 text-sm leading-6 [overflow-wrap:anywhere] lg:grid-cols-[18rem_minmax(0,1fr)]">
             <Library entries={entries} selected={selected} sections={sections} topics={topics} />
             {selected

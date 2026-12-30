@@ -7,6 +7,7 @@ use App\Console\Commands\BindAgentGtm;
 use App\Console\Commands\BindAgentSearchConsole;
 use App\Console\Commands\BindMarketingDestination;
 use App\Console\Commands\CheckAgentDelivery;
+use App\Console\Commands\EnableHubSearch;
 use App\Console\Commands\ReconcileMarketingAction;
 use App\Console\Commands\SyncAgentHubSpot;
 use App\Console\Commands\SyncAgentPerformance;
@@ -26,6 +27,7 @@ final class Kernel extends ConsoleKernel
                 BindAgentSearchConsole::class,
                 BindMarketingDestination::class,
                 CheckAgentDelivery::class,
+                EnableHubSearch::class,
                 ReconcileMarketingAction::class,
                 SyncAgentHubSpot::class,
                 SyncAgentPerformance::class,

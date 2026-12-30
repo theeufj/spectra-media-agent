@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\LearnArticle;
 use App\Services\AgentWork\WorkUnavailable;
 use App\Services\Learn\HubEditorial;
+use App\Services\Learn\HubSearchMonitor;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +45,7 @@ final class LearnEditorController extends Controller
 
         return Inertia::render('Agents/KnowledgeEditor', [
             'sections' => LearnArticle::SECTIONS, 'topics' => LearnArticle::TOPICS,
+            'monitor' => fn () => app(HubSearchMonitor::class)->latest(),
             'entries' => $entries->map($this->summary(...)), 'selected' => $selected,
         ]);
     }

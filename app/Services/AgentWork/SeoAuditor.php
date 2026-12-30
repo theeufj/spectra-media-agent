@@ -10,6 +10,7 @@ use App\Services\AgentWork\Pages\LastReport;
 use App\Services\AgentWork\Pages\MonitorSettings;
 use App\Services\AgentWork\Pages\PublicPage;
 use App\Services\AgentWork\Pages\SeoIndexability;
+use App\Services\Learn\HubSearchMonitor;
 use App\Services\SEO\SeoAuditService;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -93,6 +94,44 @@ final class SeoAuditor implements RunnableAgent
 
         return empty($hire->settings['invited']) ? $report
             : app(ReportKnowledge::class)->apply($hire, $report, ['own' => $assessment['headings_text'] ?? []]);
+    }
+
+    /** Include only a dated summary in the assigned SEO Auditor's usual work report. */
+    public function withHubPerformance(AgentHire $hire, array $report): array
+    {
+        $snapshot = app(HubSearchMonitor::class)->latest($hire);
+        if (! $snapshot || ! $snapshot['total']) {
+            return $report;
+        }
+        $rows = collect($snapshot['rows']);
+        $indexed = $rows->where('indexing', 'indexed')->count();
+        $excluded = $rows->where('indexing', 'excluded')->count();
+        $lost = $rows->where('previous.indexing', 'indexed')->where('indexing', 'excluded')->count();
+        $missing = $rows->count() - $indexed - $excluded;
+        $positions = $rows->whereNotNull('position');
+        $weight = $positions->sum('impressions');
+        $metrics = ['Indexed articles' => $indexed + $excluded > 0 ? $indexed.' of '.$rows->count() : null, 'Unconfirmed articles' => $missing,
+            'Average position' => $weight ? round($positions->sum(fn ($row) => $row['impressions'] * $row['position']) / $weight, 2) : null];
+        foreach (['impressions' => 'Impressions', 'clicks' => 'Google clicks', 'sessions' => 'Organic landing sessions'] as $key => $label) {
+            $measured = $rows->whereNotNull($key);
+            $metrics[$label] = $measured->isEmpty() ? null : $measured->sum($key);
+        }
+        foreach ($metrics as $label => $value) {
+            $report['metrics'][] = ['label' => 'Knowledge Hub · '.$label, 'value' => $value === null ? 'No data' : (string) $value];
+        }
+        $date = substr($snapshot['checked_at'], 0, 10);
+        $report['summary'] .= " Knowledge Hub indexing checked on {$date} UTC. Search Console and GA4 article figures cover {$snapshot['start']} to {$snapshot['end']} and include reported pages only.";
+        $incomplete = $snapshot['status'] !== 'complete' || $missing;
+        if ($incomplete || $excluded) {
+            $report['findings'][] = ['title' => 'Knowledge Hub index coverage', 'severity' => 'warning',
+                'detail' => ($indexed + $excluded > 0 ? "{$excluded} articles outside the index, {$missing} unconfirmed." : "Indexing remains unconfirmed for all {$missing} articles.")
+                    .($lost ? " Google previously indexed {$lost} of the excluded articles last week." : ''),
+                'recommendation' => $incomplete
+                    ? 'Review incomplete checks in the Knowledge Hub before comparing performance.'
+                    : 'Check the inspection reasons in the Knowledge Hub. Prioritise pages that lost indexing. Allow recently submitted pages time for discovery.'];
+        }
+
+        return $report;
     }
 
     private function business(AgentHire $hire): Customer

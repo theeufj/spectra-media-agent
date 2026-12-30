@@ -31,6 +31,8 @@ if (! function_exists('notifyAdminOnFailure')) {
 // and interrupted site checks. No external requests run in the scheduler.
 Schedule::job(new DispatchAgentWork)->everyFiveMinutes()->withoutOverlapping();
 Schedule::job(new \App\Jobs\Scheduled\MaintainKnowledgeHub)->dailyAt('03:30')->withoutOverlapping();
+// Start the daily 7am Sydney snapshot or recover a missed delivery. Completed days are a no-op.
+Schedule::job(new \App\Jobs\Scheduled\MonitorHubSearch)->everyThirtyMinutes()->withoutOverlapping();
 Schedule::job(new \App\Jobs\Scheduled\DispatchScheduledPosts)->everyMinute()->withoutOverlapping();
 
 // Maintenance runs separately from the five-minute agent dispatch.
