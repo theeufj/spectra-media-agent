@@ -3,7 +3,12 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="csrf-token" content="{{ csrf_token() }}">
+        @if($clarityId = \App\Services\PortalAnalytics::clarityProjectId(request(), $page))
+            {{-- Public guest documents have no forms. Keep the CSRF token out of the replay DOM. --}}
+            <script>window.portalClarityId = @json($clarityId);</script>
+        @else
+            <meta name="csrf-token" content="{{ csrf_token() }}">
+        @endif
 
         <!-- Favicons -->
         <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">

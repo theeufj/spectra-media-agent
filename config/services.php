@@ -16,6 +16,7 @@ return [
 
     'portal_analytics' => [
         'measurement_id' => env('PORTAL_GA4_MEASUREMENT_ID'),
+        'clarity_project_id' => env('PORTAL_CLARITY_PROJECT_ID'),
     ],
 
     'postmark' => [

@@ -5,6 +5,7 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
 import PortalAnalytics from './Components/PortalAnalytics';
+import { isolatePublicDocument } from './utils/portalClarity';
 import ErrorBoundary from './Components/ErrorBoundary';
 import { ToastProvider } from './Components/Toast';
 
@@ -28,13 +29,14 @@ createInertiaApp({
     title: (title) => /sitetospend/i.test(title) ? title : title + ' · SiteToSpend',
     resolve: (name) => resolvePageComponent('./Pages/' + name + '.jsx', pages),
     setup({ el, App, props }) {
+        isolatePublicDocument(el, props.initialPage, router);
         const root = createRoot(el);
 
         root.render(
             <ErrorBoundary>
                 <ToastProvider>
                     <App {...props} />
-                    {window.portalTag && <PortalAnalytics initialPage={props.initialPage} />}
+                    {(window.portalTag || window.portalClarityId) && <PortalAnalytics initialPage={props.initialPage} />}
                 </ToastProvider>
             </ErrorBoundary>
         );

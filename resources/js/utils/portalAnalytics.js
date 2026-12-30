@@ -1,5 +1,5 @@
 // Product analytics only. Never pass a URL, user, business, report or form field to the tag.
-const publicPages = new Map([
+export const publicPages = new Map([
     ['Agents/Discover', ['/', 'SiteToSpend']],
     ['Legal/Privacy', ['/privacy-policy', 'Privacy policy']],
     ['Legal/Terms', ['/terms-of-service', 'Terms of service']],
@@ -14,12 +14,12 @@ let frame;
 let queue = [];
 let emit;
 
-export function preference() {
+export function preference(name = 'sts_analytics') {
     try {
         if (navigator.globalPrivacyControl === true) return false;
-        const cookie = document.cookie.split('; ').find(value => value.startsWith('sts_analytics='));
-        if (cookie === 'sts_analytics=v1.yes') return true;
-        if (cookie === 'sts_analytics=v1.no') return false;
+        const cookie = document.cookie.split('; ').find(value => value.startsWith(name + '='));
+        if (cookie === name + '=v1.yes') return true;
+        if (cookie === name + '=v1.no') return false;
     } catch { /* Blocked cookies mean no collection. */ }
     return null;
 }
@@ -44,12 +44,16 @@ function stop() {
     } catch { /* Storage is unavailable. */ }
 }
 
-export function chooseAnalytics(allowed) {
+export function savePreference(name, allowed) {
     try {
-        document.cookie = 'sts_analytics=v1.' + (allowed ? 'yes' : 'no')
+        document.cookie = name + '=v1.' + (allowed ? 'yes' : 'no')
             + '; Path=/; Max-Age=' + lifetime + '; Secure; SameSite=Lax';
     } catch { /* Read back the actual choice before enabling the tag. */ }
-    const choice = preference();
+    return preference(name);
+}
+
+export function chooseAnalytics(allowed) {
+    const choice = savePreference('sts_analytics', allowed);
     if (!allowed || !choice) stop();
     else if (current) visit(current, false);
     return choice;
