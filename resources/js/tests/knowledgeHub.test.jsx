@@ -51,7 +51,10 @@ const service = {
 };
 const index = {
     ...common, section: null, topic: null, query: '', items: [card, guide],
-    pagination: { page: 1, last: 3, total: 46, prev: null, next: '/learn?page=2' },
+    pagination: {
+        page: 1, last: 14, total: 163, prev: null, next: '/learn?page=2',
+        pages: Array.from({ length: 14 }, (_, i) => ({ number: i + 1, url: i ? `/learn?page=${i + 1}` : '/learn' })),
+    },
 };
 
 describe('Public knowledge hub', () => {
@@ -66,6 +69,34 @@ describe('Public knowledge hub', () => {
         expect(screen.getByText(card.summary)).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Next' })).toHaveAttribute('href', index.pagination.next);
         expect(screen.queryByRole('link', { name: 'Previous' })).toBeNull();
+    });
+
+    it('links every results page directly from the hub, including the last page', () => {
+        render(<Index {...index} />);
+        const nav = screen.getByRole('navigation', { name: 'Article pages' });
+        const pages = within(nav);
+        expect(pages.getAllByRole('listitem')).toHaveLength(14);
+        expect(nav.querySelector('[aria-current="page"]')).toHaveTextContent('Page 1 of 14');
+        expect(pages.queryByRole('link', { name: 'Page 1' })).toBeNull();
+        for (let number = 2; number <= 14; number++) {
+            expect(pages.getByRole('link', { name: `Page ${number}` })).toHaveAttribute('href', `/learn?page=${number}`);
+        }
+        expect(pages.getByRole('link', { name: 'Next' })).toHaveAttribute('rel', 'next');
+    });
+
+    it('uses filtered links and the clean first-page URL when navigating back', () => {
+        const first = '/learn/faqs?q=ads%20%26%20AI&topic=agents';
+        const second = `${first}&page=2`;
+        render(<Index {...index} section="faqs" query="ads & AI" topic="agents"
+            pagination={{ page: 3, last: 3, total: 26, prev: second, next: null,
+                pages: [{ number: 1, url: first }, { number: 2, url: second }, { number: 3, url: `${first}&page=3` }] }} />);
+        const nav = screen.getByRole('navigation', { name: 'Article pages' });
+        const pages = within(nav);
+        expect(pages.getByRole('link', { name: 'Page 1' })).toHaveAttribute('href', first);
+        expect(pages.getByRole('link', { name: 'Page 2' })).toHaveAttribute('href', second);
+        expect(pages.getByRole('link', { name: 'Previous' })).toHaveAttribute('rel', 'prev');
+        expect(pages.queryByRole('link', { name: 'Next' })).toBeNull();
+        expect(nav.querySelector('[aria-current="page"]')).toHaveTextContent('Page 3 of 3');
     });
 
     it.each([null, 'faqs'])('links directly to the published service categories from %s', section => {
@@ -83,12 +114,23 @@ describe('Public knowledge hub', () => {
         render(<Index {...index} section={serviceSection.key} sections={[...common.sections, serviceSection]}
             items={[service]} pagination={{ page: 1, last: 1, total: 1 }} />);
         expect(screen.getByRole('heading', { name: '1 service category · 3 questions' })).toBeInTheDocument();
+        expect(screen.queryByRole('navigation', { name: 'Article pages' })).toBeNull();
         expect(screen.queryByText('Browse FAQs by service')).toBeNull();
         expect(screen.getByRole('link', { name: service.title })).toHaveAttribute('href', service.url);
         expect(screen.getByText('3 questions')).toBeInTheDocument();
         fireEvent.change(screen.getByRole('searchbox', { name: 'Search Service FAQs' }), { target: { value: 'owners' } });
         fireEvent.submit(screen.getByRole('search'));
         expect(get).toHaveBeenCalledWith(serviceSection.url, { q: 'owners' });
+    });
+
+    it('links to neighbouring articles and the service category separately from the reading cards', () => {
+        const view = render(<Show {...common} article={guide} explore={[card, service]} related={[]} />);
+        const links = within(screen.getByRole('navigation', { name: 'More on this subject' }));
+        expect(links.getByRole('link', { name: card.title })).toHaveAttribute('href', card.url);
+        expect(links.getByRole('link', { name: service.title })).toHaveAttribute('href', service.url);
+        view.rerender(<Show {...common} article={guide} explore={[]} related={[card]} />);
+        expect(screen.queryByRole('navigation', { name: 'More on this subject' })).toBeNull();
+        expect(screen.getByRole('link', { name: card.title })).toHaveAttribute('href', card.url);
     });
 
     it('links each service question to its visible answer on mobile and desktop', () => {

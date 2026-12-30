@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\LearnArticle;
 use App\Services\Learn\HubEditorial;
+use App\Services\Learn\KnowledgeHub;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -180,6 +181,9 @@ class KnowledgeHubTest extends TestCase
         $dom = $this->html($page);
         $this->assertSame(self::ORIGIN.'/learn/faqs?page=2', $dom->evaluate('string(//head/link[@rel="canonical"]/@href)'));
         $this->assertSame('/learn/faqs?page=3', $dom->evaluate('string(//body//a[@rel="next"]/@href)'));
+        $this->assertSame('/learn/faqs', $dom->evaluate('string(//body//a[@rel="prev"]/@href)'));
+        $this->assertSame('2', $dom->evaluate('string(//nav//*[@aria-current="page"])'));
+        $this->assertSame('/learn/faqs?page=9', $dom->evaluate('string(//nav//a[@aria-label="Page 9"]/@href)'));
         $this->assertStringNotContainsString('noindex', $dom->evaluate('string(//head/meta[@name="robots"]/@content)'));
 
         $filtered = $this->get('/learn?topic=agents&q=%20AI%20%20aGeNtS%20')->assertOk()
@@ -191,6 +195,59 @@ class KnowledgeHubTest extends TestCase
             ->where('pagination.page', 2)->where('query', 'AI aGeNtS')->where('topic', 'agents'));
         $this->assertSame(['agents'], array_unique(array_column($more->inertiaProps('items'), 'topic')));
         $this->assertEmpty(array_intersect(array_column($filtered->inertiaProps('items'), 'url'), array_column($more->inertiaProps('items'), 'url')));
+        $first = $more->inertiaProps('pagination.pages.0.url');
+        $this->assertSame('/learn?q=AI%20aGeNtS&topic=agents', $first);
+        $this->assertSame($first, $this->html($more)->evaluate('string(//nav//a[@aria-label="Page 1"]/@href)'));
+        $this->assertSame($next, $filtered->inertiaProps('pagination.pages.1.url'));
+        $this->assertSame(0, $this->html($this->get('/learn/use-cases'))->query('//nav[@aria-label="Article pages"]')->length);
+    }
+
+    public function test_all_launch_articles_receive_links_from_another_live_article(): void
+    {
+        $hub = app(KnowledgeHub::class);
+        $catalogue = $hub->catalogue();
+        $incoming = [];
+        foreach ($catalogue as $entry) {
+            $links = [...$hub->related($catalogue, $entry), ...$hub->explore($catalogue, $entry)];
+            $urls = array_column($links, 'url');
+            $this->assertNotContains($entry->path(), $urls);
+            $this->assertSame(array_unique($urls), $urls);
+            foreach ($urls as $url) {
+                $incoming[$url] = true;
+            }
+        }
+        $this->assertEqualsCanonicalizing($catalogue->map->path()->all(), array_keys($incoming));
+    }
+
+    public function test_context_links_use_published_titles_and_skip_unavailable_neighbours_and_service_categories(): void
+    {
+        $faq = LearnArticle::where('section', 'faqs')->where('slug', 'daily-ad-spend')->sole();
+        $next = LearnArticle::where('slug', 'automatic-campaign-pause')->sole();
+        $next->update(['draft' => [...$next->published, 'title' => 'Confidential revision']]);
+        $service = LearnArticle::where('section', 'service-faqs')->where('slug', 'paid-advertising')->sole();
+        $page = $this->get($faq->path())->assertOk()->assertDontSee('Confidential revision');
+        $links = $this->html($page)->query('//nav[@aria-label="More on this subject"]/a');
+        $this->assertSame(array_column($page->inertiaProps('explore'), 'url'),
+            array_map(fn ($node) => $node->getAttribute('href'), iterator_to_array($links)));
+        $this->assertSame(['/learn/faqs/new-search-campaign', $next->path(), $service->path()],
+            array_column($page->inertiaProps('explore'), 'url'));
+        $this->assertSame($next->published['title'], $page->inertiaProps('explore.1.title'));
+
+        $next->forceFill(['published_at' => now()->addDay()])->save();
+        $service->forceFill(['published' => null])->save();
+        $this->get($faq->path())->assertOk()->assertDontSee($next->path())->assertDontSee($service->path())
+            ->assertInertia(fn (Assert $page) => $page->where('explore.1.url', '/learn/faqs/manual-cpc-bids'));
+    }
+
+    public function test_related_cards_do_not_fill_empty_slots_with_incidental_word_matches(): void
+    {
+        $this->get('/learn/faqs/client-hosted-updates')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('related.0.url', '/learn/glossary/hosted-service')
+            ->where('related', fn ($cards) => ! collect($cards)->contains('slug', 'plan-business-profile-posts')));
+        $this->get('/learn/glossary/hosted-service')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('related', fn ($cards) => ! collect($cards)->contains('slug', 'audit-a-service-page')));
+        $this->get('/learn/faqs/google-drive-file-missing')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('related.0.url', '/learn/how-to/share-brand-guidelines'));
     }
 
     public function test_search_finds_words_in_the_body_and_honours_section_and_topic(): void

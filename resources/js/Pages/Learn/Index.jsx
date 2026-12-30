@@ -39,17 +39,31 @@ function BrowseServices({ items }) {
     );
 }
 
-function Pagination({ page, last, prev, next }) {
-    if (!prev && !next) return null;
+function Pagination({ page, last, prev, next, pages = [] }) {
+    if (last <= 1) return null;
 
-    const link = 'inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-3 text-sm font-semibold hover:border-brand-dark hover:text-brand-darker';
+    const link = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold hover:bg-brand-tint-10 hover:text-brand-darker focus-visible:outline-brand-dark focus-visible:outline-offset-2';
+    const step = `${link} border border-stone-300 bg-white px-3`;
     return (
-        <nav aria-label="Article pages" className="mt-8 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-            {prev && <Link href={prev} rel="prev" className={`justify-self-start ${link}`}>
+        <nav aria-label="Article pages" className="mt-8 grid grid-cols-[1fr_auto_1fr] items-center gap-2 tabular-nums lg:grid-cols-[1fr_minmax(0,42rem)_1fr]">
+            {prev && <Link href={prev} rel="prev" className={`col-start-1 row-start-1 justify-self-start ${step}`}>
                 <ArrowLeftIcon aria-hidden="true" className="h-4 w-4" /> <span className="sr-only min-[380px]:not-sr-only">Previous</span>
             </Link>}
-            <span aria-current="page" className="col-start-2 text-sm tabular-nums text-slate-600">Page {page} of {last}</span>
-            {next && <Link href={next} rel="next" className={`justify-self-end ${link}`}>
+            <span aria-hidden="true" className="col-start-2 row-start-1 text-sm text-slate-600 lg:hidden">Page {page} of {last}</span>
+            <ol className="col-span-full row-start-2 flex flex-wrap justify-center gap-1 lg:col-span-1 lg:col-start-2 lg:row-start-1">
+                {pages.map(({ number, url }) => (
+                    <li key={number}>
+                        {number === page ? (
+                            <span aria-current="page" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-brand-dark text-sm font-semibold text-white">
+                                <span className="sr-only">Page </span>{number}<span className="sr-only"> of {last}</span>
+                            </span>
+                        ) : (
+                            <Link href={url} aria-label={`Page ${number}`} className={link}>{number}</Link>
+                        )}
+                    </li>
+                ))}
+            </ol>
+            {next && <Link href={next} rel="next" className={`col-start-3 row-start-1 justify-self-end ${step}`}>
                 <span className="sr-only min-[380px]:not-sr-only">Next</span> <ArrowRightIcon aria-hidden="true" className="h-4 w-4" />
             </Link>}
         </nav>
