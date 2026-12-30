@@ -289,4 +289,22 @@ final class PlanBudgetGuardTest extends TestCase
             $this->assertThrows(fn () => $guard->checkEnable($this->business, $plan, ['snapshot' => $change + $state]), ExecutionBlocked::class);
         }
     }
+
+    public function test_active_pause_rule_rejects_the_proposed_budget_even_if_the_previous_budget_was_safe(): void
+    {
+        $this->schedule();
+        $bound = \App\Models\MarketingDestination::forCustomer($this->business)->where('channel', 'google_ads')->sole();
+        $hire = app(Destinations::class)->hire($this->business, $bound);
+        self::assertNotNull($hire);
+        $record = fn ($micros, $input) => app(\App\Services\AgentWork\Execution\ApprovedChanges::class)->record(
+            $this->business, $this->owner, $bound, $hire, ['preview' => ['Name' => 'Campaign'], 'payload' => [
+                'input' => $input, 'snapshot' => ['account' => '1234567890', 'campaign' => '97531', 'currency' => 'AUD', 'micros' => $micros],
+            ]]);
+        $this->assertThrows(fn () => $record(40000000, ['status' => 'BUDGET', 'daily_budget' => '50.01', 'max_daily_budget' => '100']), ExecutionBlocked::class);
+        $this->assertThrows(fn () => $record(50000001, ['status' => 'BID', 'bid' => '1.50', 'max_daily_budget' => '100']), ExecutionBlocked::class);
+        self::assertFalse(MarketingExecution::forCustomer($this->business)->exists());
+        $action = $record(55000000, ['status' => 'BUDGET', 'daily_budget' => '50.00', 'max_daily_budget' => '100']);
+        self::assertSame('review', $action->status);
+        self::assertSame(0, $this->writes);
+    }
 }

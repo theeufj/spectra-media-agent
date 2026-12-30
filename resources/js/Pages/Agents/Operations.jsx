@@ -149,7 +149,7 @@ function ClientOnboarding({ businesses, pilot }) {
     </section>;
 }
 
-export default function Operations({ businesses, exceptions = [], operators, weeklyDeliveries, worker, flash, roles = [], pilot = {} }) {
+export default function Operations({ businesses, exceptions = [], operators, weeklyDeliveries, recoverySettings, worker, flash, roles = [], pilot = {} }) {
     const [creating, setCreating] = useState(businesses.length ? null : 'invite');
     const [search, setSearch] = useState('');
     const { data, setData, post, processing, errors } = useForm({
@@ -189,7 +189,7 @@ export default function Operations({ businesses, exceptions = [], operators, wee
                 </div>
             </form>}
             {businesses.some(business => business.agent_invite_only) && <ClientOnboarding businesses={businesses} pilot={pilot} />}
-            <DeliveryQueue confirmation={flash?.success} exceptions={exceptions} operators={operators} weeklyDeliveries={weeklyDeliveries} worker={worker} />
+            <DeliveryQueue confirmation={flash?.success} exceptions={exceptions} operators={operators} recoverySettings={recoverySettings} weeklyDeliveries={weeklyDeliveries} worker={worker} />
             {businesses.length > 0 && <>
                 <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
                     <h2 className="text-lg font-semibold">Workspaces ({businesses.length})</h2>

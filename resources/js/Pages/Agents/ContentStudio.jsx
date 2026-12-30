@@ -8,6 +8,7 @@ import { BUTTON, LINK } from '@/Components/CreativeStudio/StudioControls';
 import { ChannelIcon, PRIMARY, Status, colours, states, dayLabel } from '@/Components/ContentStudio/Controls';
 import PostComposer from '@/Components/ContentStudio/PostComposer';
 import PublishingAccess, { PublishingSummary } from '@/Components/ContentStudio/PublishingAccess';
+import WeeklyDrafts from '@/Components/ContentStudio/WeeklyDrafts';
 import PostReview from '@/Components/ContentStudio/PostReview';
 
 const stamp = date => date.toISOString().slice(0,10);
@@ -88,7 +89,7 @@ function Entry({ item, show, assets, channels }) {
     </button>;
 }
 
-export default function ContentStudio({ business, indexUrl, workspaceUrl, studioUrl, month, today, timezone, channels, posts, focus, assets, copy, socialDrafts = [], showSocialDrafts, publishing, publishingError }) {
+export default function ContentStudio({ business, indexUrl, workspaceUrl, studioUrl, month, today, timezone, channels, posts, focus, assets, copy, socialDrafts = [], showSocialDrafts, prepareWeekUrl, publishing, publishingError }) {
     const focused = posts.find(p => p.uuid === focus);
     const [selected, setSelected] = useState(focused?.day || dateFor(today, month, today));
     const [filter, setFilter] = useState('');
@@ -145,17 +146,9 @@ export default function ContentStudio({ business, indexUrl, workspaceUrl, studio
             </p>}
             {socialDrafts.length > 0 && <details open={showSocialDrafts} className={panel + ' p-4 sm:p-5'}>
                 <summary className="cursor-pointer font-semibold">Caption ideas from Social Media Manager · {socialDrafts.length}</summary>
-                <p className="mt-2 text-sm text-slate-600">Check the suggested dates against your calendar. Starting a draft leaves the publishing time blank.</p>
-                <div className="mt-4 grid gap-4 md:grid-cols-3">
-                    {socialDrafts.map(draft => <article key={draft.channel} className="flex flex-col gap-3 rounded-xl bg-stone-50 p-4 text-sm">
-                        <h3 className="flex items-center gap-2 font-semibold"><ChannelIcon channel={draft.channel} />{channels[draft.channel].label}</h3>
-                        <p className="leading-6 text-slate-700">{draft.message}</p>
-                        <p className="mt-auto text-slate-600">{draft.day ? 'Consider ' + dayLabel(draft.day, { dateStyle: 'medium' }) : 'Choose a new date'}</p>
-                        <button type="button" className={LINK + ' self-start'} onClick={() => setDialog({ compose:true, draft })}>
-                            Start {channels[draft.channel].label} draft
-                        </button>
-                    </article>)}
-                </div>
+                <WeeklyDrafts key={socialDrafts.map(idea => idea.work + (idea.preparedUrl || idea.day)).join('|')}
+                    ideas={socialDrafts} channels={channels} timezone={timezone} prepareUrl={prepareWeekUrl}
+                    compose={draft => setDialog({ compose:true, draft })} saved={saved} />
             </details>}
             {!accessing && publishingError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">{publishingError}</p>}
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by channel">

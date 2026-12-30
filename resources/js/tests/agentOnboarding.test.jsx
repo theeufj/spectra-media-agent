@@ -336,6 +336,25 @@ describe('operator-managed agent workspaces', () => {
         expect(post).toHaveBeenCalledExactlyOnceWith('/agents.decide/one,approval', { approve: true }, expect.any(Object));
     });
 
+    it('enables automatic recovery only after selecting an admin and shows escalations', () => {
+        const issue = { business: business.uuid, name: business.name, key: 'case-c', version: 2, status: 'failed',
+            role: 'SEO Auditor', issue: 'The page was unavailable.', assignee: 12, due_at: '2026-11-11T17:00:00Z',
+            recoveryReason: 'The automatic retry failed.', retries: [{ automatic: true, at: '2026-11-11T13:00:00Z', status: 'queued' }] };
+        render(<Operations businesses={[business]} exceptions={[issue]} operators={[{ id: 12, name: 'Support lead' }]}
+            recoverySettings={[{ business: business.uuid, name: business.name, admin: null }]} />);
+        fireEvent.click(screen.getByText('Automatic report recovery'));
+        const save = screen.getByRole('button', { name: 'Save recovery' });
+        expect(save).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Report recovery for City Cycles'), { target: { value: '12' } });
+        expect(post).not.toHaveBeenCalled();
+        fireEvent.click(save);
+        expect(post).toHaveBeenCalledExactlyOnceWith('/admin.agents.delivery.recovery/one', { admin: 12, previous: null });
+        expect(screen.getByText('The automatic retry failed.')).toBeVisible();
+        expect(screen.getByText(/Follow up by /)).toBeVisible();
+        fireEvent.click(screen.getByText('Retry history (1)'));
+        expect(screen.getByText(/Automatic recovery · Queued/)).toBeVisible();
+    });
+
     it('routes delivery issues by business and offers retries only for eligible work', () => {
         const issues = [
             { key: 'case-a', version: 2, work: 'report-id', role: 'Reporting Analyst', issue: 'Missing figures', retry: 'report', status: 'failed',

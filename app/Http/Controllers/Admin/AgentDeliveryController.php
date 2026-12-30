@@ -20,6 +20,28 @@ use Illuminate\Validation\ValidationException;
 
 final class AgentDeliveryController extends Controller
 {
+    public function recovery(Request $request, Customer $customer): RedirectResponse
+    {
+        $this->authorizeOperator($request);
+        $data = $request->validate(['admin' => 'present|nullable|integer', 'previous' => 'present|nullable|integer']);
+        DB::transaction(function () use ($customer, $data) {
+            $business = Customer::agentBusinesses()->lockForUpdate()->findOrFail($customer->id);
+            if ((int) $business->agent_recovery_admin_id !== (int) $data['previous']) {
+                throw ValidationException::withMessages(['admin' => 'This setting changed. Refresh before saving.']);
+            }
+            if ($data['admin'] !== null && ! User::admins()->contains('id', $data['admin'])) {
+                throw ValidationException::withMessages(['admin' => 'Choose a current administrator.']);
+            }
+            if ((int) $business->agent_recovery_admin_id !== (int) $data['admin']) {
+                $business->agent_recovery_admin_id = $data['admin'];
+                $business->agent_recovery_enabled_at = $data['admin'] ? now()->toImmutable() : null;
+                $business->save();
+            }
+        });
+
+        return redirect()->route('admin.agents.index')->with('success', 'Report recovery setting saved.');
+    }
+
     public function deadline(Request $request, Customer $customer): RedirectResponse
     {
         $this->authorizeOperator($request);

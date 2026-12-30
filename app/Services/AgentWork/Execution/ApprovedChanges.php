@@ -91,7 +91,8 @@ final class ApprovedChanges
                 $business->google_ads_manager_customer_id, $business->billingCurrency()],
             'facebook', 'instagram' => $business->facebook_page_id,
             'wordpress' => $business->website,
-            'google_business_profile', 'mailchimp' => null,
+            'google_business_profile', 'mailchimp', 'hubspot' => null,
+            'google_search' => [$business->website, AgentTools::managedAccount($business), $business->google_ads_link_status, $business->google_ads_manager_customer_id, $business->billingCurrency()],
             default => throw new ExecutionBlocked('This action is unavailable.'),
         };
 
@@ -111,14 +112,20 @@ final class ApprovedChanges
         $payload = $action->payload;
         if ($action->channel === 'google_ads') {
             // Enabling cannot defeat an active plan's pause rule. The adapter also enforces the owner's exact ceiling.
-            if (($payload['input']['status'] ?? null) !== 'ENABLED' || ! $plan || ! isset($plan->settings['budget_guard'])) {
+            if (($payload['input']['status'] ?? null) === 'PAUSED' || ! $plan || ! isset($plan->settings['budget_guard'])) {
                 return [];
+            }
+            if (($payload['input']['status'] ?? null) === 'BUDGET') {
+                $payload['snapshot']['micros'] = PaidLimits::micros($payload['input']['daily_budget'] ?? null);
             }
             app(PlanBudgetGuard::class)->checkEnable($business, $plan, $payload);
 
             return $plan->settings['budget_guard'];
         }
 
+        if ($action->channel === 'hubspot') {
+            return [];
+        }
         $automation = $plan?->settings['automation'] ?? [];
         $rules = array_intersect_key($automation, ['blocked_terms' => true, 'required_terms' => true]);
         if (! BrandRules::valid($rules)) {
@@ -127,9 +134,15 @@ final class ApprovedChanges
         if (empty($rules['blocked_terms']) && empty($rules['required_terms'])) {
             return [];
         }
+        if ($action->channel === 'google_search' && ! BrandRules::allows($payload['headlines'][0] ?? '', $rules)) {
+            throw new ExecutionBlocked('The first pinned headline must meet the active plan’s required and blocked terms.');
+        }
         $preview = $action->preview;
         $copies = match ($action->channel) {
-            'wordpress' => [implode("\n", $payload['changes'] ?? [])],
+            'google_search' => [implode("\n", [...$payload['headlines'], ...$payload['descriptions']])],
+            // An exact revision-checked removal adds no new copy. Keep the rules in its approval digest.
+            'wordpress' => isset($payload['experiment']['restore_uuid']) && ($payload['changes'] ?? null) === []
+                ? [] : [implode("\n", $payload['changes'] ?? [])],
             'mailchimp' => $this->emailCopies($preview),
             'instagram', 'facebook', 'google_business_profile' => [$payload['message'] ?? ''],
             default => throw new ExecutionBlocked('This action has no approved content checks.'),

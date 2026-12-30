@@ -1,3 +1,6 @@
+import { CampaignFields, SearchFields, PaidResults } from '@/Components/Agents/PaidCampaign';
+import HubSpotDeal from '@/Components/Agents/HubSpotDeal';
+import { WordPressFields, WordPressExperiment } from '@/Components/Agents/WordPressLanding';
 import ActionRecovery from '@/Components/Agents/ActionRecovery';
 import { useEffect, useState } from 'react';
 import { Head, Link, useForm, usePoll } from '@inertiajs/react';
@@ -11,12 +14,14 @@ const LABEL = 'block space-y-2 font-semibold text-slate-800';
 const FIELD = 'block w-full rounded-lg border-stone-300 text-base font-normal focus:border-brand-dark focus:ring-brand-dark';
 const PRIMARY = 'rounded-lg bg-brand-dark px-5 py-3 font-semibold text-white hover:bg-brand-darker disabled:cursor-not-allowed disabled:opacity-50';
 const PROMPTS = {
-    google_ads: 'Only the selected campaign status can change. Enabling it can start spending immediately at its existing budget.',
+    hubspot: 'Review one deal at a time. Follow-ups are internal tasks. No email is sent.',
+    google_search: 'Create a paused Search campaign. Starting delivery requires a separate campaign connection and approval.',
+    google_ads: 'Only the selected campaign can change. Enabling it can start spending immediately at its existing budget.',
     wordpress: 'Enter only the fields you want to change on the published page. The theme controls where the excerpt appears.',
     facebook: 'The text will appear publicly on the selected Facebook Page. Use plain text without links.',
     mailchimp: 'Choose an unscheduled regular draft for your full subscribed audience. Preview checks the draft and recipients. Sending needs separate approval and cannot be undone.',
 };
-const ACTIONS = { google_ads: 'Apply campaign change', wordpress: 'Update published page', facebook: 'Publish post', mailchimp: 'Send email' };
+const ACTIONS = { hubspot: 'Apply HubSpot change', google_search: 'Create paused campaign', google_ads: 'Apply campaign change', wordpress: 'Update published page', facebook: 'Publish post', mailchimp: 'Send email' };
 const STATUS = {
     review: 'Awaiting your approval', queued: 'Queued', running: 'Verifying provider response', succeeded: 'Verified',
     cancelled: 'Cancelled', expired: 'Expired before execution', blocked: 'Blocked before execution',
@@ -26,14 +31,14 @@ const STATUS = {
 const date = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 function Updates() {
-    usePoll(5000, { only: ['history', 'channels'] });
+    usePoll(5000, { only: ['history', 'channels', 'paid', 'landingEnabled'] });
     return null;
 }
 
 // Suggestions are editable starting points. Never fill a recipient, budget or activation choice.
 function DraftOptions({ context, pageDraft, channel, input, choose }) {
     if (context && context.status !== 'completed') return null;
-    const options = !context && channel === 'wordpress' ? Object.entries(pageDraft || {}) : [];
+    const options = !context && channel === 'wordpress' ? Object.entries(pageDraft || {}).filter(([key]) => ['title', 'excerpt'].includes(key)) : [];
     for (const line of context?.result?.evidence || []) {
         if (channel === 'wordpress' && context.step === 'search_snippet') {
             const copy = line.match(/^Draft (title|description) — (.+)$/u);
@@ -44,7 +49,7 @@ function DraftOptions({ context, pageDraft, channel, input, choose }) {
             if (copy) options.push(['message', copy[1]]);
         }
     }
-    if (!options.length) return null;
+    if (input.experiment_goal !== undefined || !options.length) return null;
     return <div className="space-y-3 rounded-xl bg-stone-50 p-4">
         <h3 className="font-semibold">{context ? 'Start with your agent’s draft' : 'Drafts from Content Marketing Manager'}</h3>
         {options.map(([key, text], index) => <div key={index} className="space-y-1">
@@ -90,6 +95,7 @@ function MailchimpDrafts({ url, value, choose }) {
     return <div className="space-y-3">
         {loading && <p role="status">Finding Mailchimp drafts…</p>}
         {error && <p role="alert" className="text-amber-900">{error}</p>}
+        {data?.series && <p className="text-sm text-slate-700">{data.series}</p>}
         {data && (data.drafts.length ?
             <label className={LABEL}>Mailchimp draft
                 <select className={FIELD} value={value || ''} required onChange={event => choose(event.target.value)}>
@@ -99,7 +105,7 @@ function MailchimpDrafts({ url, value, choose }) {
                     </option>)}
                 </select>
             </label> :
-            <p role="status">No matching drafts on this page. Save a regular email in Mailchimp for the entire connected audience of up to {data.limit} subscribers.</p>)}
+            !data.series && <p role="status">No matching drafts on this page. Save a regular email in Mailchimp for the entire connected audience of up to {data.limit} subscribers.</p>)}
         {!loading && <div className="flex flex-wrap items-center gap-4 text-sm">
             {page > 1 && <button type="button" className={LINK} onClick={() => load(page - 1)}>Newer drafts</button>}
             {data?.more && <button type="button" className={LINK} onClick={() => load(page + 1)}>Older drafts</button>}
@@ -138,7 +144,7 @@ function MailchimpResults({ url }) {
     </section>;
 }
 
-function Preview({ channels, previewUrl, draftsUrl, context, pageDraft, showPageDraft }) {
+function Preview({ channels, previewUrl, draftsUrl, hubspotUrl, landingEnabled, paid, context, pageDraft, showPageDraft }) {
     const [channel, select] = useState(showPageDraft && channels.wordpress ? 'wordpress' : Object.keys(channels)[0]);
     const form = useForm({ input: {} });
     const { input } = form.data;
@@ -149,7 +155,7 @@ function Preview({ channels, previewUrl, draftsUrl, context, pageDraft, showPage
     const submit = event => {
         event.preventDefault();
         if (form.processing || (channel === 'mailchimp' && !input.campaign_id)) return;
-        const values = Object.fromEntries(Object.entries(input).filter(([, v]) => v.trim() !== ''));
+        const values = Object.fromEntries(Object.entries(input).filter(([, v]) => typeof v !== 'string' || v.trim() !== ''));
         form.transform(() => ({ channel, input: values, task: context?.uuid ?? null }));
         form.post(previewUrl, {
             onSuccess: ({ props }) => {
@@ -175,39 +181,23 @@ function Preview({ channels, previewUrl, draftsUrl, context, pageDraft, showPage
             </label>
             <p className="leading-6 text-slate-600">{PROMPTS[channel]}</p>
             <DraftOptions context={context} pageDraft={pageDraft} channel={channel} input={input} choose={(key, value) => form.setData('input', { ...input, [key]: value })} />
-            {channel === 'google_ads' && <>
-                <label className={LABEL}>Campaign change
-                    <select className={FIELD} required value={input.status || ''} onChange={event => form.setData('input', { status: event.target.value })}>
-                        <option value="">Select a change</option><option value="PAUSED">Pause</option><option value="ENABLED">Enable</option>
-                    </select>
-                </label>
-                {input.status === 'ENABLED' && <>
-                    <label className={LABEL}>Maximum acceptable average daily budget in the account currency
-                        <input className={FIELD} inputMode="decimal" required {...field('max_daily_budget')} />
-                    </label>
-                    <p className="text-sm text-amber-900">This only checks the current budget setting. Individual days can cost more.</p>
-                </>}
-            </>}
+            {channel === 'google_ads' && <CampaignFields input={input} field={field} limits={paid?.google_ads} setInput={value => form.setData('input', value)} />}
+            {channel === 'google_search' && <SearchFields input={input} field={field} limits={paid?.google_search} setInput={value => form.setData('input', value)} />}
             {channel === 'facebook' && <label className={LABEL}>Post text
                 <textarea rows={5} className={FIELD} required maxLength={2000} {...field('message')} />
             </label>}
             {channel === 'mailchimp' && <MailchimpDrafts url={draftsUrl} value={input.campaign_id}
                 choose={id => form.setData('input', { campaign_id: id })} />}
-            {channel === 'wordpress' && <>
-                <label className={LABEL}>New page title
-                    <input className={FIELD} required={!input.excerpt} maxLength={160} {...field('title')} />
-                </label>
-                <label className={LABEL}>New excerpt
-                    <textarea rows={3} className={FIELD} required={!input.title} maxLength={500} {...field('excerpt')} />
-                </label>
-            </>}
+            {channel === 'hubspot' && <HubSpotDeal url={hubspotUrl} input={input} onChange={value => form.setData('input', value)} />}
+            {channel === 'wordpress' && <WordPressFields input={input} field={field} setInput={value => form.setData('input', value)}
+                pageDraft={pageDraft} enabled={landingEnabled} />}
         </fieldset>
         <Errors errors={form.errors} />
         <button className={BUTTON} disabled={form.processing || (channel === 'mailchimp' && !input.campaign_id)} type="submit">{form.processing ? 'Checking destination…' : 'Preview only'}</button>
     </form>;
 }
 
-function Operation({ item }) {
+function Operation({ item, previewUrl }) {
     const form = useForm({ confirm: false });
     const review = item.status === 'review';
     function decide(decision) {
@@ -234,6 +224,8 @@ function Operation({ item }) {
             <p>{item.receipt.summary}</p><p className="text-sm text-slate-600">{item.receipt.reference}</p>
         </div>}
         <ActionRecovery execution={item} status={item.status} />
+        {item.paidResultsUrl && <PaidResults url={item.paidResultsUrl} />}
+        {item.experimentUrl && <WordPressExperiment item={item} previewUrl={previewUrl} />}
         {item.resultsUrl && <MailchimpResults url={item.resultsUrl} />}
         {review && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="mb-3 text-sm">Approval expires {date(item.expires_at)}. Confirm the exact destination, content, permissions and impact above.</p>
@@ -251,7 +243,7 @@ function Operation({ item }) {
     </article>;
 }
 
-export default function Execution({ business, channels, context, pageDraft, showPageDraft, previewUrl, draftsUrl, workspaceUrl, history }) {
+export default function Execution({ business, channels, context, pageDraft, showPageDraft, previewUrl, draftsUrl, hubspotUrl, landingEnabled, paid, workspaceUrl, history }) {
     return <AgentLayout businessUuid={business.uuid}>
         <Head title={'Live actions · ' + business.name} />
         <div className="mx-auto max-w-3xl space-y-6 break-words">
@@ -274,11 +266,11 @@ export default function Execution({ business, channels, context, pageDraft, show
                     : 'After approval, the original AI connection can read this action’s channel and status.'}</p>
             </div>}
             {history.some(item => ['running','queued'].includes(item.status)) && <Updates />}
-            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid, showPageDraft])} showPageDraft={showPageDraft} channels={channels} previewUrl={previewUrl} draftsUrl={draftsUrl} context={context} pageDraft={pageDraft} />
+            {Object.keys(channels).length ? <Preview key={JSON.stringify([business.uuid, Object.keys(channels), context?.uuid, showPageDraft, paid, landingEnabled])} showPageDraft={showPageDraft} channels={channels} previewUrl={previewUrl} draftsUrl={draftsUrl} hubspotUrl={hubspotUrl} landingEnabled={landingEnabled} paid={paid} context={context} pageDraft={pageDraft} />
                 : <p>No eligible destination is connected. Contact SiteToSpend to set up a verified destination.</p>}
             <h2 className="text-2xl font-semibold">Your reviews and results</h2>
             {!history.length && <p className="text-slate-600">Preview a change to see its full details here.</p>}
-            {history.map(item => <Operation key={item.uuid} item={item} />)}
+            {history.map(item => <Operation key={item.uuid} item={item} previewUrl={previewUrl} />)}
         </div>
     </AgentLayout>;
 }

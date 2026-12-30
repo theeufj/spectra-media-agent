@@ -47,6 +47,7 @@ final class SocialMediaManager extends EditorialAgent
             'google_business_profile' => "Planning for {$topic}? Ask us about your options and what to prepare before getting started.",
         ]);
 
+        $signals = app(PostPerformance::class)->signals($hire);
         $findings = [];
         $used = [];
         $recommendations = [
@@ -57,12 +58,20 @@ final class SocialMediaManager extends EditorialAgent
         foreach (['facebook', 'instagram', 'google_business_profile'] as $index => $channel) {
             $label = $channel === 'facebook' ? 'Facebook' : Destinations::CHANNELS[$channel]['name'];
             // Spread the proposals through the week. Avoid dates already booked for this channel.
+            $signal = $signals[$channel] ?? [];
+            if ($signal['test_question'] ?? false) {
+                // Build this experiment locally. The writer never sees engagement data.
+                $copy[$channel] = $channel === 'facebook'
+                    ? "What would you ask us first about {$topic}? Share a general question below and keep personal details private."
+                    : "What matters most to you when choosing {$other}? Save this checklist. Check what’s included, who’s involved and what to prepare.";
+            }
+            $preferred = isset($signal['weekday']) ? ($signal['weekday'] + 7 - $first->dayOfWeek) % 7 : null;
             $suggestion = null;
             for ($offset = 0; $offset < 7; $offset++) {
-                $date = $first->addDays(($index * 2 + $offset) % 7)->toDateString();
+                $date = $first->addDays((($preferred ?? $index * 2) + $offset) % 7)->toDateString();
                 if (! isset($occupied[$channel][$date])) {
                     $suggestion ??= $date;
-                    if (! isset($used[$date])) {
+                    if (($preferred !== null && $offset === 0) || ! isset($used[$date])) {
                         $suggestion = $date;
                         break;
                     }
@@ -74,14 +83,14 @@ final class SocialMediaManager extends EditorialAgent
             $timing = $suggestion ? "Consider {$suggestion}." : 'All seven days already have an approved post. Hold for a later week.';
             $findings[] = ['title' => $label.' caption', 'severity' => 'info', 'detail' => $copy[$channel],
                 'draft_for' => $channel, 'suggested_day' => $suggestion,
-                'recommendation' => $timing.' '.$recommendations[$channel]];
+                'recommendation' => $timing.' '.$recommendations[$channel].(isset($signal['note']) ? ' '.$signal['note'] : '')];
         }
 
         return [
             'title' => 'Social calendar and caption drafts',
             'summary' => $mode.' for '.$first->format('j M').' to '.$end->subDay()->format('j M Y').' ('.$hire->timezone.'). '
                 .'Counts cover approved Content Studio activity only. Check other calendars and unscheduled drafts before choosing dates. '
-                .'Open Content Studio to edit a caption and choose a destination. Nothing was saved to the calendar or published.',
+                .'Open Content Studio to prepare the week and review each draft. Nothing was saved to the calendar or published.',
             'metrics' => [
                 ['label' => 'Published last 7 days', 'value' => (string) $published],
                 ['label' => 'Scheduled next 7 days', 'value' => (string) $scheduled->count()],

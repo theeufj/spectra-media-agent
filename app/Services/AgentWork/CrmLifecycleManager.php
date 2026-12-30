@@ -44,12 +44,12 @@ final class CrmLifecycleManager implements RunnableAgent
             if ($counts['unassigned']) {
                 $findings[] = ['title' => 'Assign an owner first', 'severity' => 'warning',
                     'detail' => "{$counts['unassigned']} open deals have no assigned owner.",
-                    'recommendation' => 'Filter open deals in HubSpot by unknown owner. Check for duplicates and assign a responsible person before reaching out.'];
+                    'recommendation' => 'Check for duplicate deals first. If HubSpot changes are enabled, open Live actions and review the proposed owner for each unassigned deal. Otherwise assign the owner in HubSpot.'];
             }
             if ($counts['missing']) {
                 $findings[] = ['title' => 'Prioritise deals without a next activity', 'severity' => 'warning',
                     'detail' => "{$counts['aged']} of the {$counts['missing']} open deals with no next activity were created before the start of the past seven days.",
-                    'recommendation' => 'In HubSpot, filter open deals by unknown next activity date. Sort oldest first. Check the last conversation and consent, then record a next step or close the deal with a reason.'];
+                    'recommendation' => 'Check the oldest deals first. Review the last conversation and consent. If enabled, approve an internal follow-up task in Live actions. Otherwise record the next step in HubSpot.'];
                 $findings[] = ['title' => 'Private follow-up draft', 'severity' => 'info',
                     'detail' => 'For a verified enquiry only. Check the offer, channel permission and opt-out status before use.',
                     'recommendation' => 'Thanks for your enquiry. Is there a question we can answer before you decide? If the timing has changed, let us know and we’ll close the enquiry.'];

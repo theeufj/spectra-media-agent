@@ -63,7 +63,9 @@ final class ActionRecovery
 
         return ['title' => self::reversible($action) ? 'Restoring the previous settings' : 'If something goes wrong',
             'detail' => match ($action->channel) {
-                'google_ads' => 'Verify the current campaign before approving a separate status change. Re-enabling can spend money. A reversal cannot recover spend.',
+                'hubspot' => 'Check the owner and tasks in HubSpot before making any corrections.',
+                'google_search' => 'The new campaign starts paused. Verify the campaign in Google Ads before considering activation.',
+                'google_ads' => 'Verify the current campaign before approving a separate change. Re-enabling can spend money. A reversal cannot recover spend.',
                 'wordpress' => 'Check the latest page revision first. Authorise a separate edit to restore the previous values in the preview.',
                 'mailchimp' => 'Email cannot be recalled. Contact SiteToSpend immediately if delivery or audience details are incorrect.',
                 default => 'Contact SiteToSpend to investigate a problem. Removing a post cannot undo views or shares.',

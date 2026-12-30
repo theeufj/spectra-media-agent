@@ -37,8 +37,7 @@ final readonly class MarketingActions
 
     public function options(Customer $business, ?array $context): array
     {
-        return array_filter($this->destinations->options($business), fn ($channel) => ! $context ||
-            Destinations::CHANNELS[$channel]['agent'] === $context['role'], ARRAY_FILTER_USE_KEY);
+        return $this->destinations->options($business, role: $context['role'] ?? null);
     }
 
     private function check(User $owner, Customer $business, MarketingDestination $destination, ?string $task): AgentHire
@@ -70,6 +69,10 @@ final readonly class MarketingActions
         }
         $hire = $this->check($owner, $business, $destination, $task);
         $input = $this->destinations->input($channel, $input);
+        if ($channel === 'wordpress' && isset($input['restore_uuid'])) {
+            MarketingExecution::forCustomer($business)->where('uuid', $input['restore_uuid'])->where('channel', 'wordpress')
+                ->where('requested_by', $owner->id)->where('status', 'succeeded')->firstOrFail();
+        }
         try {
             $snapshot = $this->destinations->adapter($channel)->prepare($business, $destination->binding, $input);
         } catch (ExecutionBlocked $e) {

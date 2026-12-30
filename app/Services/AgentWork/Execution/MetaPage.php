@@ -54,20 +54,6 @@ final class MetaPage
     /** @return array{array, PendingRequest} */
     private static function preflight(Customer $business, #[\SensitiveParameter] array $binding, array $input, bool $instagram): array
     {
-        $version = config('services.facebook.graph_version');
-        // An invalid or revoked owner grant must never fall back to the platform credential.
-        $ownerGrant = array_key_exists('page_token', $binding);
-        $credential = $ownerGrant ? $binding['page_token'] : config('services.facebook.system_user_token');
-        $id = $binding['page_id'] ?? null;
-        $known = (string) $business->facebook_page_id;
-        $instagramId = $binding['instagram_id'] ?? null;
-        if (! self::validId($id) || ($instagram && ! self::validId($instagramId))
-            || (ctype_digit($known) && $known !== $id)
-            || ! is_string($version) || ! preg_match('/^v[1-9][0-9]{0,2}\.[0-9]$/D', $version)
-            || ! self::validToken($credential)) {
-            throw new ExecutionBlocked('Check the assigned Facebook Page and platform publishing access.');
-        }
-
         $message = $input['message'] ?? null;
         $limit = $instagram ? 2200 : 2000;
         if (array_diff(array_keys($input), ['message', 'asset_uuid'])
@@ -98,6 +84,34 @@ final class MetaPage
             $extra['image'] = $image;
         }
 
+        [$page, $name, $identity, $version, $id] = self::connection($business, $binding, $instagram);
+        $extra += $identity;
+        // Preserve existing text-only approval fingerprints.
+        $snapshot = hash('sha256', json_encode([$business->getKey(), $version, $id, $name, $message, ...$extra], JSON_THROW_ON_ERROR));
+
+        return [['page_id' => $id, 'name' => $name, 'message' => $message, 'snapshot' => $snapshot] + $extra, $page];
+    }
+
+    /** Resolve the same current destination for publication and read-only receipt checks.
+     * @return array{PendingRequest, string, array, string, string}
+     */
+    private static function connection(Customer $business, #[\SensitiveParameter] array $binding, bool $instagram): array
+    {
+        $version = config('services.facebook.graph_version');
+        // An invalid or revoked owner grant must never fall back to the platform credential.
+        $ownerGrant = array_key_exists('page_token', $binding);
+        $credential = $ownerGrant ? $binding['page_token'] : config('services.facebook.system_user_token');
+        $id = $binding['page_id'] ?? null;
+        $known = (string) $business->facebook_page_id;
+        $instagramId = $binding['instagram_id'] ?? null;
+        if (! self::validId($id) || ($instagram && ! self::validId($instagramId))
+            || (ctype_digit($known) && $known !== $id)
+            || ! is_string($version) || ! preg_match('/^v[1-9][0-9]{0,2}\.[0-9]$/D', $version)
+            || ! self::validToken($credential)) {
+            throw new ExecutionBlocked('Check the assigned Facebook Page and platform publishing access.');
+        }
+
+        $extra = [];
         try {
             $fields = 'id,name,is_published'.($ownerGrant ? '' : ',access_token').($instagram ? ',instagram_business_account{id,username}' : '');
             $response = self::graph($version, $credential)->get($id, ['fields' => $fields]);
@@ -129,10 +143,31 @@ final class MetaPage
                 : 'Could not confirm access to the published Facebook Page. Check Page permissions.');
         }
 
-        // Preserve existing text-only approval fingerprints.
-        $snapshot = hash('sha256', json_encode([$business->getKey(), $version, $id, $name, $message, ...$extra], JSON_THROW_ON_ERROR));
+        return [$page, $name, $extra, $version, $id];
+    }
 
-        return [['page_id' => $id, 'name' => $name, 'message' => $message, 'snapshot' => $snapshot] + $extra, $page];
+    /** This read never exposes a publishing client to a reporting caller. */
+    public static function engagement(Customer $business, #[\SensitiveParameter] array $binding, bool $instagram, mixed $reference): int
+    {
+        if (! self::validId($binding['page_id'] ?? null) || ! is_string($reference) || ($instagram ? ! self::validId($reference)
+            : ! preg_match('/^'.preg_quote($binding['page_id'], '/').'_[1-9][0-9]{0,24}$/D', $reference))) {
+            throw new ExecutionBlocked('No confirmed publication reference is available.');
+        }
+        [$page] = self::connection($business, $binding, $instagram);
+        try {
+            $response = $page->get($reference, ['fields' => $instagram ? 'id,owner,like_count' : 'id,from,is_published,reactions.limit(0).summary(true)']);
+            $valid = $response->ok() && $response->json('id') === $reference && ($instagram
+                ? $response->json('owner.id') === $binding['instagram_id']
+                : $response->json('from.id') === $binding['page_id'] && $response->json('is_published') === true);
+            $count = $response->json($instagram ? 'like_count' : 'reactions.summary.total_count');
+        } catch (Throwable) {
+            throw new ExecutionBlocked('Could not read engagement from Meta. Check access and try again later.');
+        }
+        if (! $valid || ! is_int($count) || $count < 0) {
+            throw new ExecutionBlocked('Meta did not confirm this post and its engagement count. No result was saved.');
+        }
+
+        return $count;
     }
 
     public static function validId(mixed $id): bool

@@ -26,7 +26,9 @@ final readonly class PublicPage
             $response = app(PublicWebsiteFetcher::class)->getForAgent($url);
         } catch (\InvalidArgumentException) {
             throw new WorkUnavailable('page_scope', "Check the approved {$label} address. Use its final public URL after any redirects.");
-        } catch (ConnectionException|\RuntimeException) {
+        } catch (ConnectionException) {
+            throw new WorkUnavailable('page_unavailable', "Could not reach the {$label}. Try again later.", temporaryRead: true);
+        } catch (\RuntimeException) {
             throw new WorkUnavailable('page_unavailable', "Could not read the {$label}. Check its public address and try again.");
         }
 
@@ -36,7 +38,8 @@ final readonly class PublicPage
     public static function fromResponse(Response $response, string $url, string $label = 'page'): self
     {
         if (! $response->ok()) {
-            throw new WorkUnavailable('page_unavailable', "The {$label} returned HTTP {$response->status()}. Check the URL and retry.");
+            throw new WorkUnavailable('page_unavailable', "The {$label} returned HTTP {$response->status()}. Check the URL and retry.",
+                temporaryRead: in_array($response->status(), [502, 503, 504], true) && $response->header('Retry-After') === '');
         }
 
         $html = $response->body();

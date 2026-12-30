@@ -93,6 +93,7 @@ class Customer extends Model
     }
 
     protected $casts = [
+        'agent_recovery_enabled_at' => 'immutable_datetime',
         'advertising_enabled' => 'boolean',
         'agent_invite_only' => 'boolean',
         'setup_fee_paid_at' => 'datetime',
@@ -129,6 +130,8 @@ class Customer extends Model
     protected $hidden = [
         'agent_pilot_started_at',
         'agent_weekly_deadline',
+        'agent_recovery_admin_id',
+        'agent_recovery_enabled_at',
         'saved_ad_preview',
         'tracking_signing_secret',
         'google_ads_refresh_token',
@@ -158,6 +161,12 @@ class Customer extends Model
             ?? $members->first(fn (User $member) => $member->hasDefaultPaymentMethod());
 
         return $payer ?? ($allowWithoutPaymentMethod ? ($members->first($owner) ?? $members->first()) : null);
+    }
+
+    /** Keep the UTC offset when PostgreSQL stores this field as timestamptz. */
+    public function setAgentRecoveryEnabledAtAttribute(?\Carbon\CarbonImmutable $value): void
+    {
+        $this->attributes['agent_recovery_enabled_at'] = $value?->toIso8601String();
     }
 
     public function setWebsiteAttribute(?string $value): void

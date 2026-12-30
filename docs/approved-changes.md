@@ -13,14 +13,15 @@ This is the operator runbook for [Live actions](marketing-execution.md), the [Co
 
 | Destination | Reviewed state and permitted result | Recovery |
 | --- | --- | --- |
-| Google Ads | One managed account and campaign, status, current budget and schedule. A separate ceiling is mandatory to enable. | Check current state before separately approving the opposite status. Enabling may spend money. Prior spend cannot be undone. |
-| WordPress | One published page, its revision, current and proposed plain-text title or excerpt. | Check for later edits. Restore prior values only with fresh authority, then verify against page history. |
-| Mailchimp | One unsent regular draft, exact audience, count, limit, sender, subject and message. | Check send activity, escalate incorrect recipients or copy immediately. Delivery cannot be recalled. |
+| Google Ads | One verified advertiser. Approve paused Search creation or a single bound campaign change. An owner ceiling is mandatory for activation and for changes to the daily budget or default bid. | Check current state before separately approving the opposite status. Enabling may spend money. Prior spend cannot be undone. |
+| HubSpot | One open deal in the named pipeline. Assign its designated owner or create one internal task. | Verify the owner and open tasks before correcting a deal. |
+| WordPress | One published page and revision. Edit a title or excerpt, append a landing section or remove the exact verified addition. | Check for later edits. Restore prior values only with fresh authority, then verify against page history. |
+| Mailchimp | One unsent regular draft, exact audience, count, limit, sender, subject and message. Each step in a series needs fresh approval. | Check send activity, escalate incorrect recipients or copy immediately. Delivery cannot be recalled. |
 | Facebook, Instagram and Google Business Profile | A private draft, exact Page, professional account or location, text, image, link and publish time where applicable. | Verify post history and moderation status. Escalate public exposure. Deleting content cannot undo shares or notifications. |
 
 The owner has 15 minutes to approve, or until the scheduled time if sooner. An immediate change must run within the original window. An approved scheduled post runs from its selected time until 15 minutes later. The weekly pause has 15 minutes from its investigation. It still requires the original plan revision, consent, target and budget condition.
 
-While a plan is active, its literal brand rules apply to proposed WordPress fields, social copy and both Mailchimp message formats including subject and preview text. The checks cannot judge visual content, dynamically rendered mail or legal compliance. The plan's pause threshold also blocks one-off enables above the limit. A daily budget setting cannot guarantee an actual daily spend cap.
+While a plan is active, its literal brand rules apply to Search ad copy, proposed WordPress fields, social copy and both Mailchimp message formats including subject and preview text. The checks cannot judge visual content, dynamically rendered mail or legal compliance. The plan's pause threshold also blocks enables, budget and bid changes above the limit. A daily budget setting cannot guarantee an actual daily spend cap.
 
 ## Safe handling of unknown outcomes
 

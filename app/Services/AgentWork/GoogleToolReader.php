@@ -386,11 +386,12 @@ final class GoogleToolReader
             $client = Http::withToken($token)->withoutRedirecting()->connectTimeout(3)->timeout($seconds);
             $response = $parameters === null ? $client->get($url) : $client->post($url, $parameters);
         } catch (ConnectionException) {
-            throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.');
+            throw new WorkUnavailable('google_access', 'Google could not be reached. Try again later.', temporaryRead: true);
         }
 
         if (! $response->successful() || ! is_array($response->json())) {
-            throw new WorkUnavailable('google_access', 'Google could not read this resource. Check your permissions and try again.');
+            throw new WorkUnavailable('google_access', 'Google could not read this resource. Check your permissions and try again.',
+                temporaryRead: in_array($response->status(), [502, 503, 504], true) && $response->header('Retry-After') === '');
         }
 
         return $response->json();

@@ -41,6 +41,30 @@ describe('Publishing calendar', () => {
         expect(router.post).not.toHaveBeenCalled();
     });
 
+    it('prepares only selected dates from a report and never submits captions or approval', () => {
+        render(page({socialDrafts: [
+            {work:'source', channel:'facebook', message:'Which bicycle repairs do you need?', day:'2026-12-04'},
+            {work:'source', channel:'instagram', message:'A bicycle repair checklist', day:'2026-12-05'},
+            {work:'source', channel:'google_business_profile', message:'Ask us', day:null},
+        ], prepareWeekUrl: '/prepare-week', showSocialDrafts: true}));
+        fireEvent.click(screen.getByLabelText('Include Facebook'));
+        fireEvent.change(screen.getByLabelText(/Planned time/), {target:{value:'12:15'}});
+        expect(screen.queryByLabelText('Include Google Business Profile')).toBeNull();
+        fireEvent.click(button('Save selected drafts'));
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/prepare-week',{
+            work:'source', channels:['instagram'], time:'12:15',
+        },expect.anything());
+    });
+
+    it('shows a real zero and requires owner action before refreshing Meta results', () => {
+        render(page({focus:'current', posts:[{...post, status:'succeeded', performanceUrl:'/engagement', canReadPerformance:true,
+            engagement:{count:0, metric:'reactions', checked:'2026-12-05T01:00:00Z'}}]}));
+        expect(screen.getByText(/0 reactions/)).toBeVisible();
+        expect(router.post).not.toHaveBeenCalled();
+        fireEvent.click(button('Refresh shared count'));
+        expect(router.post).toHaveBeenCalledExactlyOnceWith('/engagement', {decision:'share'}, expect.anything());
+    });
+
     it('navigates across year boundaries, filters channels and offers a list view', () => {
         render(page());
         fireEvent.click(button('Next month'));

@@ -31,6 +31,41 @@ class CreateSearchCampaign extends BaseGoogleAdsService
         parent::__construct($customer);
     }
 
+    /** Build the same paused Search configuration for both the legacy launcher and approved agent batches. */
+    public static function paused(string $campaignName, string $campaignBudgetResourceName, array $campaignData): Campaign
+    {
+        $campaign = new Campaign([
+            'name' => $campaignName,
+            'advertising_channel_type' => AdvertisingChannelType::SEARCH,
+            'campaign_budget' => $campaignBudgetResourceName,
+            // Every caller stages Search paused. Only the separate verified
+            // activation path may enable it after bids, ads and goals are checked.
+            'status' => CampaignStatus::PAUSED,
+            'start_date_time' => CampaignDateTimes::startOfDay($campaignData['startDate']),
+            'end_date_time' => CampaignDateTimes::endOfDay($campaignData['endDate']),
+            'manual_cpc' => new ManualCpc, // Default for search campaigns
+            'geo_target_type_setting' => new Campaign\GeoTargetTypeSetting([
+                'positive_geo_target_type' => \Google\Ads\GoogleAds\V26\Enums\PositiveGeoTargetTypeEnum\PositiveGeoTargetType::PRESENCE,
+            ]),
+            'network_settings' => new Campaign\NetworkSettings([
+                'target_google_search' => true,
+                'target_search_network' => false,
+                'target_content_network' => false,
+            ]),
+            'contains_eu_political_advertising' => EuPoliticalAdvertisingStatus::DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING,
+        ]);
+
+        if (($campaignData['single_landing_page'] ?? false) === true) {
+            $campaign->setExcludedParentAssetFieldTypes([AssetFieldType::SITELINK]);
+            $campaign->setAssetAutomationSettings([new Campaign\AssetAutomationSetting([
+                'asset_automation_type' => AssetAutomationType::FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION,
+                'asset_automation_status' => AssetAutomationStatus::OPTED_OUT,
+            ])]);
+        }
+
+        return $campaign;
+    }
+
     /**
      * Creates a new Google Ads Search campaign under a specified customer account.
      *
@@ -80,34 +115,7 @@ class CreateSearchCampaign extends BaseGoogleAdsService
         }
 
         // 2. Create Campaign
-        $campaign = new Campaign([
-            'name' => $campaignName,
-            'advertising_channel_type' => AdvertisingChannelType::SEARCH,
-            'campaign_budget' => $campaignBudgetResourceName,
-            // Every caller stages Search paused. Only the separate verified
-            // activation path may enable it after bids, ads and goals are checked.
-            'status' => CampaignStatus::PAUSED,
-            'start_date_time' => CampaignDateTimes::startOfDay($campaignData['startDate']),
-            'end_date_time' => CampaignDateTimes::endOfDay($campaignData['endDate']),
-            'manual_cpc' => new ManualCpc, // Default for search campaigns
-            'geo_target_type_setting' => new Campaign\GeoTargetTypeSetting([
-                'positive_geo_target_type' => \Google\Ads\GoogleAds\V26\Enums\PositiveGeoTargetTypeEnum\PositiveGeoTargetType::PRESENCE,
-            ]),
-            'network_settings' => new Campaign\NetworkSettings([
-                'target_google_search' => true,
-                'target_search_network' => false,
-                'target_content_network' => false,
-            ]),
-            'contains_eu_political_advertising' => EuPoliticalAdvertisingStatus::DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING,
-        ]);
-
-        if (($campaignData['single_landing_page'] ?? false) === true) {
-            $campaign->setExcludedParentAssetFieldTypes([AssetFieldType::SITELINK]);
-            $campaign->setAssetAutomationSettings([new Campaign\AssetAutomationSetting([
-                'asset_automation_type' => AssetAutomationType::FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION,
-                'asset_automation_status' => AssetAutomationStatus::OPTED_OUT,
-            ])]);
-        }
+        $campaign = self::paused($campaignName, $campaignBudgetResourceName, $campaignData);
 
         // Apply bidding strategy (example: TargetCpa)
         if (isset($campaignData['biddingStrategyType']) && $campaignData['biddingStrategyType'] === 'TARGET_CPA') {

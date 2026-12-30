@@ -27,6 +27,10 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
                 onSuccess: action === 'delete' ? close : saved,
             });
     };
+    const performance = decision => {
+        form.transform(() => ({ decision }));
+        form.post(post.performanceUrl, { onSuccess: saved });
+    };
     return <StudioDialog title={status === 'review' ? 'Review publication' : target.label + ' post'} close={close} busy={form.processing}>
         <div className="flex items-center justify-between gap-3">
             <span className="inline-flex items-center gap-2 font-semibold"><ChannelIcon channel={channel} />{target.label}</span>
@@ -52,6 +56,19 @@ export default function PostReview({ post, channels, assets, timezone, close, sa
         <ActionRecovery execution={execution} status={status} />
         <Errors errors={form.errors} />
         <fieldset className="space-y-4" disabled={form.processing}>
+            {status === 'succeeded' && post.performanceUrl && <section className="space-y-3 rounded-xl border border-stone-200 p-4 text-sm leading-6">
+                <h3 className="font-semibold">Post performance</h3>
+                {post.engagement && <p>{post.engagement.count} {post.engagement.metric} · checked {new Date(post.engagement.checked).toLocaleString('en-AU', {
+                    timeZone: timezone, dateStyle: 'medium', timeStyle: 'short',
+                })} · {timezone}</p>}
+                {post.canReadPerformance && <p>Read this post’s {channel === 'instagram' ? 'like' : 'reaction'} count once from Meta. Social Media Manager can use it in future plans for up to 30 days. Connected AI apps with report access can see the count.</p>}
+                <div className="flex flex-wrap items-center gap-3">
+                    {post.canReadPerformance && <button type="button" className={BUTTON} onClick={() => performance('share')}>
+                        {post.engagement ? 'Refresh shared count' : 'Read and share count'}
+                    </button>}
+                    {post.engagement && <button type="button" className={LINK} onClick={() => performance('remove')}>Remove from future plans</button>}
+                </div>
+            </section>}
             {status === 'draft' && <>
                 {!target.connected && <p className="text-sm leading-6 text-amber-900">{manage ? <>
                     Check publishing access for {target.label} before review. <button className={LINK} onClick={manage}>Manage access</button>

@@ -18,6 +18,17 @@ final class AgentDeliveryIssue extends Model
 
     protected $visible = ['delivery'];
 
+    /** PostgreSQL sessions may use a different time zone from the queue workers. */
+    public function setDueAtAttribute(?\Carbon\CarbonImmutable $value): void
+    {
+        $this->attributes['due_at'] = $value?->toIso8601String();
+    }
+
+    public function getDueAtAttribute(?string $value): ?\Carbon\CarbonImmutable
+    {
+        return $value ? \Carbon\CarbonImmutable::parse($value)->utc() : null;
+    }
+
     protected function casts(): array
     {
         return ['due_at' => 'immutable_datetime', 'acknowledged_at' => 'immutable_datetime', 'retries' => 'array'];

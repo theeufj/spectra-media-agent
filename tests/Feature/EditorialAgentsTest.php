@@ -10,6 +10,7 @@ use App\Models\ContentPost;
 use App\Models\Customer;
 use App\Models\MarketingDestination;
 use App\Models\MarketingExecution;
+use App\Models\MarketingPlan;
 use App\Models\User;
 use App\Services\AgentWork\AgentCatalogue;
 use App\Services\AgentWork\AgentWork;
@@ -18,6 +19,7 @@ use App\Services\AgentWork\Execution\Destinations;
 use App\Services\AgentWork\Knowledge\ReportKnowledge;
 use App\Services\AgentWork\Marketing\FollowUpTasks;
 use App\Services\AgentWork\Mcp\AgentReader;
+use App\Services\AgentWork\PostPerformance;
 use App\Services\AgentWork\WorkspaceInvitations;
 use App\Services\GeminiService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -221,5 +223,161 @@ final class EditorialAgentsTest extends TestCase
         $report = $this->report(self::SOCIAL);
         $this->assertStringStartsWith('Template drafts', $report['summary']);
         $this->assertStringNotContainsString('$199', json_encode($report));
+    }
+
+    public function test_week_is_prepared_from_only_selected_current_copy_once_without_approvals(): void
+    {
+        Http::fake([$this->business->website => Http::response(self::HTML)]);
+        $report = $this->report(self::SOCIAL);
+        $ideas = app(EditorialDrafts::class)->captions($this->business);
+        $url = route('agents.content.prepare-week', $this->business);
+        $data = ['work' => $ideas[0]['work'], 'channels' => ['facebook', 'instagram'], 'time' => '10:30'];
+        $this->post($url, $data + ['message' => 'Untrusted value'])->assertSessionHasNoErrors()->assertRedirect();
+        $posts = ContentPost::forCustomer($this->business)->orderBy('id')->get();
+        $this->assertCount(2, $posts);
+        foreach ($posts as $index => $post) {
+            $this->assertSame($this->owner->id, $post->user_id);
+            $this->assertSame($ideas[$index]['channel'], $post->channel);
+            $this->assertSame(['message' => $report['findings'][$index]['detail']], $post->content);
+            $this->assertSame($ideas[$index]['day'].' 10:30', $post->publish_at->setTimezone('Australia/Sydney')->format('Y-m-d H:i'));
+        }
+        $this->post($url, $data)->assertSessionHasNoErrors();
+        $this->get(route('agents.content.index', $this->business))->assertInertia(fn (Assert $page) => $page
+            ->where('prepareWeekUrl', $url)->has('posts', 2)->where('posts.0.status', 'draft')
+            ->where('socialDrafts.0.preparedUrl', fn ($url) => str_contains($url, $posts[0]->uuid))
+            ->where('socialDrafts.2.preparedUrl', null));
+        $this->assertDatabaseCount('marketing_executions', 0);
+        $this->travel(8)->days();
+        $this->post($url, [...$data, 'channels' => ['google_business_profile']])->assertSessionHasErrors('channels');
+        $this->assertDatabaseCount('content_posts', 2);
+        Http::assertSentCount(1);
+    }
+
+    public function test_brand_or_slot_conflict_rejects_the_entire_batch_and_others_cannot_prepare_it(): void
+    {
+        Http::fake([$this->business->website => Http::response(self::HTML)]);
+        $this->report(self::SOCIAL);
+        $ideas = app(EditorialDrafts::class)->captions($this->business);
+        $data = ['work' => $ideas[0]['work'], 'channels' => ['facebook', 'instagram'], 'time' => '10:30'];
+        $url = route('agents.content.prepare-week', $this->business);
+        $plan = MarketingPlan::create([
+            'customer_id' => $this->business->id, 'user_id' => $this->owner->id, 'revision' => 1,
+            'status' => 'active', 'timezone' => 'Australia/Sydney', 'team' => [],
+            'settings' => ['automation' => ['blocked_terms' => ['checklist']]]]);
+        $this->post($url, $data)->assertSessionHasErrors('channels');
+        $this->assertDatabaseCount('content_posts', 0);
+        $plan->delete();
+        ContentPost::create(['customer_id' => $this->business->id, 'user_id' => $this->owner->id, 'revision' => 1,
+            'channel' => 'instagram', 'content' => ['message' => 'Existing post'], 'publish_at' => $ideas[1]['day'].' 01:00:00']);
+        $this->post($url, $data)->assertSessionHasErrors('channels');
+        $this->actingAs(User::factory()->create())->post($url, $data)->assertNotFound();
+        $this->assertDatabaseCount('content_posts', 1);
+    }
+
+    private function published(MarketingDestination $target, string $reference): ContentPost
+    {
+        $publisher = $this->business->agentHires()->findOrFail($target->agent_hire_id);
+        $post = ContentPost::create(['customer_id' => $this->business->id, 'user_id' => $this->owner->id,
+            'revision' => 1, 'channel' => $target->channel, 'content' => ['message' => 'Private content'], 'publish_at' => now()->subDays(3)]);
+        MarketingExecution::create(['customer_id' => $this->business->id, 'channel' => $target->channel,
+            'marketing_destination_id' => $target->id, 'agent_hire_id' => $target->agent_hire_id,
+            'requested_by' => $this->owner->id, 'content_post_id' => $post->id, 'scope_version' => $publisher->scope_version,
+            'revision' => $target->revision, 'publish_at' => $post->publish_at, 'status' => 'succeeded', 'preview' => ['Caption' => 'Private preview'],
+            'approved_at' => now()->subDays(4), 'receipt' => ['reference' => $reference, 'summary' => 'Confirmed'],
+            'finished_at' => $post->publish_at, 'expires_at' => now()->subDays(3)]);
+
+        return $post;
+    }
+
+    public function test_shared_post_results_change_the_next_plan_without_sharing_identities_or_historical_copy(): void
+    {
+        $this->business->agentHires()->where('role', 'ad_creative_producer')->update(['status' => 'active']);
+        app(Destinations::class)->bind($this->business, 'facebook', ['page_id' => '123', 'page_token' => 'private-token'], $this->owner);
+        $destination = MarketingDestination::forCustomer($this->business)->sole();
+        Http::fake([
+            $this->business->website => Http::response(self::HTML),
+            'graph.facebook.com/*/123?*' => Http::response(['id' => '123', 'name' => 'Private Page', 'is_published' => true]),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => '123']),
+            'graph.facebook.com/*/123_911?*' => Http::response(['id' => '123_911', 'from' => ['id' => '123'], 'is_published' => true,
+                'reactions' => ['summary' => ['total_count' => 7]]]),
+            'graph.facebook.com/*/123_912?*' => Http::response(['id' => '123_912', 'from' => ['id' => '123'], 'is_published' => true,
+                'reactions' => ['summary' => ['total_count' => 0]]]),
+        ]);
+        $this->travel(-5)->days();
+        $older = $this->published($destination, '123_911');
+        $url = route('agents.content.performance', [$this->business, $older]);
+        $this->post($url, ['decision' => 'share'])->assertSessionHasNoErrors();
+        $this->travel(5)->days();
+        $newer = $this->published($destination, '123_912');
+        $this->post(route('agents.content.performance', [$this->business, $newer]), ['decision' => 'share'])->assertSessionHasNoErrors();
+        $report = $this->report(self::SOCIAL);
+        $this->assertStringContainsString('0 reactions', $report['findings'][0]['recommendation']);
+        $this->assertStringContainsString('7 reactions', $report['findings'][0]['recommendation']);
+        $this->assertSame('2027-01-20', $report['findings'][0]['suggested_day']);
+        $this->assertStringNotContainsString('Private', json_encode($report));
+        $this->assertStringNotContainsString('123_911', json_encode($report));
+        $this->post($url, ['decision' => 'remove'])->assertSessionHasNoErrors();
+        $this->assertNull($older->refresh()->engagement);
+        $agent = $this->business->agentHires()->where('role', self::SOCIAL)->sole();
+        $this->assertArrayNotHasKey('weekday', app(PostPerformance::class)->signals($agent)['facebook']);
+        app(Destinations::class)->bind($this->business, 'facebook', null);
+        $this->assertSame([], app(PostPerformance::class)->signals($agent));
+        $this->post($url, ['decision' => 'share'])->assertSessionHasErrors('performance');
+        Http::assertSentCount(7);
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+    }
+
+    public function test_hidden_or_wrong_account_metrics_are_not_zero_and_do_not_replace_a_valid_read(): void
+    {
+        $this->business->agentHires()->where('role', 'ad_creative_producer')->update(['status' => 'active']);
+        app(Destinations::class)->bind($this->business, 'instagram', ['page_id' => '123', 'instagram_id' => '321', 'page_token' => 'private-token'], $this->owner);
+        $post = $this->published(MarketingDestination::forCustomer($this->business)->sole(), '456');
+        Http::fake([
+            'graph.facebook.com/*/123?*' => Http::response(['id' => '123', 'name' => 'Private Page', 'is_published' => true,
+                'instagram_business_account' => ['id' => '321', 'username' => 'private']]),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => '123']),
+            'graph.facebook.com/*/456?*' => Http::sequence()
+                ->push(['id' => '456', 'owner' => ['id' => '321']])
+                ->push(['id' => '456', 'owner' => ['id' => '321'], 'like_count' => 11])
+                ->push(['id' => '456', 'owner' => ['id' => '999'], 'like_count' => 18]),
+        ]);
+        $url = route('agents.content.performance', [$this->business, $post]);
+        $this->post($url, ['decision' => 'share'])->assertSessionHasErrors('performance');
+        $this->assertNull($post->refresh()->engagement);
+        $this->post($url, ['decision' => 'share'])->assertSessionHasNoErrors();
+        $this->post($url, ['decision' => 'share'])->assertSessionHasErrors('performance');
+        $this->assertSame(11, $post->fresh()?->engagement['count']);
+        $this->actingAs(User::factory()->create())->post($url, ['decision' => 'share'])->assertNotFound();
+        Http::assertSentCount(9);
+    }
+
+    public function test_editable_landing_page_copy_requires_explicit_destination_support(): void
+    {
+        Http::fake([$this->business->website => Http::response(self::HTML)]);
+        $report = $this->report(self::CONTENT);
+        $drafts = app(EditorialDrafts::class);
+        $this->assertArrayNotHasKey('landing_copy', $drafts->page($this->business));
+        app(Destinations::class)->bind($this->business, 'wordpress', [
+            'host' => '1.1.1.1', 'page_id' => 17, 'username' => 'editor', 'application_password' => 'private-binding-value',
+            'allow_landing' => true,
+        ]);
+        $this->assertSame($report['findings'][3]['detail'], $drafts->page($this->business)['landing_copy']);
+    }
+
+    public function test_search_handoff_uses_only_current_creative_report_copy(): void
+    {
+        $this->post(route('agents.studio.brief', $this->business), ['brief' => "Bicycle servicing\nFor Sydney commuters"])->assertSessionHasNoErrors();
+        $hire = $this->business->agentHires()->where('role', 'ad_creative_producer')->sole();
+        $item = $hire->workItems()->where('status', 'queued')->sole();
+        (new RunAgentWork($this->business->id, $hire->id, $item->id))->handle(app(AgentWork::class), app(AgentCatalogue::class));
+        $item->refresh();
+        self::assertSame('completed', $item->status);
+        $drafts = app(EditorialDrafts::class);
+        $copy = $drafts->search($this->business);
+        self::assertSame(['headlines', 'descriptions'], array_keys($copy));
+        self::assertGreaterThanOrEqual(3, count(explode("\n", $copy['headlines'])));
+        self::assertGreaterThanOrEqual(2, count(explode("\n", $copy['descriptions'])));
+        $item->forceFill(['needs_refresh' => true])->save();
+        self::assertSame([], $drafts->search($this->business));
     }
 }
