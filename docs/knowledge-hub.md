@@ -10,6 +10,12 @@ Visitors can browse, filter and search at `/learn`. The hub and its sitemap are 
 | Business use cases | `/learn/use-cases` | 10 |
 | Service FAQs | `/learn/service-faqs` | 7 categories with 53 answers |
 
+## Finding articles
+
+From the homepage, open **Knowledge hub**, choose any numbered page and select an article. The Hub links directly to every results page, including in the HTML available before JavaScript loads. Search and topic filters carry over between pages. Page one uses the original list address.
+
+**More on this subject** links to neighbouring articles in the same topic and format. Supporting guides and examples also link back to their service FAQs. **Related reading** suggests other formats using the topic, title and summary. Only published versions can appear. Withdrawing a page removes it from these links.
+
 ## Service FAQs
 
 After the first category is published, use **Browse FAQs by service** on the main Hub or FAQs page. The service index covers MCP, paid advertising, bringing marketing in-house, analytics and tracking, SEO and AI search, agentic commerce and business profiles. Each category has one permanent address. Its questions are headings, so a visitor can jump to an answer and share the link. Each published category gets one sitemap entry and one row in article reports.

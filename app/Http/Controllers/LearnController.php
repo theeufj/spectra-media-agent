@@ -7,6 +7,7 @@ use App\Services\Learn\KnowledgeHub;
 use App\Support\PublicSeo;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -26,11 +27,15 @@ final class LearnController extends Controller
         abort_if($section !== null && ! $catalogue->contains('section', $section), 404);
         $results = $hub->results($catalogue, $section, $topic, $query);
         $path = route('learn.index', ['section' => $section], false);
+        $filters = array_filter(['q' => $query, 'topic' => $topic], fn ($value) => $value !== null && $value !== '');
         $pages = new LengthAwarePaginator($results->forPage($page, 12)->values(), $results->count(), 12, $page, [
-            'path' => $path, 'query' => array_filter(['q' => $query, 'topic' => $topic], fn ($value) => $value !== null && $value !== ''),
+            'path' => $path, 'query' => $filters,
         ]);
         abort_if($page > $pages->lastPage(), 404);
 
+        // Keep page one canonical. Every results page must be one link from the Hub.
+        $urls = $pages->getUrlRange(1, $pages->lastPage());
+        $urls[1] = $path.($filters ? '?'.Arr::query($filters) : '');
         $browseServices = $page === 1 && $query === '' && $topic === null && ($section === null || $section === 'faqs');
 
         return Inertia::render('Learn/Index', $hub->navigation($catalogue, $section) + [
@@ -38,8 +43,11 @@ final class LearnController extends Controller
             'serviceFaqs' => $browseServices ? $catalogue->where('section', 'service-faqs')
                 ->map(fn ($entry) => $entry->card($entry->published))->values()->all() : [],
             'items' => $pages->getCollection()->map(fn ($entry) => $entry->card($entry->published))->all(),
-            'pagination' => ['page' => $page, 'last' => $pages->lastPage(), 'total' => $pages->total(),
-                'prev' => $pages->previousPageUrl(), 'next' => $pages->nextPageUrl()],
+            'pagination' => [
+                'page' => $page, 'last' => $pages->lastPage(), 'total' => $pages->total(),
+                'prev' => $urls[$page - 1] ?? null, 'next' => $urls[$page + 1] ?? null,
+                'pages' => array_map(fn ($number, $url) => compact('number', 'url'), array_keys($urls), $urls),
+            ],
             'meta' => [
                 'title' => (LearnArticle::SECTIONS[$section] ?? 'Knowledge hub').($page > 1 ? " – Page {$page}" : '').' | SiteToSpend',
                 'description' => $section === 'service-faqs'
@@ -59,6 +67,7 @@ final class LearnController extends Controller
 
         return Inertia::render('Learn/Show', $hub->navigation($catalogue) + $hub->article($entry, $entry->published) + [
             'related' => $hub->related($catalogue, $entry),
+            'explore' => $hub->explore($catalogue, $entry),
         ]);
     }
 

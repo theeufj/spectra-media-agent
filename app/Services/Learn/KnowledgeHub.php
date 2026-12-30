@@ -120,23 +120,72 @@ final class KnowledgeHub
     public function related(Collection $catalogue, LearnArticle $entry): array
     {
         $others = $catalogue->whereNotIn('section', [$entry->section, 'service-faqs']);
-        $preferred = $entry->section === 'service-faqs' ? (self::SERVICE_READING[$entry->slug] ?? []) : [];
+        $preferred = match ($entry->section.'/'.$entry->slug) {
+            // These integrations import documents, unlike the reporting sources in the same topic.
+            'faqs/google-drive-file-missing', 'faqs/onedrive-file-selection', 'faqs/notion-page-selection', 'faqs/supported-knowledge-files' => [
+                'how-to/share-brand-guidelines', 'glossary/brand-guidelines', 'use-cases/which-draft-is-approved',
+            ],
+            'faqs/two-agents-disagree' => ['how-to/review-an-agent-recommendation', 'glossary/ai-agent', 'use-cases/pilot-for-a-small-team'],
+            default => $entry->section === 'service-faqs' ? (self::SERVICE_READING[$entry->slug] ?? []) : [],
+        };
         if ($preferred) {
             $byPath = $others->keyBy(fn ($other) => $other->section.'/'.$other->slug);
 
             return collect($preferred)->map(fn ($path) => $byPath->get($path))->filter()
                 ->map(fn ($other) => $other->card($other->published))->values()->all();
         }
-        $words = collect(preg_split('/[^\pL\pN]+/u', mb_strtolower($entry->published['title'])) ?: [])
-            ->filter(fn ($word) => mb_strlen($word) >= 3)
-            ->diff(['the', 'with', 'can', 'and', 'does', 'how', 'why', 'what', 'sitetospend', 'for', 'are', 'from']);
-        $ranked = $others->sortByDesc(function ($other) use ($entry, $words) {
-            $matches = $words->filter(fn ($word) => str_contains(mb_strtolower($other->published['title']), $word))->count();
+        // Match whole terms so "ads" doesn't recommend every page about leads.
+        $title = $this->terms($entry->published['title']);
+        $summary = $this->terms($entry->published['summary']);
+        $ranked = $others->map(function (LearnArticle $other) use ($entry, $title, $summary) {
+            $heading = $this->terms($other->published['title']);
+            $description = $this->terms($other->published['summary']);
 
-            return ($other->topic === $entry->topic ? 4 : 0) + $matches * 2;
-        });
+            // The small-team pilot is the worked example for agent selection and delegation.
+            $sameSubject = $other->topic === $entry->topic
+                || ($entry->topic === 'agents' && $other->section === 'use-cases' && $other->slug === 'pilot-for-a-small-team');
+            $score = ($sameSubject ? 9 : 0)
+                + 3 * count(array_intersect($title, $heading))
+                + count(array_intersect($title, $description))
+                + count(array_intersect($summary, $heading));
 
-        return $ranked->unique('section')->take(3)
+            // One shared word in unrelated titles is not enough on its own.
+            return $score >= 4 ? compact('other', 'score') : null;
+        })->filter()->sortByDesc('score')->pluck('other');
+
+        // Prefer different formats, then fill gaps with relevant articles from the same format.
+        return $ranked->unique('section')->union($ranked)->take(3)
             ->map(fn ($other) => $other->card($other->published))->values()->all();
+    }
+
+    private function terms(string $text): array
+    {
+        $words = array_unique(explode(' ', $this->normalise($text)));
+
+        return array_diff(array_filter($words, fn ($word) => mb_strlen($word) >= 3 || $word === 'ai'), [
+            'the', 'with', 'can', 'and', 'does', 'how', 'why', 'what', 'sitetospend', 'for', 'are', 'from',
+            'your', 'when', 'which', 'should', 'you', 'will', 'who', 'our', 'before', 'after', 'use', 'about',
+            'that', 'their', 'they', 'this', 'one', 'using', 'has', 'team', 'out', 'into', 'need', 'set', 'plan', 'updates', 'service',
+        ]);
+    }
+
+    /** Complement the cross-format cards with neighbouring articles and links back to their service FAQ. */
+    public function explore(Collection $catalogue, LearnArticle $entry): array
+    {
+        $peers = $catalogue->where('section', $entry->section)->where('topic', $entry->topic)->values();
+        $position = $peers->search(fn (LearnArticle $other) => $other->slug === $entry->slug);
+        $links = collect();
+        if ($position !== false) {
+            $links->push($peers->get($position - 1), $peers->get($position + 1));
+        }
+        foreach (self::SERVICE_READING as $category => $paths) {
+            if (in_array($entry->section.'/'.$entry->slug, $paths, true)) {
+                $links->push($catalogue->where('section', 'service-faqs')->firstWhere('slug', '===', $category));
+            }
+        }
+
+        return $links->filter()->map(fn (LearnArticle $other) => [
+            'title' => $other->published['title'], 'url' => $other->path(),
+        ])->values()->all();
     }
 }

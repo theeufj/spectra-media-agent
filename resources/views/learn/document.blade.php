@@ -15,6 +15,14 @@
                 <p>{{ $body }}</p>
             @endforeach
         </article>
+        @if(!empty($explore))
+            <nav aria-label="More on this subject" class="space-y-2">
+                <h2 class="text-xl font-semibold">More on this subject</h2>
+                @foreach($explore as $link)
+                    <a class="block underline" href="{{ $link['url'] }}">{{ $link['title'] }}</a>
+                @endforeach
+            </nav>
+        @endif
         @if($related)
             <h2 class="text-xl font-semibold">Related reading</h2>
             @foreach($related as $card)
@@ -57,8 +65,19 @@
         @empty
             <p>No results. <a class="underline" href="{{ $hubUrl }}">Clear filters</a></p>
         @endforelse
-        @if($pagination['prev'])<a rel="prev" href="{{ $pagination['prev'] }}">Previous</a>@endif
-        @if($pagination['next'])<a rel="next" href="{{ $pagination['next'] }}">Next</a>@endif
+        @if($pagination['last'] > 1)
+            <nav aria-label="Article pages" class="flex flex-wrap items-center gap-2">
+                @if($pagination['prev'])<a rel="prev" href="{{ $pagination['prev'] }}">Previous</a>@endif
+                @foreach($pagination['pages'] as $link)
+                    @if($link['number'] === $pagination['page'])
+                        <span aria-current="page" class="p-2 font-bold">{{ $link['number'] }}</span>
+                    @else
+                        <a class="p-2 underline" aria-label="Page {{ $link['number'] }}" href="{{ $link['url'] }}">{{ $link['number'] }}</a>
+                    @endif
+                @endforeach
+                @if($pagination['next'])<a rel="next" href="{{ $pagination['next'] }}">Next</a>@endif
+            </nav>
+        @endif
     @endif
     <a class="block underline" href="{{ $signInUrl }}">Open your workspace</a>
 </main>

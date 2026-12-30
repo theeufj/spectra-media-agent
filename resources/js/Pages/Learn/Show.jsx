@@ -39,7 +39,7 @@ function ArticleSections({ article }) {
     );
 }
 
-export default function Show({ article, related, sections, topics, homeUrl, hubUrl, signInUrl }) {
+export default function Show({ article, related, explore = [], sections, topics, homeUrl, hubUrl, signInUrl }) {
     const section = sections.find(({ key }) => key === article.section);
     const topic = topics.find(({ key }) => key === article.topic);
     const signedIn = !!usePage().props.auth?.user;
@@ -85,6 +85,16 @@ export default function Show({ article, related, sections, topics, homeUrl, hubU
                     {showContents && <nav aria-label="On this page" className="hidden lg:block">
                         <h2 className="mb-3 text-sm font-semibold">On this page</h2>
                         <Contents article={article} />
+                    </nav>}
+                    {explore.length > 0 && <nav aria-labelledby="more-on-subject">
+                        <h2 id="more-on-subject" className="mb-2 text-sm font-semibold">More on this subject</h2>
+                        <ul className="divide-y divide-stone-200 border-y border-stone-200">
+                            {explore.map(link => <li key={link.url}>
+                                <Link href={link.url} className="flex items-center justify-between gap-3 py-3 text-sm font-medium leading-5 text-brand-darker hover:underline focus-visible:outline-brand-dark">
+                                    {link.title}<ArrowRightIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                                </Link>
+                            </li>)}
+                        </ul>
                     </nav>}
                     <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
                         <h2 className="text-lg font-semibold tracking-tight">{signedIn ? 'Your agent workspace' : 'Have an invitation?'}</h2>
