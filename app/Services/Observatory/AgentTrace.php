@@ -22,7 +22,7 @@ final class AgentTrace
 
     public function current(): array
     {
-        return $this->stack[array_key_last($this->stack)] ?? [];
+        return $this->stack ? $this->stack[array_key_last($this->stack)] : [];
     }
 
     private function initiator(): array

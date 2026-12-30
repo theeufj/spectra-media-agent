@@ -88,6 +88,10 @@ final class HubEditorial
                 break;
             case 'publish':
                 $this->requireState((bool) $entry->draft, 'Save a draft before publishing.');
+                // Enable reviews when a page goes live. Respect an editor's opt-out on revisions.
+                if ($entry->published === null) {
+                    $entry->auto_refresh = true;
+                }
                 $entry->published = $this->validateCopy($entry->section, $entry->draft);
                 $entry->published_at = now();
                 $entry->reviewed_roles = $this->references($entry->published);

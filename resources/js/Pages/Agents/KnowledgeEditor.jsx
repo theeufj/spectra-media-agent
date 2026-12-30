@@ -137,10 +137,10 @@ function CopyFields({ copy, set, minimum }) {
 
 function SeoCheck({ seo }) {
     if (!seo) return null;
+    const count = seo.issues.length;
     return <details className="rounded-lg bg-stone-50 p-4">
-        <summary className="cursor-pointer font-semibold">SEO Auditor · {seo.score}/100 · {seo.issues.length} checks to review</summary>
-        <p className="mt-2 text-slate-600">These checks inspect the saved page text and markup. Search indexing and rankings need a separate check.</p>
-        <p className="mt-2 text-sm text-slate-600">These checks cover the saved page markup. Short answers and definitions can score lower. Keep them concise when they answer the question.</p>
+        <summary className="cursor-pointer font-semibold">SEO Auditor · {seo.score}/100 · {count} {count === 1 ? 'check' : 'checks'} to review</summary>
+        <p className="mt-2 text-slate-600">These checks cover the saved page text and markup. Check indexing and rankings separately. Short answers can score lower, so keep them concise when they answer the question.</p>
         {seo.issues.map(({ title, detail, recommendation }, index) => <div key={index} className="mt-3 border-t border-stone-200 pt-3">
             <h3 className="font-semibold">{title}</h3>
             <p className="text-slate-600">{detail}</p>
@@ -174,6 +174,7 @@ function Preview({ entry, publish, back, busy }) {
     return <div className={panel}>
         <h2 className="text-lg font-semibold">Review the saved draft</h2>
         <p>Confirm the facts, permissions and product limits. Approval makes this exact version public at {entry.url}.</p>
+        {!entry.live && <p>Publishing turns on automatic refresh. The agent can prepare private drafts when a review is due. You can turn this off under Maintenance. Every revision still needs approval.</p>}
         <SeoCheck seo={entry.seo} />
         <PublishedVersion entry={entry} />
         <ReadCopy section={entry.section} copy={entry.draft} />
